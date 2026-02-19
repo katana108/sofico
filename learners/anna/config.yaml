@@ -1,0 +1,19 @@
+# Anna's Learner Configuration
+
+learner_name: "Anna"
+slack_user_id: ""  # Will be filled in after Slack setup
+
+# Session settings
+preferred_session_size: 15
+interleaving_enabled: true
+
+# Reminders (future feature)
+reminder_enabled: false
+reminder_time: "09:00"
+
+# Category preferences (empty = all categories)
+preferred_categories: []
+
+# Topic priorities (empty = all equal)
+priority_topics: []
+excluded_topics: []

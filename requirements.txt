@@ -1,0 +1,21 @@
+# Slack
+slack-bolt>=1.18.0
+slack-sdk>=3.21.0
+
+# Anthropic Claude
+anthropic>=0.18.0
+
+# GitLab
+python-gitlab>=4.4.0
+
+# YAML parsing
+pyyaml>=6.0
+
+# Environment variables
+python-dotenv>=1.0.0
+
+# Async support
+aiohttp>=3.9.0
+
+# Date handling
+python-dateutil>=2.8.0
