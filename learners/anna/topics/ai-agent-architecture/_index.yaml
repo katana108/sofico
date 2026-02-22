@@ -1,0 +1,183 @@
+last_updated: '2026-02-21'
+questions:
+- category: Recall
+  easiness: 2.5
+  id: ai-agent-architecture.md#Q1
+  interval: 1
+  last_reviewed: null
+  mastery: 0.0
+  next_review: '2026-02-21'
+  reps: 0
+  tags:
+  - definition
+  text: What is an agent in AI architecture?
+  answer: A system that can perceive context, make decisions, and take actions toward a goal. It has state (memory), goals, can choose actions, use tools, and operate over multiple steps.
+- category: Recall
+  easiness: 2.5
+  id: ai-agent-architecture.md#Q2
+  interval: 1
+  last_reviewed: null
+  mastery: 0.0
+  next_review: '2026-02-21'
+  reps: 0
+  tags:
+  - definition
+  text: What does MCP stand for and what is it?
+  answer: Model Context Protocol. A standardized way for models to access tools, data, and external systems — like "USB-C for AI models."
+- category: Recall
+  easiness: 2.5
+  id: ai-agent-architecture.md#Q3
+  interval: 1
+  last_reviewed: null
+  mastery: 0.0
+  next_review: '2026-02-21'
+  reps: 0
+  tags:
+  - definition
+  text: What is a skill in the context of AI agents?
+  answer: A capability the agent can invoke — internal reasoning routines, tool usage patterns, structured workflows, prompt templates, or code functions.
+- category: Recall
+  easiness: 2.5
+  id: ai-agent-architecture.md#Q4
+  interval: 1
+  last_reviewed: null
+  mastery: 0.0
+  next_review: '2026-02-21'
+  reps: 0
+  tags:
+  - definition
+  text: What is a service in AI architecture?
+  answer: An external system accessible via API (e.g., OpenAI API, Neo4j database, Telegram Bot API). Services don't reason — they respond.
+- category: Explain
+  easiness: 2.5
+  id: ai-agent-architecture.md#Q5
+  interval: 1
+  last_reviewed: null
+  mastery: 0.0
+  next_review: '2026-02-21'
+  reps: 0
+  tags:
+  - comparison
+  text: What is the difference between an LLM call and an agent?
+  answer: An LLM call is a one-shot prediction, while an agent is an iterative decision loop with state, goals, and the ability to take multiple actions over time.
+- category: Explain
+  easiness: 2.5
+  id: ai-agent-architecture.md#Q6
+  interval: 1
+  last_reviewed: null
+  mastery: 0.0
+  next_review: '2026-02-21'
+  reps: 0
+  tags:
+  - comparison
+  text: What is the difference between a skill and a service?
+  answer: A skill is what the agent knows how to do (internal capability). A service is what the agent uses externally (API system). A skill might internally call a service.
+- category: Explain
+  easiness: 2.5
+  id: ai-agent-architecture.md#Q7
+  interval: 1
+  last_reviewed: null
+  mastery: 0.0
+  next_review: '2026-02-21'
+  reps: 0
+  tags:
+  - concept
+  text: Why is MCP described as "infrastructure, not intelligence"?
+  answer: MCP standardizes how tools describe themselves and how models call them, but it doesn't make decisions — it's just the plumbing that enables tool access.
+- category: Explain
+  easiness: 2.5
+  id: ai-agent-architecture.md#Q8
+  interval: 1
+  last_reviewed: null
+  mastery: 0.0
+  next_review: '2026-02-21'
+  reps: 0
+  tags:
+  - comparison
+  text: What is the difference between a workflow and an agent?
+  answer: A workflow is a predefined, deterministic sequence of actions. An agent is adaptive and can make decisions based on context and goals.
+- category: Apply
+  easiness: 2.5
+  id: ai-agent-architecture.md#Q9
+  interval: 1
+  last_reviewed: null
+  mastery: 0.0
+  next_review: '2026-02-21'
+  reps: 0
+  tags:
+  - procedure
+  text: Draw the layered stack showing how a user request flows through an AI system.
+  answer: "User \u2192 Handler (receives event) \u2192 Agent (decides what to do) \u2192 Skill (selected capability) \u2192 Service (external API call) \u2192 Response"
+- category: Apply
+  easiness: 2.5
+  id: ai-agent-architecture.md#Q10
+  interval: 1
+  last_reviewed: null
+  mastery: 0.0
+  next_review: '2026-02-21'
+  reps: 0
+  tags:
+  - concept
+  text: What three requirements must a system have to be considered a "true agent"?
+  answer: Goal persistence, state tracking, and iterative reasoning.
+- category: Apply
+  easiness: 2.5
+  id: ai-agent-architecture.md#Q11
+  interval: 1
+  last_reviewed: null
+  mastery: 0.0
+  next_review: '2026-02-21'
+  reps: 0
+  tags:
+  - concept
+  text: In a Telegram bot architecture, which component receives the incoming message?
+  answer: The handler (e.g., on_message handler). It's routing logic that passes the event to the agent for decision-making.
+- category: Apply
+  easiness: 2.5
+  id: ai-agent-architecture.md#Q12
+  interval: 1
+  last_reviewed: null
+  mastery: 0.0
+  next_review: '2026-02-21'
+  reps: 0
+  tags:
+  - definition
+  text: What is the role of an orchestrator in multi-agent systems?
+  answer: It manages multiple agents or workflows — decides who acts, manages turn-taking, and handles coordination.
+- category: Connect
+  easiness: 2.5
+  id: ai-agent-architecture.md#Q13
+  interval: 1
+  last_reviewed: null
+  mastery: 0.0
+  next_review: '2026-02-21'
+  reps: 0
+  tags:
+  - relationship
+  text: How does the agent-skill-service relationship mirror a company structure?
+  answer: The agent is like an employee with decision-making authority. Skills are what they know how to do. Services are external companies they can hire to perform work.
+- category: Connect
+  easiness: 2.5
+  id: ai-agent-architecture.md#Q14
+  interval: 1
+  last_reviewed: null
+  mastery: 0.0
+  next_review: '2026-02-21'
+  reps: 0
+  tags:
+  - comparison
+  text: Compare short-term and long-term memory in AI systems.
+  answer: Short-term memory is conversation state (current context). Long-term memory uses persistent storage like vector DBs or knowledge graphs (e.g., Neo4j) for retrieval across sessions.
+- category: Connect
+  easiness: 2.5
+  id: ai-agent-architecture.md#Q15
+  interval: 1
+  last_reviewed: null
+  mastery: 0.0
+  next_review: '2026-02-21'
+  reps: 0
+  tags:
+  - concept
+  text: Why are most systems marketed as "agents" not true agents?
+  answer: They're actually LLM + tools + workflow glue. True agents require goal persistence, state tracking, and iterative reasoning — most marketed "agents" lack autonomous decision loops.
+topic: ai-agent-architecture

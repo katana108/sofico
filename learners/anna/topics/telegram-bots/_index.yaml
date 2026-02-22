@@ -1,0 +1,172 @@
+last_updated: '2026-02-20'
+questions:
+- category: Recall
+  easiness: 2.5
+  id: telegram-bots-infrastructure.md#Q1
+  interval: 1
+  last_reviewed: null
+  mastery: 0.0
+  next_review: '2026-02-19'
+  reps: 0
+  tags:
+  - definition
+  text: What is the Telegram Bot API?
+- category: Explain
+  easiness: 2.5
+  id: telegram-bots-infrastructure.md#Q2
+  interval: 1
+  last_reviewed: null
+  mastery: 0.0
+  next_review: '2026-02-19'
+  reps: 0
+  tags:
+  - concept
+  text: What is a bot token and why must it be kept secret?
+- category: Recall
+  easiness: 2.5
+  id: telegram-bots-infrastructure.md#Q3
+  interval: 1
+  last_reviewed: null
+  mastery: 0.0
+  next_review: '2026-02-19'
+  reps: 0
+  tags:
+  - definition
+  text: What is polling in the context of Telegram bots?
+- category: Recall
+  easiness: 1.96
+  id: telegram-bots-infrastructure.md#Q4
+  interval: 1
+  last_reviewed: '2026-02-20'
+  mastery: 0.2
+  next_review: '2026-02-21'
+  reps: 0
+  tags:
+  - definition
+  text: What is a webhook?
+- category: Explain
+  easiness: 2.36
+  id: telegram-bots-infrastructure.md#Q5
+  interval: 1
+  last_reviewed: '2026-02-20'
+  mastery: 0.6
+  next_review: '2026-02-21'
+  reps: 1
+  tags:
+  - comparison
+  text: What is the difference between polling and webhook modes?
+- category: Recall
+  easiness: 1.96
+  id: telegram-bots-infrastructure.md#Q6
+  interval: 1
+  last_reviewed: '2026-02-20'
+  mastery: 0.2
+  next_review: '2026-02-21'
+  reps: 0
+  tags:
+  - concept
+  text: What must your webhook URL have that a plain HTTP URL does not?
+- category: Recall
+  easiness: 2.36
+  id: telegram-bots-infrastructure.md#Q7
+  interval: 1
+  last_reviewed: '2026-02-20'
+  mastery: 0.6
+  next_review: '2026-02-21'
+  reps: 1
+  tags:
+  - definition
+  text: What is an Update object in the Telegram Bot API?
+- category: Explain
+  easiness: 2.36
+  id: telegram-bots-infrastructure.md#Q8
+  interval: 1
+  last_reviewed: '2026-02-20'
+  mastery: 0.6
+  next_review: '2026-02-21'
+  reps: 1
+  tags:
+  - procedure
+  text: Walk through the steps your server takes when it receives an incoming voice
+    message via webhook.
+- category: Explain
+  easiness: 2.5
+  id: telegram-bots-infrastructure.md#Q9
+  interval: 1
+  last_reviewed: null
+  mastery: 0.0
+  next_review: '2026-02-19'
+  reps: 0
+  tags:
+  - concept
+  text: What is Whisper and what problem does it solve in a bot context?
+- category: Recall
+  easiness: 1.7
+  id: telegram-bots-infrastructure.md#Q10
+  interval: 1
+  last_reviewed: '2026-02-20'
+  mastery: 0.0
+  next_review: '2026-02-21'
+  reps: 0
+  tags:
+  - definition
+  text: What is speaker diarization?
+- category: Apply
+  easiness: 2.5
+  id: telegram-bots-infrastructure.md#Q11
+  interval: 1
+  last_reviewed: null
+  mastery: 0.0
+  next_review: '2026-02-19'
+  reps: 0
+  tags:
+  - command
+  - procedure
+  text: What command registers a webhook with Telegram? What does it require?
+- category: Apply
+  easiness: 1.96
+  id: telegram-bots-infrastructure.md#Q12
+  interval: 1
+  last_reviewed: '2026-02-20'
+  mastery: 0.2
+  next_review: '2026-02-21'
+  reps: 0
+  tags:
+  - concept
+  text: What are two common reasons a deployed bot stops responding after a few hours?
+- category: Connect
+  easiness: 2.5
+  id: telegram-bots-infrastructure.md#Q13
+  interval: 1
+  last_reviewed: null
+  mastery: 0.0
+  next_review: '2026-02-19'
+  reps: 0
+  tags:
+  - comparison
+  text: How does the Telegram bot command structure relate to a command-line interface
+    (CLI)?
+- category: Connect
+  easiness: 2.5
+  id: telegram-bots-infrastructure.md#Q14
+  interval: 1
+  last_reviewed: null
+  mastery: 0.0
+  next_review: '2026-02-19'
+  reps: 0
+  tags:
+  - relationship
+  text: How does a Telegram bot's architecture reflect the general client-server model?
+- category: Apply
+  easiness: 2.5
+  id: telegram-bots-infrastructure.md#Q15
+  interval: 1
+  last_reviewed: null
+  mastery: 0.0
+  next_review: '2026-02-19'
+  reps: 0
+  tags:
+  - concept
+  text: What is the minimal information your bot needs from an incoming message to
+    send a reply?
+topic: telegram-bots

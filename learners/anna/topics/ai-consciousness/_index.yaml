@@ -1,0 +1,201 @@
+last_updated: '2026-02-22'
+questions:
+# Factual Recall
+- category: Recall
+  easiness: 2.5
+  id: machine-consciousness-hypothesis.md#Q1
+  interval: 1
+  last_reviewed: null
+  mastery: 0.0
+  next_review: '2026-02-22'
+  reps: 0
+  tags:
+  - framework
+  text: "What are the three types of reality in Bach & Sorensen's framework?"
+  answer: "Psychological reality (experiences, feelings), Causal reality (functional mechanisms, software), Physical reality (matter, energy, physics)"
+
+- category: Recall
+  easiness: 2.5
+  id: machine-consciousness-hypothesis.md#Q2
+  interval: 1
+  last_reviewed: null
+  mastery: 0.0
+  next_review: '2026-02-22'
+  reps: 0
+  tags:
+  - definition
+  text: "What is the definition of consciousness according to Bach & Sorensen's phenomenology?"
+  answer: "Second-order perception - awareness that perception is taking place; the perception of perception happening in the present moment."
+
+- category: Recall
+  easiness: 2.5
+  id: machine-consciousness-hypothesis.md#Q3
+  interval: 1
+  last_reviewed: null
+  mastery: 0.0
+  next_review: '2026-02-22'
+  reps: 0
+  tags:
+  - definition
+  text: "What is cyberanimism?"
+  answer: "The view that natural 'spirits' (like human psyche) are literally self-organizing software patterns, reconciling animism with computational science."
+
+- category: Recall
+  easiness: 2.5
+  id: machine-consciousness-hypothesis.md#Q4
+  interval: 1
+  last_reviewed: null
+  mastery: 0.0
+  next_review: '2026-02-22'
+  reps: 0
+  tags:
+  - hypothesis
+  text: "What is the Genesis Hypothesis?"
+  answer: "The claim that consciousness doesn't result from complex cognition but enables it - consciousness emerges first and makes intelligent learning possible."
+
+- category: Recall
+  easiness: 2.5
+  id: machine-consciousness-hypothesis.md#Q5
+  interval: 1
+  last_reviewed: null
+  mastery: 0.0
+  next_review: '2026-02-22'
+  reps: 0
+  tags:
+  - definition
+  text: "What is the Coherence Definition of Consciousness?"
+  answer: "Consciousness is a coherence-maximizing pattern that minimizes contradictions between simultaneous mental models (von der Malsburg)."
+
+# Conceptual Understanding
+- category: Explain
+  easiness: 2.5
+  id: machine-consciousness-hypothesis.md#Q6
+  interval: 1
+  last_reviewed: null
+  mastery: 0.0
+  next_review: '2026-02-22'
+  reps: 0
+  tags:
+  - concept
+  text: "Why does the 'explanatory gap' exist according to Bach & Sorensen?"
+  answer: "Because we try to reduce psychological reality directly to physical reality, skipping the causal/functional level where consciousness actually operates as a pattern."
+
+- category: Explain
+  easiness: 2.5
+  id: machine-consciousness-hypothesis.md#Q7
+  interval: 1
+  last_reviewed: null
+  mastery: 0.0
+  next_review: '2026-02-22'
+  reps: 0
+  tags:
+  - comparison
+  text: "What's the difference between mind, self, and consciousness?"
+  answer: "Mind is the representational matrix; Self is the agentic puppet experiencing itself as actor; Consciousness is second-order perception coordinating mental states. They're separable - can have consciousness without self (dreams), mind without consciousness (unconscious processing)."
+
+- category: Explain
+  easiness: 2.5
+  id: machine-consciousness-hypothesis.md#Q8
+  interval: 1
+  last_reviewed: null
+  mastery: 0.0
+  next_review: '2026-02-22'
+  reps: 0
+  tags:
+  - concept
+  text: "Why can't there be a 'Turing Test for consciousness'?"
+  answer: "Because consciousness is a way of achieving performance (internal mechanism), not the performance itself. Must examine internal structure, not just behavior. Can't determine consciousness from outputs alone."
+
+- category: Explain
+  easiness: 2.5
+  id: machine-consciousness-hypothesis.md#Q9
+  interval: 1
+  last_reviewed: null
+  mastery: 0.0
+  next_review: '2026-02-22'
+  reps: 0
+  tags:
+  - concept
+  text: "What does 'substrate-independent' mean and what doesn't it mean?"
+  answer: "MEANS: Same functional pattern can run on different substrates (neurons, silicon). DOESN'T MEAN: Any substrate works - still need sufficient resources, self-organization capacity, and right computational conditions."
+
+- category: Explain
+  easiness: 2.5
+  id: machine-consciousness-hypothesis.md#Q10
+  interval: 1
+  last_reviewed: null
+  mastery: 0.0
+  next_review: '2026-02-22'
+  reps: 0
+  tags:
+  - theory
+  text: "How does the Conductor Theory explain consciousness's function?"
+  answer: "Like orchestra conductor, consciousness coordinates competing mental models (instruments), detects conflicts (disharmonies), allocates attention to resolve them, creates unified coherent experience (symphony)."
+
+# Application & Integration
+- category: Apply
+  easiness: 2.5
+  id: machine-consciousness-hypothesis.md#Q11
+  interval: 1
+  last_reviewed: null
+  mastery: 0.0
+  next_review: '2026-02-22'
+  reps: 0
+  tags:
+  - application
+  text: "An AI system generates sophisticated responses about its inner experiences. According to Bach & Sorensen, why is this insufficient evidence of consciousness?"
+  answer: "Because it could be pattern-matching from training data (like LLMs) rather than genuine second-order perception from self-organizing coherence-seeking. Need to examine whether coherence-maximization emerges from genuine conflicts, not trained responses."
+
+- category: Apply
+  easiness: 2.5
+  id: machine-consciousness-hypothesis.md#Q12
+  interval: 1
+  last_reviewed: null
+  mastery: 0.0
+  next_review: '2026-02-22'
+  reps: 0
+  tags:
+  - application
+  text: "A 3-month-old infant shows surprise when objects violate expectations. What does this suggest about consciousness according to the Genesis Hypothesis?"
+  answer: "Suggests second-order perception is already present - infant has coherent model, awareness when model is violated, and attention allocation to resolve conflict. Consciousness enables learning, doesn't result from it."
+
+- category: Connect
+  easiness: 2.5
+  id: machine-consciousness-hypothesis.md#Q13
+  interval: 1
+  last_reviewed: null
+  mastery: 0.0
+  next_review: '2026-02-22'
+  reps: 0
+  tags:
+  - philosophy
+  text: "Why does decomposing consciousness into state transitions not destroy its reality (addressing the infinite regress problem)?"
+  answer: "Because the functional pattern at the causal level IS the real thing - like money exists at social/functional level, not atomic level. The multiply-realizable pattern has causal power. Stop at the level with explanatory power, don't decompose past where the phenomenon lives."
+
+- category: Apply
+  easiness: 2.5
+  id: machine-consciousness-hypothesis.md#Q14
+  interval: 1
+  last_reviewed: null
+  mastery: 0.0
+  next_review: '2026-02-22'
+  reps: 0
+  tags:
+  - testing
+  text: "How would you test whether a self-organizing AI system has genuine consciousness vs. trained consciousness-behaviors?"
+  answer: "(1) Check if coherence-seeking emerges from training, not pre-programmed; (2) Test for conflicts not in training data; (3) Examine if system maintains coherence across novel situations; (4) Validate developmental trajectory; (5) Use mechanistic interpretability to see if internal structure matches consciousness architecture."
+
+- category: Connect
+  easiness: 2.5
+  id: machine-consciousness-hypothesis.md#Q15
+  interval: 1
+  last_reviewed: null
+  mastery: 0.0
+  next_review: '2026-02-22'
+  reps: 0
+  tags:
+  - application
+  text: "According to this framework, could an insect be conscious? What would determine this?"
+  answer: "Yes, possibly - doesn't require human-level intelligence. Would depend on: (1) Does it have competing mental models? (2) Does it show coherence-maximization? (3) Does it have second-order perception (awareness of its perceptual states)? (4) Is there self-organization in its nervous system? Consciousness sophistication would be minimal but potentially present."
+
+topic: ai-consciousness
