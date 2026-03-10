@@ -1,0 +1,67 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: sofi
+  namespace: ai-coworkers
+  labels:
+    app: sofi
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: sofi
+  template:
+    metadata:
+      labels:
+        app: sofi
+    spec:
+      containers:
+      - name: sofi
+        image: registry.gitlab.com/the-smithy1/agents/sofi:latest
+        env:
+        - name: ANTHROPIC_API_KEY
+          valueFrom:
+            secretKeyRef:
+              name: anthropic-api-key
+              key: api-key
+        - name: GITLAB_ACCESS_TOKEN
+          valueFrom:
+            secretKeyRef:
+              name: gitlab-token
+              key: token
+        - name: SLACK_BOT_TOKEN
+          valueFrom:
+            secretKeyRef:
+              name: slack-sofi-tokens
+              key: bot-token
+        - name: SLACK_APP_TOKEN
+          valueFrom:
+            secretKeyRef:
+              name: slack-sofi-tokens
+              key: app-token
+        - name: GITLAB_URL
+          value: "https://gitlab.com"
+        - name: GITLAB_LEARNERS_PROJECT
+          value: "the-smithy1/agents/sofi"
+        - name: GITLAB_LEARNERS_BRANCH
+          value: "main"
+        - name: SOFI_USE_LOCAL_FILES
+          value: "false"
+        - name: SOFI_DEFAULT_SESSION_SIZE
+          value: "15"
+        - name: SOFI_INTERLEAVING_ENABLED
+          value: "true"
+        resources:
+          requests:
+            cpu: 100m
+            memory: 256Mi
+          limits:
+            cpu: 500m
+            memory: 512Mi
+        # Socket Mode bot — no HTTP port, use process liveness check
+        livenessProbe:
+          exec:
+            command: ["python", "-c", "import os; os.kill(1, 0)"]
+          initialDelaySeconds: 30
+          periodSeconds: 30
+      restartPolicy: Always

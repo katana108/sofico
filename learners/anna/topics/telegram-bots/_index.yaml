@@ -1,4 +1,4 @@
-last_updated: '2026-02-20'
+last_updated: '2026-03-03'
 questions:
 - category: Recall
   easiness: 2.5
@@ -12,13 +12,13 @@ questions:
   - definition
   text: What is the Telegram Bot API?
 - category: Explain
-  easiness: 2.5
+  easiness: 2.6
   id: telegram-bots-infrastructure.md#Q2
   interval: 1
-  last_reviewed: null
-  mastery: 0.0
-  next_review: '2026-02-19'
-  reps: 0
+  last_reviewed: '2026-03-03'
+  mastery: 1.0
+  next_review: '2026-03-04'
+  reps: 1
   tags:
   - concept
   text: What is a bot token and why must it be kept secret?

@@ -1,0 +1,24 @@
+character:
+  archetype: research-mentor
+feedback_preferences:
+  criticism_directness: medium
+  detail_level: medium
+  style: analytical-encouraging
+  tone: formal-warm
+  use_emojis: false
+interests:
+  background_knowledge:
+  - I know adobe illustrator and I am currently curious about sofi
+learning_level:
+  general: intermediate
+metadata:
+  created: '2026-03-09'
+  last_updated: '2026-03-09'
+  learner_name: Grant
+motivations:
+  primary: social
+sensitivity:
+  error_sensitivity: medium
+session_preferences:
+  interleaving_enabled: true
+  preferred_session_size: 15

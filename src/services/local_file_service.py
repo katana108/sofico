@@ -1,0 +1,501 @@
+"""
+Local File Service
+Reads learner data from local filesystem (for testing without GitLab)
+"""
+
+import os
+import logging
+import yaml
+from pathlib import Path
+from datetime import date
+from typing import List, Dict, Any
+
+logger = logging.getLogger(__name__)
+
+
+class LocalFileService:
+    """Reads learner data from local filesystem"""
+
+    def __init__(self, base_path: str = None):
+        self.base_path = Path(base_path or os.getenv(
+            "SOFI_LEARNERS_PATH",
+            "/Users/amikeda/Smithy/sofi/learners"
+        ))
+        logger.info(f"LocalFileService initialized with base_path: {self.base_path}")
+
+    def get_due_questions(self, user_id: str, topic_filter: str = None) -> List[Dict[str, Any]]:
+        """Get all questions due for review for a user, optionally filtered by topic"""
+        questions = []
+        today = date.today().isoformat()
+
+        learner_path = self.base_path / self._user_folder(user_id)
+        topics_path = learner_path / "topics"
+
+        if not topics_path.exists():
+            logger.warning(f"Topics path not found: {topics_path}")
+            return []
+
+        # Iterate through topic folders
+        for topic_dir in topics_path.iterdir():
+            if not topic_dir.is_dir() or topic_dir.name.startswith('.'):
+                continue
+
+            # Apply topic filter if specified
+            if topic_filter:
+                folder = topic_dir.name.lower()
+                filter_lower = topic_filter.lower()
+                # Full substring match first
+                if filter_lower not in folder:
+                    # Fall back to word-level match: any significant word in filter
+                    # must appear in the folder name (e.g. "portuguese" in "language" → no match,
+                    # but "portuguese language" → "portuguese" matches "portuguese-verbs")
+                    filter_words = [w for w in filter_lower.split() if len(w) > 3]
+                    if not any(w in folder for w in filter_words):
+                        continue
+
+            index_path = topic_dir / "_index.yaml"
+            if not index_path.exists():
+                continue
+
+            try:
+                with open(index_path, 'r') as f:
+                    index_data = yaml.safe_load(f)
+
+                # Load full question texts and answers from the markdown document
+                doc_content = self._load_document_answers(topic_dir)
+
+                for q in index_data.get("questions", []):
+                    next_review = q.get("next_review")
+                    if next_review is None or next_review <= today:
+                        q["topic"] = topic_dir.name
+                        doc_q = doc_content.get(q["id"], {})
+
+                        # Use full question text from markdown if index text looks truncated
+                        md_question = doc_q.get("question", "")
+                        index_question = q.get("text", "")
+                        if md_question and len(md_question) > len(index_question):
+                            q["text"] = md_question
+
+                        # Use answer from markdown if not in index
+                        if not q.get("answer") and doc_q.get("answer"):
+                            q["answer"] = doc_q["answer"]
+                        elif not q.get("answer"):
+                            q["answer"] = "See study document for answer."
+
+                        questions.append(q)
+
+            except Exception as e:
+                logger.warning(f"Could not read index for {topic_dir.name}: {e}")
+                continue
+
+        # Shuffle before returning — weighted selection in StudyHandler handles priority
+        import random
+        random.shuffle(questions)
+
+        logger.info(f"Found {len(questions)} due questions for user {user_id}" +
+                    (f" (topic: {topic_filter})" if topic_filter else ""))
+        return questions
+
+    def get_available_topics(self, user_id: str) -> List[str]:
+        """Get list of available topics for a user"""
+        learner_path = self.base_path / self._user_folder(user_id)
+        topics_path = learner_path / "topics"
+
+        if not topics_path.exists():
+            return []
+
+        topics = []
+        for topic_dir in topics_path.iterdir():
+            if topic_dir.is_dir() and not topic_dir.name.startswith('.'):
+                topics.append(topic_dir.name)
+
+        return sorted(topics)
+
+    def _load_document_answers(self, topic_dir: Path) -> Dict[str, str]:
+        """Load question texts and answers from study document.
+        Returns dict: "filename.md#Q1" -> {"question": str, "answer": str}
+        """
+        doc_content = {}
+
+        for md_file in topic_dir.glob("*.md"):
+            if md_file.name.startswith('_'):
+                continue
+
+            try:
+                content = md_file.read_text()
+                lines = content.split('\n')
+                current_q = None  # e.g. "Q1"
+                q_text_parts = []
+
+                for line in lines:
+                    line_stripped = line.strip()
+
+                    if line_stripped.startswith('**Q') and ':**' in line_stripped:
+                        # Save previous question text if pending
+                        if current_q and q_text_parts:
+                            key = f"{md_file.name}#{current_q}"
+                            doc_content.setdefault(key, {})['question'] = ' '.join(q_text_parts).strip()
+                        current_q = line_stripped.split(':**')[0].replace('**', '')
+                        first_line = line_stripped.split(':**', 1)[1].strip()
+                        q_text_parts = [first_line] if first_line else []
+
+                    elif line_stripped.startswith('**A') and ':**' in line_stripped and current_q:
+                        # End of question text — save it
+                        key = f"{md_file.name}#{current_q}"
+                        if q_text_parts:
+                            doc_content.setdefault(key, {})['question'] = ' '.join(q_text_parts).strip()
+                        answer = line_stripped.split(':**', 1)[1].strip()
+                        doc_content.setdefault(key, {})['answer'] = answer
+                        current_q = None
+                        q_text_parts = []
+
+                    elif current_q and line_stripped and not line_stripped.startswith('**'):
+                        # Continuation of multi-line question text
+                        q_text_parts.append(line_stripped)
+
+            except Exception as e:
+                logger.warning(f"Could not parse {md_file}: {e}")
+
+        return doc_content
+
+    def get_user_stats(self, user_id: str) -> Dict[str, Any]:
+        """Get statistics for a user"""
+        stats = {
+            "total_questions": 0,
+            "mastered": 0,
+            "avg_mastery": 0,
+            "total_sessions": 0,
+            "due_today": 0,
+            "topics": {},
+            "weak_areas": []
+        }
+
+        learner_path = self.base_path / self._user_folder(user_id)
+        topics_path = learner_path / "topics"
+        today = date.today().isoformat()
+
+        if not topics_path.exists():
+            return stats
+
+        all_questions = []
+
+        for topic_dir in topics_path.iterdir():
+            if not topic_dir.is_dir() or topic_dir.name.startswith('.'):
+                continue
+
+            index_path = topic_dir / "_index.yaml"
+            if not index_path.exists():
+                continue
+
+            try:
+                with open(index_path, 'r') as f:
+                    index_data = yaml.safe_load(f)
+
+                topic_questions = index_data.get("questions", [])
+                topic_mastery = []
+
+                for q in topic_questions:
+                    q["topic"] = topic_dir.name
+                    all_questions.append(q)
+                    topic_mastery.append(q.get("mastery", 0))
+
+                    if q.get("next_review") and q["next_review"] <= today:
+                        stats["due_today"] += 1
+
+                if topic_mastery:
+                    stats["topics"][topic_dir.name] = {
+                        "mastery": sum(topic_mastery) / len(topic_mastery),
+                        "count": len(topic_mastery)
+                    }
+
+            except Exception:
+                continue
+
+        # Calculate overall stats
+        stats["total_questions"] = len(all_questions)
+        if all_questions:
+            masteries = [q.get("mastery", 0) for q in all_questions]
+            stats["avg_mastery"] = sum(masteries) / len(masteries)
+            stats["mastered"] = sum(1 for m in masteries if m >= 0.8)
+
+        # Find weak areas
+        weak = {}
+        for q in all_questions:
+            key = (q["topic"], q.get("category", "unknown"))
+            if key not in weak:
+                weak[key] = []
+            weak[key].append(q.get("mastery", 0))
+
+        weak_areas = [
+            {"topic": k[0], "category": k[1], "mastery": sum(v) / len(v)}
+            for k, v in weak.items()
+        ]
+        weak_areas.sort(key=lambda x: x["mastery"])
+        stats["weak_areas"] = weak_areas[:5]
+
+        # Count sessions
+        sessions_path = learner_path / "sessions"
+        if sessions_path.exists():
+            stats["total_sessions"] = len(list(sessions_path.glob("*.md")))
+
+        return stats
+
+    def save_session_results(self, user_id: str, session: Dict[str, Any]):
+        """Save session results - update indexes and create session log"""
+        learner_path = self.base_path / self._user_folder(user_id)
+        sessions_path = learner_path / "sessions"
+        sessions_path.mkdir(parents=True, exist_ok=True)
+
+        today = date.today().isoformat()
+        session_file = sessions_path / f"{today}.md"
+
+        # Format session log
+        content = self._format_session_log(session)
+
+        with open(session_file, 'w') as f:
+            f.write(content)
+
+        # Update question schedules in index files
+        self._update_question_schedules(learner_path, session)
+
+        logger.info(f"Saved session for {user_id}")
+
+    def _update_question_schedules(self, learner_path: Path, session: Dict[str, Any]):
+        """Update question schedules in index files based on session results"""
+        topics_path = learner_path / "topics"
+
+        # Group results by topic
+        results_by_topic = {}
+        for result in session.get("results", []):
+            if result.get("skipped"):
+                continue
+            # Skip results where grading failed
+            new_schedule = result.get("new_schedule", {})
+            if new_schedule.get("grading_failed"):
+                logger.warning(f"Skipping schedule update for {result.get('question_id')} - grading failed")
+                continue
+            q_id = result.get("question_id", "")
+
+            # Find which topic this question belongs to
+            for q in session.get("questions", []):
+                if q.get("id") == q_id:
+                    topic = q.get("topic")
+                    if topic not in results_by_topic:
+                        results_by_topic[topic] = {}
+                    results_by_topic[topic][q_id] = new_schedule
+                    break
+
+        # Update each topic's index
+        for topic, updates in results_by_topic.items():
+            index_path = topics_path / topic / "_index.yaml"
+            if not index_path.exists():
+                continue
+
+            try:
+                with open(index_path, 'r') as f:
+                    index_data = yaml.safe_load(f)
+
+                for q in index_data.get("questions", []):
+                    if q["id"] in updates:
+                        schedule = updates[q["id"]]
+                        q["mastery"] = schedule.get("mastery", q.get("mastery", 0))
+                        q["last_reviewed"] = schedule.get("last_reviewed")
+                        q["next_review"] = schedule.get("next_review")
+                        q["interval"] = schedule.get("interval", q.get("interval", 1))
+                        q["easiness"] = schedule.get("easiness", q.get("easiness", 2.5))
+                        q["reps"] = schedule.get("reps", q.get("reps", 0))
+                        logger.info(f"Updated schedule for {q['id']}: mastery={q['mastery']}, next_review={q['next_review']}")
+
+                index_data["last_updated"] = date.today().isoformat()
+
+                with open(index_path, 'w') as f:
+                    yaml.dump(index_data, f, default_flow_style=False, allow_unicode=True)
+
+            except Exception as e:
+                logger.error(f"Could not update index for {topic}: {e}")
+
+    def _format_session_log(self, session: Dict[str, Any]) -> str:
+        """Format session data as markdown log"""
+        results = session.get("results", [])
+        # Filter out skipped and None scores
+        answered = [r for r in results if not r.get("skipped") and r.get("score") is not None]
+
+        if answered:
+            avg_score = sum(r["score"] for r in answered) / len(answered)
+        else:
+            avg_score = 0
+
+        questions = session.get("questions", [])
+        topics = list(set(q.get("topic", "unknown") for q in questions))
+
+        content = f"""---
+date: {session.get('started_at', date.today().isoformat())}
+questions_reviewed: {len(results)}
+topics: {topics}
+average_score: {avg_score:.2f}
+---
+
+## Session Summary
+
+- Questions: {len(results)}
+- Answered: {len(answered)}
+- Skipped: {len(results) - len(answered)}
+- Average score: {avg_score:.1f}/5
+
+## Questions Reviewed
+
+| # | Question | Score |
+|---|----------|-------|
+"""
+        for i, r in enumerate(results, 1):
+            if r.get("skipped"):
+                content += f"| {i} | (skipped) | - |\n"
+            else:
+                content += f"| {i} | {r.get('question_id', '?')} | {r.get('score', 0)}/5 |\n"
+
+        return content
+
+    def save_profile(self, user_id: str, profile: dict):
+        """Save learner profile to profile.yaml"""
+        learner_path = self.base_path / self._user_folder(user_id)
+        learner_path.mkdir(parents=True, exist_ok=True)
+        profile_path = learner_path / "profile.yaml"
+
+        with open(profile_path, 'w') as f:
+            yaml.dump(profile, f, default_flow_style=False, allow_unicode=True)
+
+        logger.info(f"Saved profile for {user_id} to {profile_path}")
+
+    def load_memory(self, user_id: str) -> dict:
+        """Load the learner's memory.yaml file."""
+        try:
+            learner_path = self.base_path / self._user_folder(user_id)
+            memory_path = learner_path / "memory.yaml"
+            if memory_path.exists():
+                with open(memory_path, 'r') as f:
+                    return yaml.safe_load(f) or {}
+        except Exception as e:
+            logger.warning(f"Could not load memory for {user_id}: {e}")
+        return {}
+
+    def save_memory(self, user_id: str, memory: dict):
+        """Save the learner's memory.yaml file."""
+        try:
+            learner_path = self.base_path / self._user_folder(user_id)
+            learner_path.mkdir(parents=True, exist_ok=True)
+            memory_path = learner_path / "memory.yaml"
+            with open(memory_path, 'w') as f:
+                yaml.dump(memory, f, default_flow_style=False, allow_unicode=True)
+        except Exception as e:
+            logger.error(f"Could not save memory for {user_id}: {e}")
+            raise
+
+    def save_onboarding_state(self, user_id: str, state: dict):
+        """Persist onboarding state so it survives bot restarts."""
+        learner_path = self.base_path / self._user_folder(user_id)
+        learner_path.mkdir(parents=True, exist_ok=True)
+        with open(learner_path / "onboarding_state.yaml", 'w') as f:
+            yaml.dump(state, f, default_flow_style=False, allow_unicode=True)
+
+    def load_onboarding_state(self, user_id: str) -> dict:
+        """Load persisted onboarding state, or empty dict if none."""
+        try:
+            path = self.base_path / self._user_folder(user_id) / "onboarding_state.yaml"
+            if path.exists():
+                with open(path, 'r') as f:
+                    return yaml.safe_load(f) or {}
+        except Exception as e:
+            logger.warning(f"Could not load onboarding state for {user_id}: {e}")
+        return {}
+
+    def clear_onboarding_state(self, user_id: str):
+        """Delete persisted onboarding state after completion or cancellation."""
+        try:
+            path = self.base_path / self._user_folder(user_id) / "onboarding_state.yaml"
+            path.unlink(missing_ok=True)
+        except Exception as e:
+            logger.warning(f"Could not clear onboarding state for {user_id}: {e}")
+
+    def _user_folder(self, user_id: str) -> str:
+        """Convert Slack user ID to folder name by reading learners/user_map.yaml"""
+        try:
+            map_path = self.base_path / "user_map.yaml"
+            if map_path.exists():
+                with open(map_path, 'r') as f:
+                    user_map = yaml.safe_load(f) or {}
+                return user_map.get(user_id, user_id)
+        except Exception as e:
+            logger.warning(f"Could not read user_map.yaml: {e}")
+        return user_id
+
+    # ── RAG: study note retrieval ─────────────────────────────────────────────
+
+    def get_topic_notes(self, user_id: str, topic: str) -> str:
+        """
+        Load the notes section from all study docs in a topic folder.
+        Returns everything above '## Anki Questions' in each .md file.
+        """
+        topic_folder = self.base_path / self._user_folder(user_id) / "topics" / topic
+        if not topic_folder.exists():
+            return ""
+
+        parts = []
+        for md_file in sorted(topic_folder.glob("*.md")):
+            if md_file.name.startswith("_"):
+                continue
+            try:
+                content = md_file.read_text(encoding="utf-8")
+                notes = content.split("## Anki Questions")[0].strip() if "## Anki Questions" in content else content.strip()
+                if notes:
+                    parts.append(f"### {md_file.stem}\n{notes}")
+            except Exception:
+                continue
+
+        return "\n\n".join(parts)
+
+    def search_topics_by_keyword(self, user_id: str, query: str) -> str:
+        """
+        Find the topic whose name and content best match keywords in query.
+        Returns the notes from the best-matching topic, or empty string.
+        """
+        topics_dir = self.base_path / self._user_folder(user_id) / "topics"
+        if not topics_dir.exists():
+            return ""
+
+        stop_words = {
+            "what", "how", "why", "can", "you", "that", "this", "about", "more",
+            "help", "understand", "tell", "explain", "does", "mean", "from", "with",
+            "have", "been", "also", "some", "just", "like", "when", "there", "then"
+        }
+        query_words = {w for w in query.lower().split() if len(w) > 3 and w not in stop_words}
+        if not query_words:
+            return ""
+
+        best_topic = None
+        best_score = 0
+
+        for topic_dir in topics_dir.iterdir():
+            if not topic_dir.is_dir():
+                continue
+            topic_name = topic_dir.name.replace("-", " ").replace("_", " ").lower()
+            # Name matches weighted 3x — topic name is a strong signal
+            score = sum(3 for w in query_words if w in topic_name)
+            # Content matches in first 3000 chars of each doc
+            for md_file in topic_dir.glob("*.md"):
+                if md_file.name.startswith("_"):
+                    continue
+                try:
+                    content = md_file.read_text(encoding="utf-8")[:3000].lower()
+                    score += sum(1 for w in query_words if w in content)
+                except Exception:
+                    continue
+            if score > best_score:
+                best_score = score
+                best_topic = topic_dir.name
+
+        if best_topic and best_score > 0:
+            notes = self.get_topic_notes(user_id, best_topic)
+            logger.info(f"RAG: matched topic '{best_topic}' (score={best_score}) for: {query[:60]}")
+            return notes
+
+        return ""

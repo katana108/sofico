@@ -1,4 +1,4 @@
-last_updated: '2026-02-20'
+last_updated: '2026-03-03'
 questions:
 - category: Recall
   easiness: 2.36
@@ -70,32 +70,32 @@ questions:
 - category: Explain
   easiness: 2.36
   id: git-fundamentals.md#Q7
-  interval: 1
-  last_reviewed: '2026-02-20'
-  mastery: 0.6
-  next_review: '2026-02-21'
-  reps: 1
+  interval: 6
+  last_reviewed: '2026-02-22'
+  mastery: 0.8
+  next_review: '2026-02-28'
+  reps: 2
   tags:
   - concept
   text: What is a merge conflict and why does it occur?
 - category: Recall
-  easiness: 2.5
+  easiness: 2.36
   id: git-fundamentals.md#Q8
   interval: 1
-  last_reviewed: null
-  mastery: 0.0
-  next_review: '2026-02-19'
-  reps: 0
+  last_reviewed: '2026-02-22'
+  mastery: 0.6
+  next_review: '2026-02-23'
+  reps: 1
   tags:
   - command
   text: What does `git clone <url>` do?
 - category: Apply
-  easiness: 2.5
+  easiness: 2.18
   id: git-fundamentals.md#Q9
   interval: 1
-  last_reviewed: null
-  mastery: 0.0
-  next_review: '2026-02-19'
+  last_reviewed: '2026-02-22'
+  mastery: 0.4
+  next_review: '2026-02-23'
   reps: 0
   tags:
   - command
@@ -113,13 +113,13 @@ questions:
   - command
   text: What command shows you which files are modified, staged, or untracked?
 - category: Apply
-  easiness: 2.5
+  easiness: 2.36
   id: git-fundamentals.md#Q11
   interval: 1
-  last_reviewed: null
-  mastery: 0.0
-  next_review: '2026-02-19'
-  reps: 0
+  last_reviewed: '2026-03-03'
+  mastery: 0.6
+  next_review: '2026-03-04'
+  reps: 1
   tags:
   - command
   text: What command shows the history of commits on the current branch?
@@ -127,22 +127,22 @@ questions:
   easiness: 2.5
   id: git-fundamentals.md#Q12
   interval: 1
-  last_reviewed: null
-  mastery: 0.0
-  next_review: '2026-02-19'
-  reps: 0
+  last_reviewed: '2026-02-22'
+  mastery: 0.8
+  next_review: '2026-02-23'
+  reps: 1
   tags:
   - command
   - procedure
   text: How do you create and switch to a new branch called `feature-x`?
 - category: Explain
-  easiness: 2.5
+  easiness: 2.36
   id: git-fundamentals.md#Q13
   interval: 1
-  last_reviewed: null
-  mastery: 0.0
-  next_review: '2026-02-19'
-  reps: 0
+  last_reviewed: '2026-02-22'
+  mastery: 0.6
+  next_review: '2026-02-23'
+  reps: 1
   tags:
   - concept
   text: What is the purpose of a commit message?
@@ -150,10 +150,10 @@ questions:
   easiness: 2.5
   id: git-fundamentals.md#Q14
   interval: 1
-  last_reviewed: null
-  mastery: 0.0
-  next_review: '2026-02-19'
-  reps: 0
+  last_reviewed: '2026-02-22'
+  mastery: 0.8
+  next_review: '2026-02-23'
+  reps: 1
   tags:
   - concept
   - relationship

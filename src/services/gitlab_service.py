@@ -23,15 +23,16 @@ class GitLabService:
         )
         self.gl.auth()
 
-        # Base path for learner repos
+        # GitLab project path containing all learner data
         self.base_project = os.getenv(
             "GITLAB_LEARNERS_PROJECT",
             "the-smithy1/agents/sofi"
         )
         self.learners_path = "learners"
+        self.branch = os.getenv("GITLAB_LEARNERS_BRANCH", "main")
 
-    def get_due_questions(self, user_id: str) -> List[Dict[str, Any]]:
-        """Get all questions due for review for a user"""
+    def get_due_questions(self, user_id: str, topic_filter: str = None) -> List[Dict[str, Any]]:
+        """Get all questions due for review for a user, optionally filtered by topic"""
         questions = []
         today = date.today().isoformat()
 
@@ -43,16 +44,30 @@ class GitLabService:
             topics = self._list_folders(project, f"{learner_path}/topics")
 
             for topic in topics:
+                # Apply topic filter if specified
+                if topic_filter:
+                    if topic_filter.lower() not in topic.lower():
+                        continue
+
                 index_path = f"{learner_path}/topics/{topic}/_index.yaml"
                 try:
                     index_content = self._read_file(project, index_path)
                     index_data = yaml.safe_load(index_content)
 
+                    # Load answers from study doc
+                    doc_questions = self._load_document_answers(project, learner_path, topic)
+
                     for q in index_data.get("questions", []):
                         next_review = q.get("next_review")
-                        # Include if no review date set or if due
                         if next_review is None or next_review <= today:
                             q["topic"] = topic
+                            doc_q = doc_questions.get(q["id"], {})
+                            if not q.get("answer") and doc_q.get("answer"):
+                                q["answer"] = doc_q["answer"]
+                            elif not q.get("answer"):
+                                q["answer"] = "See study document for answer."
+                            if doc_q.get("question") and len(doc_q["question"]) > len(q.get("text", "")):
+                                q["text"] = doc_q["question"]
                             questions.append(q)
 
                 except Exception as e:
@@ -65,10 +80,23 @@ class GitLabService:
                 q.get("last_reviewed") or "1900-01-01"
             ))
 
+            logger.info(f"Found {len(questions)} due questions for user {user_id}" +
+                        (f" (topic: {topic_filter})" if topic_filter else ""))
             return questions
 
         except Exception as e:
             logger.error(f"Error getting due questions: {e}")
+            return []
+
+    def get_available_topics(self, user_id: str) -> List[str]:
+        """Get list of available topics for a user"""
+        try:
+            project = self.gl.projects.get(self.base_project)
+            learner_path = f"{self.learners_path}/{self._user_folder(user_id)}"
+            topics = self._list_folders(project, f"{learner_path}/topics")
+            return sorted(topics)
+        except Exception as e:
+            logger.error(f"Error getting topics: {e}")
             return []
 
     def get_user_stats(self, user_id: str) -> Dict[str, Any]:
@@ -88,7 +116,6 @@ class GitLabService:
             learner_path = f"{self.learners_path}/{self._user_folder(user_id)}"
             today = date.today().isoformat()
 
-            # Get all topic folders
             topics = self._list_folders(project, f"{learner_path}/topics")
             all_questions = []
 
@@ -118,14 +145,12 @@ class GitLabService:
                 except Exception:
                     continue
 
-            # Calculate overall stats
             stats["total_questions"] = len(all_questions)
             if all_questions:
                 masteries = [q.get("mastery", 0) for q in all_questions]
                 stats["avg_mastery"] = sum(masteries) / len(masteries)
                 stats["mastered"] = sum(1 for m in masteries if m >= 0.8)
 
-            # Find weak areas (lowest mastery by topic+category)
             weak = {}
             for q in all_questions:
                 key = (q["topic"], q.get("category", "unknown"))
@@ -134,17 +159,12 @@ class GitLabService:
                 weak[key].append(q.get("mastery", 0))
 
             weak_areas = [
-                {
-                    "topic": k[0],
-                    "category": k[1],
-                    "mastery": sum(v) / len(v)
-                }
+                {"topic": k[0], "category": k[1], "mastery": sum(v) / len(v)}
                 for k, v in weak.items()
             ]
             weak_areas.sort(key=lambda x: x["mastery"])
             stats["weak_areas"] = weak_areas[:5]
 
-            # Count sessions
             try:
                 sessions = self._list_files(project, f"{learner_path}/sessions")
                 stats["total_sessions"] = len(sessions)
@@ -164,22 +184,57 @@ class GitLabService:
             learner_path = f"{self.learners_path}/{self._user_folder(user_id)}"
             today = date.today().isoformat()
 
-            # Group results by topic to update indexes
-            by_topic = {}
+            # Save session log first
+            session_content = self._format_session_log(session)
+            session_path = f"{learner_path}/sessions/{today}.md"
+            self._write_file(project, session_path, session_content)
+
+            # Update question schedules in index files (grouped by topic)
+            results_by_topic = {}
             for result in session.get("results", []):
                 if result.get("skipped"):
                     continue
+                new_schedule = result.get("new_schedule", {})
+                if new_schedule.get("grading_failed"):
+                    logger.warning(f"Skipping schedule update for {result.get('question_id')} - grading failed")
+                    continue
+
                 q_id = result.get("question_id", "")
-                # Parse topic from question_id (format: "doc.md#Q1")
-                # We stored topic in the question during session
-                # For now, we'll need to look it up
-                # This is a simplified version
+                # Find which topic this question belongs to
+                for q in session.get("questions", []):
+                    if q.get("id") == q_id:
+                        topic = q.get("topic")
+                        if topic not in results_by_topic:
+                            results_by_topic[topic] = {}
+                        results_by_topic[topic][q_id] = new_schedule
+                        break
 
-            # Create session log
-            session_content = self._format_session_log(session)
-            session_path = f"{learner_path}/sessions/{today}.md"
+            # Update each topic's index on GitLab
+            for topic, updates in results_by_topic.items():
+                if not topic:
+                    continue
+                index_path = f"{learner_path}/topics/{topic}/_index.yaml"
+                try:
+                    index_content = self._read_file(project, index_path)
+                    index_data = yaml.safe_load(index_content)
 
-            self._write_file(project, session_path, session_content)
+                    for q in index_data.get("questions", []):
+                        if q["id"] in updates:
+                            schedule = updates[q["id"]]
+                            q["mastery"] = schedule.get("mastery", q.get("mastery", 0))
+                            q["last_reviewed"] = schedule.get("last_reviewed")
+                            q["next_review"] = schedule.get("next_review")
+                            q["interval"] = schedule.get("interval", q.get("interval", 1))
+                            q["easiness"] = schedule.get("easiness", q.get("easiness", 2.5))
+                            q["reps"] = schedule.get("reps", q.get("reps", 0))
+                            logger.info(f"Updated {q['id']}: mastery={q['mastery']}, next_review={q['next_review']}")
+
+                    index_data["last_updated"] = today
+                    updated_content = yaml.dump(index_data, default_flow_style=False, allow_unicode=True)
+                    self._write_file(project, index_path, updated_content)
+
+                except Exception as e:
+                    logger.error(f"Could not update index for {topic}: {e}")
 
             logger.info(f"Saved session for {user_id}")
 
@@ -187,17 +242,48 @@ class GitLabService:
             logger.error(f"Error saving session: {e}")
             raise
 
+    def _load_document_answers(self, project, learner_path: str, topic: str) -> Dict[str, dict]:
+        """Load Q&A pairs from study documents in GitLab.
+        Returns dict: "filename.md#Q1" -> {"question": str, "answer": str}
+        """
+        doc_content = {}
+        try:
+            files = self._list_files(project, f"{learner_path}/topics/{topic}")
+            for filename in files:
+                if not filename.endswith(".md") or filename.startswith("_"):
+                    continue
+                content = self._read_file(project, f"{learner_path}/topics/{topic}/{filename}")
+                lines = content.split('\n')
+                current_q = None
+                q_text_parts = []
+                for line in lines:
+                    line = line.strip()
+                    if line.startswith('**Q') and ':**' in line:
+                        if current_q and q_text_parts:
+                            key = f"{filename}#{current_q}"
+                            doc_content.setdefault(key, {})['question'] = ' '.join(q_text_parts).strip()
+                        current_q = line.split(':**')[0].replace('**', '')
+                        first_line = line.split(':**', 1)[1].strip()
+                        q_text_parts = [first_line] if first_line else []
+                    elif line.startswith('**A') and ':**' in line and current_q:
+                        key = f"{filename}#{current_q}"
+                        if q_text_parts:
+                            doc_content.setdefault(key, {})['question'] = ' '.join(q_text_parts).strip()
+                        doc_content.setdefault(key, {})['answer'] = line.split(':**', 1)[1].strip()
+                        current_q = None
+                        q_text_parts = []
+                    elif current_q and line and not line.startswith('**'):
+                        q_text_parts.append(line)
+        except Exception as e:
+            logger.warning(f"Could not load answers for {topic}: {e}")
+        return doc_content
+
     def _format_session_log(self, session: Dict[str, Any]) -> str:
         """Format session data as markdown log"""
         results = session.get("results", [])
-        answered = [r for r in results if not r.get("skipped")]
+        answered = [r for r in results if not r.get("skipped") and r.get("score") is not None]
 
-        if answered:
-            avg_score = sum(r["score"] for r in answered) / len(answered)
-        else:
-            avg_score = 0
-
-        # Get unique topics
+        avg_score = sum(r["score"] for r in answered) / len(answered) if answered else 0
         questions = session.get("questions", [])
         topics = list(set(q.get("topic", "unknown") for q in questions))
 
@@ -229,47 +315,114 @@ average_score: {avg_score:.2f}
         return content
 
     def _user_folder(self, user_id: str) -> str:
-        """Convert Slack user ID to folder name"""
-        # TODO: Map Slack IDs to folder names
-        # For now, use a simple mapping
-        user_map = {
-            # Add mappings as needed
-        }
-        return user_map.get(user_id, "anna")  # Default to anna for testing
+        """Convert Slack user ID to folder name via user_map.yaml in GitLab"""
+        try:
+            project = self.gl.projects.get(self.base_project)
+            content = self._read_file(project, f"{self.learners_path}/user_map.yaml")
+            user_map = yaml.safe_load(content) or {}
+            return user_map.get(user_id, user_id)
+        except Exception as e:
+            logger.warning(f"Could not load user_map.yaml: {e}")
+            return user_id
+
+    def save_profile(self, user_id: str, profile: dict):
+        """Save learner profile to GitLab"""
+        try:
+            project = self.gl.projects.get(self.base_project)
+            learner_path = f"{self.learners_path}/{self._user_folder(user_id)}"
+            content = yaml.dump(profile, default_flow_style=False, allow_unicode=True)
+            self._write_file(project, f"{learner_path}/profile.yaml", content)
+            logger.info(f"Saved profile for {user_id}")
+        except Exception as e:
+            logger.error(f"Could not save profile for {user_id}: {e}")
+            raise
+
+    def load_memory(self, user_id: str) -> dict:
+        """Load learner memory.yaml from GitLab"""
+        try:
+            project = self.gl.projects.get(self.base_project)
+            learner_path = f"{self.learners_path}/{self._user_folder(user_id)}"
+            content = self._read_file(project, f"{learner_path}/memory.yaml")
+            return yaml.safe_load(content) or {}
+        except Exception as e:
+            logger.warning(f"Could not load memory for {user_id}: {e}")
+            return {}
+
+    def save_memory(self, user_id: str, memory: dict):
+        """Save learner memory.yaml to GitLab"""
+        try:
+            project = self.gl.projects.get(self.base_project)
+            learner_path = f"{self.learners_path}/{self._user_folder(user_id)}"
+            content = yaml.dump(memory, default_flow_style=False, allow_unicode=True)
+            self._write_file(project, f"{learner_path}/memory.yaml", content)
+        except Exception as e:
+            logger.error(f"Could not save memory for {user_id}: {e}")
+            raise
+
+    def save_onboarding_state(self, user_id: str, state: dict):
+        """Save onboarding state to GitLab"""
+        try:
+            project = self.gl.projects.get(self.base_project)
+            learner_path = f"{self.learners_path}/{self._user_folder(user_id)}"
+            content = yaml.dump(state, default_flow_style=False, allow_unicode=True)
+            self._write_file(project, f"{learner_path}/onboarding_state.yaml", content)
+        except Exception as e:
+            logger.warning(f"Could not save onboarding state for {user_id}: {e}")
+
+    def load_onboarding_state(self, user_id: str) -> dict:
+        """Load onboarding state from GitLab"""
+        try:
+            project = self.gl.projects.get(self.base_project)
+            learner_path = f"{self.learners_path}/{self._user_folder(user_id)}"
+            content = self._read_file(project, f"{learner_path}/onboarding_state.yaml")
+            return yaml.safe_load(content) or {}
+        except Exception:
+            return {}
+
+    def clear_onboarding_state(self, user_id: str):
+        """Delete onboarding state from GitLab"""
+        try:
+            project = self.gl.projects.get(self.base_project)
+            learner_path = f"{self.learners_path}/{self._user_folder(user_id)}"
+            project.files.delete(
+                file_path=f"{learner_path}/onboarding_state.yaml",
+                branch=self.branch,
+                commit_message="Clear onboarding state"
+            )
+        except Exception:
+            pass  # File may not exist, that's fine
 
     def _list_folders(self, project, path: str) -> List[str]:
-        """List folders in a path"""
+        """List folders (tree items) in a GitLab path"""
         try:
-            items = project.repository_tree(path=path, ref="main")
+            items = project.repository_tree(path=path, ref=self.branch)
             return [item["name"] for item in items if item["type"] == "tree"]
         except Exception:
             return []
 
     def _list_files(self, project, path: str) -> List[str]:
-        """List files in a path"""
+        """List files (blob items) in a GitLab path"""
         try:
-            items = project.repository_tree(path=path, ref="main")
+            items = project.repository_tree(path=path, ref=self.branch)
             return [item["name"] for item in items if item["type"] == "blob"]
         except Exception:
             return []
 
     def _read_file(self, project, path: str) -> str:
         """Read file content from GitLab"""
-        f = project.files.get(file_path=path, ref="main")
+        f = project.files.get(file_path=path, ref=self.branch)
         return f.decode().decode("utf-8")
 
     def _write_file(self, project, path: str, content: str):
         """Write or update file in GitLab"""
         try:
-            # Try to update existing file
-            f = project.files.get(file_path=path, ref="main")
+            f = project.files.get(file_path=path, ref=self.branch)
             f.content = content
-            f.save(branch="main", commit_message=f"Update {path}")
+            f.save(branch=self.branch, commit_message=f"Update {path}")
         except Exception:
-            # Create new file
             project.files.create({
                 "file_path": path,
-                "branch": "main",
+                "branch": self.branch,
                 "content": content,
                 "commit_message": f"Create {path}"
             })

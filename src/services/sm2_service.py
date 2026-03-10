@@ -31,6 +31,19 @@ class SM2Service:
 
         Returns updated schedule data
         """
+        # Handle None grade (grading failed)
+        if grade is None:
+            logger.warning("Grade is None - not updating schedule")
+            return {
+                "interval": question.get("interval", 1),
+                "easiness": question.get("easiness", self.default_easiness),
+                "reps": question.get("reps", 0),
+                "last_reviewed": question.get("last_reviewed"),
+                "next_review": question.get("next_review"),
+                "mastery": question.get("mastery", 0.0),
+                "grading_failed": True
+            }
+
         # Get current values
         easiness = question.get("easiness", self.default_easiness)
         interval = question.get("interval", 1)

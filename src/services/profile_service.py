@@ -1,0 +1,288 @@
+"""
+Profile Service
+Loads and interprets learner profiles for personalized interactions
+"""
+
+import os
+import logging
+import yaml
+from pathlib import Path
+from typing import Dict, Any, Optional
+
+logger = logging.getLogger(__name__)
+
+
+class ProfileService:
+    """
+    Loads learner profiles and provides profile-aware response generation.
+
+    Profiles contain:
+    - Learning level and style
+    - Motivations and drivers
+    - Sensitivity to errors/failure
+    - Feedback preferences
+    - Metaphor preferences
+    - Strengths and growth areas
+    """
+
+    def __init__(self, data_service=None):
+        self.data_service = data_service
+        self.profile_cache = {}  # Cache loaded profiles
+
+    def load_profile(self, user_id: str) -> Dict[str, Any]:
+        """
+        Load comprehensive learner profile.
+
+        Returns profile dict with all settings, or defaults if not found.
+        """
+        # Check cache
+        if user_id in self.profile_cache:
+            return self.profile_cache[user_id]
+
+        profile = self._get_default_profile()
+
+        try:
+            from services.local_file_service import LocalFileService
+            if isinstance(self.data_service, LocalFileService):
+                user_folder = self.data_service._user_folder(user_id)
+                profile_path = self.data_service.base_path / user_folder / "profile.yaml"
+
+                if profile_path.exists():
+                    with open(profile_path, 'r') as f:
+                        loaded = yaml.safe_load(f)
+                        if loaded:
+                            profile.update(loaded)
+                            logger.info(f"Loaded profile for user {user_id}")
+                else:
+                    logger.warning(f"No profile found for user {user_id}, using defaults")
+
+        except Exception as e:
+            logger.warning(f"Could not load profile for {user_id}: {e}")
+
+        # Cache it
+        self.profile_cache[user_id] = profile
+        return profile
+
+    def save_profile(self, user_id: str, profile: Dict[str, Any]):
+        """Save a learner profile and invalidate the cache."""
+        try:
+            from services.local_file_service import LocalFileService
+            if isinstance(self.data_service, LocalFileService):
+                self.data_service.save_profile(user_id, profile)
+                self.invalidate_cache(user_id)
+                logger.info(f"Saved and cached profile for {user_id}")
+        except Exception as e:
+            logger.error(f"Could not save profile for {user_id}: {e}")
+            raise
+
+    def invalidate_cache(self, user_id: str):
+        """Remove a user's profile from cache so the next load re-reads from disk."""
+        if user_id in self.profile_cache:
+            del self.profile_cache[user_id]
+
+    def get_feedback_style(self, user_id: str) -> Dict[str, Any]:
+        """Get feedback preferences for this learner"""
+        profile = self.load_profile(user_id)
+
+        return {
+            "style": profile.get("feedback_preferences", {}).get("style", "analytical-encouraging"),
+            "detail_level": profile.get("feedback_preferences", {}).get("detail_level", "medium"),
+            "tone": profile.get("feedback_preferences", {}).get("tone", "formal-warm"),
+            "directness": profile.get("feedback_preferences", {}).get("criticism_directness", "medium"),
+            "praise_style": profile.get("feedback_preferences", {}).get("praise_style", "specific"),
+            "use_emojis": profile.get("feedback_preferences", {}).get("use_emojis", False)
+        }
+
+    def get_sensitivity_level(self, user_id: str) -> Dict[str, str]:
+        """Get sensitivity settings for this learner"""
+        profile = self.load_profile(user_id)
+
+        return {
+            "error_sensitivity": profile.get("sensitivity", {}).get("error_sensitivity", "medium"),
+            "failure_resilience": profile.get("sensitivity", {}).get("failure_resilience", "medium"),
+            "frustration_threshold": profile.get("sensitivity", {}).get("frustration_threshold", "medium"),
+            "imposter_syndrome": profile.get("sensitivity", {}).get("imposter_syndrome", "medium"),
+            "perfectionism": profile.get("sensitivity", {}).get("perfectionism", "medium")
+        }
+
+    def get_metaphor_preferences(self, user_id: str) -> Dict[str, list]:
+        """Get preferred and avoided metaphors"""
+        profile = self.load_profile(user_id)
+        comm = profile.get("communication", {})
+        metaphors = comm.get("metaphor_preferences", {})
+
+        return {
+            "preferred": metaphors.get("preferred", ["natural-processes", "ancient-wisdom"]),
+            "avoid": metaphors.get("avoid", [])
+        }
+
+    def get_learning_level(self, user_id: str, topic: Optional[str] = None) -> str:
+        """
+        Get learning level for user, optionally for specific topic.
+
+        Returns: "beginner" | "intermediate" | "advanced"
+        """
+        profile = self.load_profile(user_id)
+        level_config = profile.get("learning_level", {})
+
+        # Check topic-specific override
+        if topic:
+            by_topic = level_config.get("by_topic", {})
+            if topic in by_topic:
+                return by_topic[topic]
+
+        # Return general level
+        return level_config.get("general", "intermediate")
+
+    def build_personalized_system_prompt(self, user_id: str, context: str = "feedback", memory_context: str = "") -> str:
+        """
+        Build a personalized system prompt based on learner profile.
+
+        Args:
+            user_id: The learner
+            context: "feedback" | "parsing" | "question" - what Sofi is doing
+
+        Returns:
+            Enhanced system prompt with learner-specific instructions
+        """
+        from config.personality import get_system_prompt, get_archetype_voice, get_archetype_feedback_style
+
+        profile = self.load_profile(user_id)
+        archetype = profile.get("character", {}).get("archetype", "sophia")
+
+        # Use archetype voice as the base identity instead of the default sophia prompt
+        archetype_voice = get_archetype_voice(archetype)
+        archetype_feedback = get_archetype_feedback_style(archetype)
+        base_prompt = f"You are Sofi, an educational tutor.\n\n{archetype_voice}"
+
+        # Get profile-specific settings
+        feedback = self.get_feedback_style(user_id)
+        sensitivity = self.get_sensitivity_level(user_id)
+        metaphors = self.get_metaphor_preferences(user_id)
+        motivation = profile.get("motivations", {}).get("primary", "curiosity")
+
+        # Motivation-specific instructions
+        motivation_instructions = {
+            "curiosity": (
+                "This learner is motivated by CURIOSITY — discovery is the reward.\n"
+                "→ Highlight surprising patterns and unexpected connections.\n"
+                "→ Use phrases like 'What's fascinating here is...' or 'Interestingly, this also appears in...'\n"
+                "→ After a correct answer, offer a deeper 'did you know' angle when relevant."
+            ),
+            "achievement": (
+                "This learner is motivated by ACHIEVEMENT — they want to see progress.\n"
+                "→ Reference their improvement and milestones: 'You've mastered X, here's what's next.'\n"
+                "→ Frame sessions as leveling up: 'This is the harder version of what you just got right.'\n"
+                "→ Make progress visible and concrete."
+            ),
+            "play": (
+                "This learner is motivated by PLAY — learning should feel fun and engaging.\n"
+                "→ Keep the tone light and energetic.\n"
+                "→ Use variety; avoid repetitive or dry phrasing.\n"
+                "→ Make challenges feel like puzzles to solve, not tests to pass."
+            ),
+            "social": (
+                "This learner is motivated by SOCIAL connection — they learn to help others.\n"
+                "→ Frame knowledge as something to share: 'Imagine explaining this to a colleague...'\n"
+                "→ Connect concepts to their impact on others or a larger purpose.\n"
+                "→ Emphasize contribution: 'Understanding this makes you more useful to your team.'"
+            ),
+        }
+        motivation_text = motivation_instructions.get(motivation, motivation_instructions["curiosity"])
+
+        # Build personalization section
+        personalization = f"""
+## Learner Profile Adaptations
+
+**Character Archetype: {archetype.upper()}**
+- When correct: {archetype_feedback['on_correct']}
+- When wrong: {archetype_feedback['on_wrong']}
+
+**Primary Motivation: {motivation.upper()}**
+{motivation_text}
+
+**Feedback Style:** {feedback['style']}
+- Tone: {feedback['tone']}
+- Detail level: {feedback['detail_level']}
+- Criticism directness: {feedback['directness']}
+- Use emojis: {feedback['use_emojis']}
+
+**Sensitivity:**
+- Error sensitivity: {sensitivity['error_sensitivity']}
+  {"→ This learner gets discouraged by mistakes. Be gentle and encouraging." if sensitivity['error_sensitivity'] == 'high' else ""}
+  {"→ This learner views mistakes analytically. Give direct, honest feedback." if sensitivity['error_sensitivity'] == 'low' else ""}
+- Imposter syndrome: {sensitivity['imposter_syndrome']}
+  {"→ Provide reassurance about competence when appropriate." if sensitivity['imposter_syndrome'] == 'high' else ""}
+
+**Communication Preferences:**
+- Preferred metaphors: {', '.join(metaphors['preferred'])}
+  Use these types of metaphors when explaining concepts.
+- Avoid metaphors: {', '.join(metaphors['avoid']) if metaphors['avoid'] else 'none'}
+"""
+
+        # Add context-specific guidance
+        if context == "feedback":
+            if sensitivity['error_sensitivity'] == 'low' and feedback['directness'] == 'high':
+                personalization += """
+**For this learner when giving feedback:**
+- Be direct and analytical
+- Focus on what was wrong and why
+- Skip excessive encouragement
+- Treat mistakes as data points to examine"""
+            elif sensitivity['error_sensitivity'] == 'high':
+                personalization += """
+**For this learner when giving feedback:**
+- Be gentle and supportive
+- Emphasize progress and effort
+- Normalize mistakes as part of learning
+- Celebrate small wins"""
+
+        elif context == "chat":
+            name = profile.get("metadata", {}).get("learner_name", "")
+            if name:
+                personalization += f"\n\nYou are talking with {name}. Use their name occasionally — not every message."
+            personalization += """
+**In conversation mode:**
+- You are curious about this person beyond their studies.
+- Ask about their life, work, interests, and how they're doing.
+- Everything you learn here helps you teach them better.
+- Don't perform warmth — be genuinely interested."""
+
+        if memory_context:
+            personalization += f"\n\n{memory_context}"
+
+        return base_prompt + "\n" + personalization
+
+    def _get_default_profile(self) -> Dict[str, Any]:
+        """Default profile for learners without a profile.yaml"""
+        return {
+            "learning_level": {
+                "general": "intermediate"
+            },
+            "feedback_preferences": {
+                "style": "analytical-encouraging",
+                "detail_level": "medium",
+                "tone": "formal-warm",
+                "use_emojis": False,
+                "criticism_directness": "medium",
+                "praise_style": "specific"
+            },
+            "sensitivity": {
+                "error_sensitivity": "medium",
+                "failure_resilience": "medium",
+                "frustration_threshold": "medium",
+                "imposter_syndrome": "medium",
+                "perfectionism": "medium"
+            },
+            "communication": {
+                "metaphor_preferences": {
+                    "preferred": ["natural-processes", "ancient-wisdom"],
+                    "avoid": []
+                },
+                "explanation_depth": "moderate"
+            },
+            "session_preferences": {
+                "preferred_session_size": 15,
+                "interleaving_enabled": True
+            }
+        }

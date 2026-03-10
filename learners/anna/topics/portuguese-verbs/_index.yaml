@@ -1,7 +1,7 @@
-last_updated: '2026-02-22'
+last_updated: '2026-03-03'
 questions:
-# Recall - Verb Conjugations
-- category: Recall
+- answer: fui, foste, foi
+  category: Recall
   easiness: 2.5
   id: portuguese-verbs.md#Q1
   interval: 1
@@ -12,24 +12,22 @@ questions:
   tags:
   - conjugation
   - ser
-  text: "Conjugate SER in Pretérito Perfeito: eu, tu, ele"
-  answer: "fui, foste, foi"
-
-- category: Recall
-  easiness: 2.5
+  text: 'Conjugate SER in Pretérito Perfeito: eu, tu, ele'
+- answer: estou, estás, está
+  category: Recall
+  easiness: 2.36
   id: portuguese-verbs.md#Q2
   interval: 1
-  last_reviewed: null
-  mastery: 0.0
-  next_review: '2026-02-22'
-  reps: 0
+  last_reviewed: '2026-02-22'
+  mastery: 0.6
+  next_review: '2026-02-23'
+  reps: 1
   tags:
   - conjugation
   - estar
-  text: "Conjugate ESTAR in Presente: eu, tu, ele"
-  answer: "estou, estás, está"
-
-- category: Recall
+  text: 'Conjugate ESTAR in Presente: eu, tu, ele'
+- answer: tinha, tínhamos
+  category: Recall
   easiness: 2.5
   id: portuguese-verbs.md#Q3
   interval: 1
@@ -40,10 +38,9 @@ questions:
   tags:
   - conjugation
   - ter
-  text: "Conjugate TER in Pretérito Imperfeito: eu, nós"
-  answer: "tinha, tínhamos"
-
-- category: Recall
+  text: 'Conjugate TER in Pretérito Imperfeito: eu, nós'
+- answer: vou, vais, vai, vamos
+  category: Recall
   easiness: 2.5
   id: portuguese-verbs.md#Q4
   interval: 1
@@ -54,39 +51,42 @@ questions:
   tags:
   - conjugation
   - ir
-  text: "Conjugate IR in Presente: eu, tu, ele, nós"
-  answer: "vou, vais, vai, vamos"
-
-# Explain - Concepts
-- category: Explain
-  easiness: 2.5
+  text: 'Conjugate IR in Presente: eu, tu, ele, nós'
+- answer: 'SER is for permanent identity (origin, profession, characteristics). ESTAR
+    is for temporary states (mood, location, conditions). Example: ''Ele é simpático''
+    (he''s a kind person) vs ''Ele está simpático hoje'' (he''s being kind today).'
+  category: Explain
+  easiness: 2.36
   id: portuguese-verbs.md#Q5
   interval: 1
-  last_reviewed: null
-  mastery: 0.0
-  next_review: '2026-02-22'
-  reps: 0
+  last_reviewed: '2026-02-22'
+  mastery: 0.6
+  next_review: '2026-02-23'
+  reps: 1
   tags:
   - concept
   - comparison
-  text: "What is the difference between SER and ESTAR?"
-  answer: "SER is for permanent identity (origin, profession, characteristics). ESTAR is for temporary states (mood, location, conditions). Example: 'Ele é simpático' (he's a kind person) vs 'Ele está simpático hoje' (he's being kind today)."
-
-- category: Explain
+  text: What is the difference between SER and ESTAR?
+- answer: 'Perfeito is for completed actions with clear endpoints (snapshot photo).
+    Imperfeito is for ongoing/habitual past, background description, ''used to'' (slow-motion
+    video). Example: ''Ontem comi pizza'' (yesterday I ate) vs ''Comia pizza aos domingos''
+    (I used to eat pizza on Sundays).'
+  category: Explain
   easiness: 2.5
   id: portuguese-verbs.md#Q6
   interval: 1
-  last_reviewed: null
-  mastery: 0.0
-  next_review: '2026-02-22'
-  reps: 0
+  last_reviewed: '2026-02-22'
+  mastery: 0.8
+  next_review: '2026-02-23'
+  reps: 1
   tags:
   - concept
   - tense
-  text: "What is the difference between Pretérito Perfeito and Pretérito Imperfeito?"
-  answer: "Perfeito is for completed actions with clear endpoints (snapshot photo). Imperfeito is for ongoing/habitual past, background description, 'used to' (slow-motion video). Example: 'Ontem comi pizza' (yesterday I ate) vs 'Comia pizza aos domingos' (I used to eat pizza on Sundays)."
-
-- category: Explain
+  text: What is the difference between Pretérito Perfeito and Pretérito Imperfeito?
+- answer: SABER is for knowing a fact or skill ('Sei falar russo' - I know how to
+    speak Russian). CONHECER is for knowing a person or place ('Conheço Lisboa' -
+    I know Lisbon).
+  category: Explain
   easiness: 2.5
   id: portuguese-verbs.md#Q7
   interval: 1
@@ -97,10 +97,10 @@ questions:
   tags:
   - concept
   - comparison
-  text: "What is the difference between SABER and CONHECER?"
-  answer: "SABER is for knowing a fact or skill ('Sei falar russo' - I know how to speak Russian). CONHECER is for knowing a person or place ('Conheço Lisboa' - I know Lisbon)."
-
-- category: Explain
+  text: What is the difference between SABER and CONHECER?
+- answer: 'Take the infinitive and add endings: -ei, -ás, -á, -emos, -ão. Same for
+    all verb types. Only 3 irregular futures: fazer→farei, dizer→direi, trazer→trarei.'
+  category: Explain
   easiness: 2.5
   id: portuguese-verbs.md#Q8
   interval: 1
@@ -110,11 +110,9 @@ questions:
   reps: 0
   tags:
   - grammar
-  text: "How do you form the Future tense in Portuguese?"
-  answer: "Take the infinitive and add endings: -ei, -ás, -á, -emos, -ão. Same for all verb types. Only 3 irregular futures: fazer→farei, dizer→direi, trazer→trarei."
-
-# Apply - Conjugation Practice
-- category: Apply
+  text: How do you form the Future tense in Portuguese?
+- answer: fiz
+  category: Apply
   easiness: 2.5
   id: portuguese-verbs.md#Q9
   interval: 1
@@ -125,24 +123,22 @@ questions:
   tags:
   - conjugation
   - fazer
-  text: "Fill in: 'Ontem _______ (fazer/eu) os trabalhos de casa.'"
-  answer: "fiz"
-
-- category: Apply
-  easiness: 2.5
+  text: 'Fill in: ''Ontem _______ (fazer/eu) os trabalhos de casa.'''
+- answer: queria
+  category: Apply
+  easiness: 2.6
   id: portuguese-verbs.md#Q10
   interval: 1
-  last_reviewed: null
-  mastery: 0.0
-  next_review: '2026-02-22'
-  reps: 0
+  last_reviewed: '2026-02-22'
+  mastery: 1.0
+  next_review: '2026-02-23'
+  reps: 1
   tags:
   - conjugation
   - querer
-  text: "Fill in: 'Quando era criança, _______ (querer/eu) ser médica.'"
-  answer: "queria"
-
-- category: Apply
+  text: 'Fill in: ''Quando era criança, _______ (querer/eu) ser médica.'''
+- answer: veio
+  category: Apply
   easiness: 2.5
   id: portuguese-verbs.md#Q11
   interval: 1
@@ -153,10 +149,9 @@ questions:
   tags:
   - conjugation
   - vir
-  text: "Fill in: 'Ele _______ (vir) de comboio ontem.'"
-  answer: "veio"
-
-- category: Apply
+  text: 'Fill in: ''Ele _______ (vir) de comboio ontem.'''
+- answer: -ava, -avas, -ava, -ávamos, -avam
+  category: Apply
   easiness: 2.5
   id: portuguese-verbs.md#Q12
   interval: 1
@@ -167,11 +162,11 @@ questions:
   tags:
   - conjugation
   - regular-ar
-  text: "Give the -AR verb endings for Pretérito Imperfeito (all persons)"
-  answer: "-ava, -avas, -ava, -ávamos, -avam"
-
-# Connect - Relationships
-- category: Connect
+  text: Give the -AR verb endings for Pretérito Imperfeito (all persons)
+- answer: They share identical Pretérito Perfeito forms (fui/foste/foi/fomos/foram).
+    Context clarifies meaning - 'Fui ao mercado' (I went) vs 'Fui médico' (I was a
+    doctor).
+  category: Connect
   easiness: 2.5
   id: portuguese-verbs.md#Q13
   interval: 1
@@ -181,10 +176,11 @@ questions:
   reps: 0
   tags:
   - irregular
-  text: "IR and SER share identical forms in which tense? Why doesn't this cause confusion?"
-  answer: "They share identical Pretérito Perfeito forms (fui/foste/foi/fomos/foram). Context clarifies meaning - 'Fui ao mercado' (I went) vs 'Fui médico' (I was a doctor)."
-
-- category: Connect
+  text: IR and SER share identical forms in which tense? Why doesn't this cause confusion?
+- answer: 'In EP, the 1st person plural Perfeito has an accent: ''falámos'' (we spoke
+    - past) vs ''falamos'' (we speak - present). Brazilian Portuguese doesn''t make
+    this distinction.'
+  category: Connect
   easiness: 2.5
   id: portuguese-verbs.md#Q14
   interval: 1
@@ -195,20 +191,20 @@ questions:
   tags:
   - comparison
   - ep-vs-bp
-  text: "How does European Portuguese distinguish Presente from Perfeito for -AR verbs that Brazilian Portuguese doesn't?"
-  answer: "In EP, the 1st person plural Perfeito has an accent: 'falámos' (we spoke - past) vs 'falamos' (we speak - present). Brazilian Portuguese doesn't make this distinction."
-
-- category: Connect
+  text: How does European Portuguese distinguish Presente from Perfeito for -AR verbs
+    that Brazilian Portuguese doesn't?
+- answer: MORAR is for physical address ('Moro em Lisboa' - I live in Lisbon). VIVER
+    is for lifestyle or being alive ('Vivo para a meditação' - I live for meditation).
+    Often interchangeable in casual speech.
+  category: Connect
   easiness: 2.5
   id: portuguese-verbs.md#Q15
   interval: 1
-  last_reviewed: null
-  mastery: 0.0
-  next_review: '2026-02-22'
-  reps: 0
+  last_reviewed: '2026-03-03'
+  mastery: 0.8
+  next_review: '2026-03-04'
+  reps: 1
   tags:
   - comparison
-  text: "What's the difference between MORAR and VIVER?"
-  answer: "MORAR is for physical address ('Moro em Lisboa' - I live in Lisbon). VIVER is for lifestyle or being alive ('Vivo para a meditação' - I live for meditation). Often interchangeable in casual speech."
-
+  text: What's the difference between MORAR and VIVER?
 topic: portuguese-verbs

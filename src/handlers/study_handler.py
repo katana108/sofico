@@ -3,9 +3,14 @@ Study Handler
 Manages quiz sessions with spaced repetition and interleaving
 """
 
+import json
 import logging
 from datetime import date
+from pathlib import Path
 from typing import List, Dict, Any
+import random
+
+from config.personality import get_session_opening, get_session_closing
 
 logger = logging.getLogger(__name__)
 
@@ -13,11 +18,30 @@ logger = logging.getLogger(__name__)
 class StudyHandler:
     """Handles study/quiz sessions"""
 
-    def __init__(self, gitlab_service, sm2_service, grading_service):
+    def __init__(self, gitlab_service, sm2_service, session_response_service):
         self.gitlab = gitlab_service
         self.sm2 = sm2_service
-        self.grading = grading_service
+        self.response_service = session_response_service
         self.active_sessions = {}  # user_id -> session state
+        self.personality = self._load_personality()
+
+    def _load_personality(self) -> Dict[str, Any]:
+        """Load Sofi's personality configuration"""
+        try:
+            config_path = Path(__file__).parent.parent / "config" / "personality.json"
+            with open(config_path) as f:
+                return json.load(f)
+        except Exception as e:
+            logger.warning(f"Could not load personality: {e}")
+            return {"responses": {}}
+
+    def _get_response(self, category: str) -> str:
+        """Get a poetic response for session start/end"""
+        if category == "session_start":
+            return get_session_opening()
+        elif category == "session_end":
+            return get_session_closing()
+        return ""
 
     def handle(self, event, say):
         """Handle study request"""
@@ -26,31 +50,92 @@ class StudyHandler:
 
         # Check if user has an active session
         if user in self.active_sessions:
-            self._handle_answer(user, text, say)
+            self._handle_message(user, text, say)
         else:
             self._start_session(user, text, say)
 
+    def _extract_topic_filter(self, text: str) -> str:
+        """Extract topic filter from user request like 'quiz me on portuguese'"""
+        import re
+        text_lower = text.lower().strip()
+
+        # Strip common leading phrases first, so patterns match more naturally
+        # e.g. "can we do just portuguese today?" → "just portuguese today?"
+        leading_phrases = [
+            r"^can we (do )?", r"^let'?s (do )?", r"^i want to (do )?",
+            r"^i'?d like to (do )?", r"^maybe ", r"^can you "
+        ]
+        for phrase in leading_phrases:
+            text_lower = re.sub(phrase, "", text_lower).strip()
+
+        # Now check for patterns that indicate a topic
+        patterns = [
+            "quiz me on ", "test me on ", "quiz on ",
+            "questions on ", "questions about ",
+            "just ", "only ", "focus on ", "do ",
+            "study ", "practice ",
+        ]
+
+        for pattern in patterns:
+            if text_lower.startswith(pattern):
+                topic = text_lower[len(pattern):].strip()
+                # Clean up common trailing words
+                for suffix in [" please", " now", " today", " only", " questions"]:
+                    if topic.endswith(suffix):
+                        topic = topic[:-len(suffix)].strip()
+                # Clean up common leading qualifiers
+                for qualifier in ["only ", "just ", "the ", "some "]:
+                    if topic.startswith(qualifier):
+                        topic = topic[len(qualifier):].strip()
+                if topic and len(topic) > 1:
+                    return topic
+
+        return None
+
     def _start_session(self, user: str, text: str, say):
         """Start a new study session"""
-        say("Let me find your due questions...")
+        # Check for topic filter
+        topic_filter = self._extract_topic_filter(text)
+
+        if topic_filter:
+            say(f"Looking for questions on *{topic_filter}*...")
+        else:
+            say("Let me find your due questions...")
 
         try:
-            # Get due questions from GitLab
-            questions = self.gitlab.get_due_questions(user)
+            # Get due questions, optionally filtered by topic
+            questions = self.gitlab.get_due_questions(user, topic_filter=topic_filter)
 
             if not questions:
-                say(
-                    "No questions due for review today! "
-                    "Upload some study material or check back tomorrow."
-                )
-                return
+                if topic_filter:
+                    # Try LLM fuzzy matching before giving up
+                    available = self.gitlab.get_available_topics(user)
+                    resolved = self.response_service.resolve_topic(topic_filter, available)
+                    if resolved:
+                        logger.info(f"Fuzzy resolved '{topic_filter}' → '{resolved}'")
+                        topic_filter = resolved
+                        questions = self.gitlab.get_due_questions(user, topic_filter=topic_filter)
 
-            # Apply interleaving - shuffle across topics
-            questions = self._interleave_questions(questions)
+                    if not questions:
+                        topics_list = ", ".join(available) if available else "none found"
+                        say(
+                            f"No questions due for *{topic_filter}*.\n"
+                            f"Available topics: {topics_list}"
+                        )
+                        return
+                else:
+                    say(
+                        "No questions due for review today! "
+                        "Upload some study material or check back tomorrow."
+                    )
+                    return
 
-            # Limit to session size
+            # Weighted random selection - lower mastery = higher probability
             session_size = 15  # TODO: Get from user config
-            questions = questions[:session_size]
+            questions = self._weighted_random_select(questions, session_size)
+
+            # Then interleave to mix topics
+            questions = self._interleave_questions(questions)
 
             # Store session state
             self.active_sessions[user] = {
@@ -60,12 +145,16 @@ class StudyHandler:
                 "started_at": date.today().isoformat()
             }
 
+            # Get a session start message from personality
+            start_msg = self._get_response("session_start") or "Let's begin!"
+            topics_str = ', '.join(set(q['topic'] for q in questions))
+
             say(
-                f"Starting study session with {len(questions)} questions.\n"
-                f"Topics: {', '.join(set(q['topic'] for q in questions))}\n\n"
-                f"Answer in your own words. I'll grade and give feedback.\n"
-                f"Type `skip` to skip, `end` to finish early.\n\n"
-                f"---"
+                f"*Starting study session* - {len(questions)} questions\n"
+                f"Topics: {topics_str}\n\n"
+                f"{start_msg}\n\n"
+                f"---\n"
+                f"_Say `end` to stop · `customize` to change my style · `show progress` · `help`_"
             )
 
             self._ask_next_question(user, say)
@@ -93,58 +182,140 @@ class StudyHandler:
             f"{q['text']}"
         )
 
-    def _handle_answer(self, user: str, answer: str, say):
-        """Handle user's answer to current question"""
+    def _handle_message(self, user: str, message: str, say):
+        """Handle any user message during a session using unified LLM service"""
         session = self.active_sessions.get(user)
         if not session:
             return
 
-        # Check for special commands
-        if answer.strip().lower() == "skip":
-            session["results"].append({"skipped": True})
-            session["current_index"] += 1
-            say("Skipped. Moving on...")
-            self._ask_next_question(user, say)
-            return
-
-        if answer.strip().lower() == "end":
-            self._end_session(user, say)
+        # Check for self-assessment (user rating their own answer 0-5)
+        message_stripped = message.strip().lower()
+        if message_stripped in ["0", "1", "2", "3", "4", "5"] and session.get("awaiting_self_grade"):
+            self._handle_self_grade(user, int(message_stripped), say)
             return
 
         # Get current question
         idx = session["current_index"]
         q = session["questions"][idx]
 
-        # Grade the answer using AI
-        say("Grading...")
-        grade_result = self.grading.grade_answer(
-            question=q["text"],
-            expected=q["answer"],
-            user_answer=answer
+        # Load topic notes for RAG context (lets Claude give richer hints)
+        notes_context = ""
+        try:
+            notes_context = self.gitlab.get_topic_notes(user, q.get("topic", ""))
+        except Exception:
+            pass
+
+        # Process through unified LLM service
+        say("Processing...")
+        result = self.response_service.process_message(
+            user_message=message,
+            question_text=q["text"],
+            expected_answer=q["answer"],
+            category=q.get("category", "Recall"),
+            topic=q.get("topic", "general"),
+            user_id=user,
+            notes_context=notes_context
         )
 
-        # Update SM-2 scheduling
-        new_schedule = self.sm2.update_schedule(
-            q,
-            grade_result["score"]
-        )
+        # Handle API error - fall back to self-assessment
+        if result.get("error"):
+            session["awaiting_self_grade"] = True
+            session["pending_question"] = q
+            session["pending_answer"] = message
+
+            say(
+                f"Sorry, {result['response']}\n\n"
+                f"*Reference answer:* {q['answer']}\n\n"
+                f"Please rate yourself (0-5):\n"
+                f"0=blank, 1=wrong, 2=close, 3=mostly right, 4=minor gaps, 5=perfect\n\n"
+                f"Or type `skip` to skip this question."
+            )
+            return
+
+        # Dispatch based on intent
+        intent = result["intent"]
+
+        if intent == "skip":
+            session["results"].append({"skipped": True})
+            session["current_index"] += 1
+            say("Skipped. Moving on...")
+            self._ask_next_question(user, say)
+
+        elif intent == "end":
+            self._end_session(user, say)
+
+        elif intent == "followup":
+            # User asked for help - show hint and repeat question
+            say(
+                f"{result['response']}\n\n"
+                f"---\n"
+                f"*Ready to answer?* Here's the question again:\n\n"
+                f"*{q['text']}*"
+            )
+
+        elif intent == "answer":
+            # Graded answer
+            score = result["score"]
+            if score is None:
+                score = 3  # Default if parsing failed
+
+            # Update SM-2 scheduling
+            new_schedule = self.sm2.update_schedule(q, score)
+
+            # Store result
+            session["results"].append({
+                "question_id": q["id"],
+                "score": score,
+                "feedback": result["response"],
+                "new_schedule": new_schedule
+            })
+
+            # Show feedback
+            say(
+                f"*Score: {score}/5*\n\n"
+                f"{result['response']}\n\n"
+                f"*Reference answer:* {q['answer']}\n\n"
+                f"---"
+            )
+
+            # Move to next question
+            session["current_index"] += 1
+            self._ask_next_question(user, say)
+
+        else:
+            # Unknown intent - treat as answer attempt
+            logger.warning(f"Unknown intent: {intent}, treating as answer")
+            fallback = "I didn't quite understand that. Try answering the question or say skip/end."
+            say(result.get("response", fallback))
+
+    def _handle_self_grade(self, user: str, score: int, say):
+        """Handle user's self-assessment when AI grading failed"""
+        session = self.active_sessions.get(user)
+        if not session:
+            return
+
+        q = session.get("pending_question")
+        if not q:
+            return
+
+        # Clear the pending state
+        session["awaiting_self_grade"] = False
+        session.pop("pending_question", None)
+        session.pop("pending_answer", None)
+
+        # Update SM-2 with self-assessed score
+        new_schedule = self.sm2.update_schedule(q, score)
 
         # Store result
         session["results"].append({
             "question_id": q["id"],
-            "score": grade_result["score"],
-            "feedback": grade_result["feedback"],
-            "new_schedule": new_schedule
+            "score": score,
+            "feedback": "Self-assessed",
+            "new_schedule": new_schedule,
+            "self_graded": True
         })
 
-        # Show feedback
-        score_emoji = ["", "", "", "", "", ""][grade_result["score"]]
-        say(
-            f"{score_emoji} *Score: {grade_result['score']}/5*\n\n"
-            f"{grade_result['feedback']}\n\n"
-            f"*Expected answer:* {q['answer']}\n\n"
-            f"---"
-        )
+        say(f"Self-rated: {score}/5. Moving on...\n---")
 
         # Move to next question
         session["current_index"] += 1
@@ -156,27 +327,73 @@ class StudyHandler:
         if not session:
             return
 
-        results = session["results"]
-        total = len(results)
-        answered = [r for r in results if not r.get("skipped")]
-        skipped = total - len(answered)
+        # Clear any pending self-grade state
+        session.pop("awaiting_self_grade", None)
+        session.pop("pending_question", None)
+        session.pop("pending_answer", None)
 
-        if answered:
-            avg_score = sum(r["score"] for r in answered) / len(answered)
+        results = session["results"]
+        total_questions = len(session["questions"])
+        total_answered = len(results)
+        skipped = len([r for r in results if r.get("skipped")])
+        graded = [r for r in results if not r.get("skipped") and r.get("score") is not None]
+        self_graded = [r for r in graded if r.get("self_graded")]
+
+        if graded:
+            avg_score = sum(r["score"] for r in graded) / len(graded)
         else:
             avg_score = 0
 
-        # Save results to GitLab
+        # Save results
         try:
             self.gitlab.save_session_results(user, session)
-            say(
-                f"*Session Complete!*\n\n"
-                f"Questions: {total}\n"
-                f"Answered: {len(answered)}\n"
-                f"Skipped: {skipped}\n"
-                f"Average score: {avg_score:.1f}/5\n\n"
-                f"Your progress has been saved. See you next time!"
-            )
+
+            # Get closing message
+            end_msg = self._get_response("session_end") or "Good work today!"
+
+            # Performance indicator
+            if avg_score >= 4:
+                perf = "Excellent!"
+            elif avg_score >= 3:
+                perf = "Good progress!"
+            else:
+                perf = "Keep practicing!"
+
+            # Build stats message
+            stats = f"*Session Complete!* {perf}\n\n"
+            stats += f"Questions in session: {total_questions}\n"
+            stats += f"Questions answered: {total_answered}\n"
+
+            if skipped > 0:
+                stats += f"Skipped: {skipped}\n"
+            if self_graded:
+                stats += f"Self-graded: {len(self_graded)}\n"
+
+            if graded:
+                stats += f"\n*Average score: {avg_score:.1f}/5*\n"
+
+                # Score breakdown
+                score_counts = {0: 0, 1: 0, 2: 0, 3: 0, 4: 0, 5: 0}
+                for r in graded:
+                    score_counts[r["score"]] = score_counts.get(r["score"], 0) + 1
+
+                breakdown = []
+                if score_counts[5] > 0:
+                    breakdown.append(f"Perfect: {score_counts[5]}")
+                if score_counts[4] > 0:
+                    breakdown.append(f"Good: {score_counts[4]}")
+                if score_counts[3] > 0:
+                    breakdown.append(f"OK: {score_counts[3]}")
+                if score_counts[2] + score_counts[1] + score_counts[0] > 0:
+                    needs_work = score_counts[2] + score_counts[1] + score_counts[0]
+                    breakdown.append(f"Needs review: {needs_work}")
+
+                if breakdown:
+                    stats += "  " + " | ".join(breakdown) + "\n"
+
+            stats += f"\n{end_msg}"
+            say(stats)
+
         except Exception as e:
             logger.error(f"Error saving session: {e}")
             say(f"Session ended but I couldn't save results: {str(e)}")
@@ -184,31 +401,72 @@ class StudyHandler:
         # Clean up
         del self.active_sessions[user]
 
-    def _interleave_questions(self, questions: List[Dict]) -> List[Dict]:
-        """Shuffle questions to interleave topics"""
-        from random import shuffle
+    def _weighted_random_select(self, questions: List[Dict], count: int) -> List[Dict]:
+        """
+        Select questions with weighted randomization.
+        Lower mastery = higher probability of being selected.
+        But ALL questions have a chance to appear.
+        """
+        if len(questions) <= count:
+            random.shuffle(questions)
+            return questions
 
-        # Group by topic
-        by_topic = {}
+        # Calculate weights: lower mastery = higher weight
+        # mastery is 0.0 to 1.0, we want weight to be higher for lower mastery
+        weights = []
         for q in questions:
-            topic = q.get("topic", "unknown")
-            if topic not in by_topic:
-                by_topic[topic] = []
-            by_topic[topic].append(q)
+            mastery = q.get("mastery", 0.0)
+            # Weight formula: (1 - mastery) + 0.1
+            # This gives: mastery=0 -> weight=1.1, mastery=1 -> weight=0.1
+            # Even mastered questions have some chance (0.1)
+            weight = (1.0 - mastery) + 0.1
+            weights.append(weight)
 
-        # Interleave: take one from each topic in rotation
+        # Use random.choices with weights (allows duplicates, so we need to handle that)
+        selected = []
+        remaining = list(range(len(questions)))
+        remaining_weights = weights.copy()
+
+        for _ in range(count):
+            if not remaining:
+                break
+
+            # Select one index based on weights
+            chosen_idx = random.choices(remaining, weights=remaining_weights, k=1)[0]
+
+            # Find position in remaining list and remove it
+            pos = remaining.index(chosen_idx)
+            remaining.pop(pos)
+            remaining_weights.pop(pos)
+
+            selected.append(questions[chosen_idx])
+
+        return selected
+
+    def _interleave_questions(self, questions: List[Dict]) -> List[Dict]:
+        """
+        Shuffle questions so no two consecutive questions share the same topic.
+        Feels random, not folder-by-folder.
+        """
+        questions = list(questions)
+        random.shuffle(questions)
+
         result = []
-        topic_lists = list(by_topic.values())
+        deferred = []
 
-        # Shuffle within each topic
-        for lst in topic_lists:
-            shuffle(lst)
+        for q in questions:
+            if result and result[-1].get("topic") == q.get("topic"):
+                deferred.append(q)
+            else:
+                result.append(q)
+                # Try to slot in any deferred questions now that topic has changed
+                still_deferred = []
+                for dq in deferred:
+                    if result[-1].get("topic") != dq.get("topic"):
+                        result.append(dq)
+                    else:
+                        still_deferred.append(dq)
+                deferred = still_deferred
 
-        # Round-robin through topics
-        while any(topic_lists):
-            for lst in topic_lists:
-                if lst:
-                    result.append(lst.pop(0))
-            topic_lists = [lst for lst in topic_lists if lst]
-
+        result.extend(deferred)
         return result

@@ -1,0 +1,15 @@
+learner_name: "Grant"
+
+level: "intermediate"
+
+focus_areas: []
+
+learning_style: "balanced"
+
+preferred_session_size: 15
+interleaving_enabled: true
+
+reminder_enabled: false
+reminder_time: "09:00"
+
+personality_preference: "warm"
