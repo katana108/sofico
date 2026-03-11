@@ -19,7 +19,7 @@ class LocalFileService:
     def __init__(self, base_path: str = None):
         self.base_path = Path(base_path or os.getenv(
             "SOFI_LEARNERS_PATH",
-            "/Users/amikeda/Smithy/sofi/learners"
+            str(Path(__file__).resolve().parent.parent.parent / "learners")
         ))
         logger.info(f"LocalFileService initialized with base_path: {self.base_path}")
 
