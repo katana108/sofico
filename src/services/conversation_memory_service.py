@@ -286,7 +286,7 @@ Be specific. Only include what actually happened in this session. If nothing not
 
         try:
             response = self.client.messages.create(
-                model="claude-haiku-4-5-20251001",
+                model="claude-sonnet-4-6",
                 max_tokens=400,
                 messages=[{"role": "user", "content": prompt}]
             )
@@ -357,7 +357,7 @@ Return raw JSON only (no markdown):
 
         try:
             response = self.client.messages.create(
-                model="claude-haiku-4-5-20251001",
+                model="claude-sonnet-4-6",
                 max_tokens=350,
                 messages=[{"role": "user", "content": prompt}]
             )

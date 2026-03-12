@@ -33,7 +33,7 @@ class SessionResponseService:
         self.client = anthropic.Anthropic(
             api_key=os.getenv("ANTHROPIC_API_KEY")
         )
-        self.model = "claude-haiku-4-5-20251001"
+        self.model = "claude-sonnet-4-6"
         self.profile_service = ProfileService(data_service=data_service)
         self.memory_service = memory_service
 
