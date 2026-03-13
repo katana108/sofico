@@ -134,12 +134,6 @@ class SofiSlackBot:
 
         # ── AUTO-ONBOARD: Brand new user ──────────────────────────────────────
         if self._is_new_user(user):
-            memory_say(
-                "Hello! I'm *Sofi*, your learning companion.\n\n"
-                "Before we begin, I'd like to ask you a few quick questions — "
-                "it takes about 2 minutes and helps me teach in a way that works for you.\n\n"
-                "Say *skip setup* at any time to jump straight in."
-            )
             self.onboarding_handler.start(user, memory_say)
             return
 
