@@ -10,11 +10,16 @@ spec:
   selector:
     matchLabels:
       app: sofi
+      component: ai-agent
   template:
     metadata:
       labels:
         app: sofi
+        component: ai-agent
     spec:
+      imagePullSecrets:
+        - name: gitlab-registry
+
       # Init Containers
       initContainers:
       # Copy Claude OAuth credentials from secret to writable volume
@@ -40,27 +45,10 @@ spec:
       containers:
       - name: sofi
         image: registry.gitlab.com/the-smithy1/agents/sofi:latest
+        envFrom:
+          - secretRef:
+              name: sofi-secrets
         env:
-        - name: ANTHROPIC_API_KEY
-          valueFrom:
-            secretKeyRef:
-              name: anthropic-api-key
-              key: api-key
-        - name: GITLAB_ACCESS_TOKEN
-          valueFrom:
-            secretKeyRef:
-              name: gitlab-token
-              key: token
-        - name: SLACK_BOT_TOKEN
-          valueFrom:
-            secretKeyRef:
-              name: slack-sofi-tokens
-              key: bot-token
-        - name: SLACK_APP_TOKEN
-          valueFrom:
-            secretKeyRef:
-              name: slack-sofi-tokens
-              key: app-token
         - name: GITLAB_URL
           value: "https://gitlab.com"
         - name: GITLAB_LEARNERS_PROJECT
@@ -87,6 +75,8 @@ spec:
         volumeMounts:
           - name: claude-config
             mountPath: /home/sofi/.claude-config
+          - name: workspace
+            mountPath: /app/learners
         # Socket Mode bot — no HTTP port, use process liveness check
         livenessProbe:
           exec:
@@ -103,5 +93,8 @@ spec:
         - name: claude-config
           emptyDir:
             sizeLimit: 100Mi
+        - name: workspace
+          persistentVolumeClaim:
+            claimName: sofi-workspace
 
       restartPolicy: Always
