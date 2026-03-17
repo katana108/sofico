@@ -1,4 +1,5 @@
 draft:
+  archetype: sophia
   name: Asp
 is_update: false
-state: archetype
+state: motivation
