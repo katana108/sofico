@@ -1,5 +1,6 @@
 draft:
   archetype: sophia
+  motivation: curiosity
   name: Asp
 is_update: false
-state: motivation
+state: error_style
