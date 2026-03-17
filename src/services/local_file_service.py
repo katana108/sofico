@@ -355,6 +355,17 @@ average_score: {avg_score:.2f}
 
         return content
 
+    def load_profile(self, user_id: str) -> dict:
+        """Load learner profile from local file"""
+        try:
+            profile_path = self.base_path / self._user_folder(user_id) / "profile.yaml"
+            if profile_path.exists():
+                with open(profile_path, 'r') as f:
+                    return yaml.safe_load(f) or {}
+        except Exception as e:
+            logger.warning(f"Could not load profile for {user_id}: {e}")
+        return {}
+
     def save_profile(self, user_id: str, profile: dict):
         """Save learner profile to profile.yaml"""
         learner_path = self.base_path / self._user_folder(user_id)

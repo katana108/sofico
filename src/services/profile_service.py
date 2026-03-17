@@ -42,20 +42,12 @@ class ProfileService:
         profile = self._get_default_profile()
 
         try:
-            from services.local_file_service import LocalFileService
-            if isinstance(self.data_service, LocalFileService):
-                user_folder = self.data_service._user_folder(user_id)
-                profile_path = self.data_service.base_path / user_folder / "profile.yaml"
-
-                if profile_path.exists():
-                    with open(profile_path, 'r') as f:
-                        loaded = yaml.safe_load(f)
-                        if loaded:
-                            profile.update(loaded)
-                            logger.info(f"Loaded profile for user {user_id}")
-                else:
-                    logger.warning(f"No profile found for user {user_id}, using defaults")
-
+            loaded = self.data_service.load_profile(user_id)
+            if loaded:
+                profile.update(loaded)
+                logger.info(f"Loaded profile for user {user_id}")
+            else:
+                logger.warning(f"No profile found for user {user_id}, using defaults")
         except Exception as e:
             logger.warning(f"Could not load profile for {user_id}: {e}")
 

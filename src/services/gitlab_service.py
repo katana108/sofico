@@ -325,6 +325,17 @@ average_score: {avg_score:.2f}
             logger.warning(f"Could not load user_map.yaml: {e}")
             return user_id
 
+    def load_profile(self, user_id: str) -> dict:
+        """Load learner profile from GitLab"""
+        try:
+            project = self.gl.projects.get(self.base_project)
+            learner_path = f"{self.learners_path}/{self._user_folder(user_id)}"
+            content = self._read_file(project, f"{learner_path}/profile.yaml")
+            return yaml.safe_load(content) or {}
+        except Exception as e:
+            logger.warning(f"Could not load profile for {user_id}: {e}")
+            return {}
+
     def save_profile(self, user_id: str, profile: dict):
         """Save learner profile to GitLab"""
         try:
