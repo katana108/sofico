@@ -8,13 +8,13 @@ feedback_preferences:
   use_emojis: false
 interests:
   background_knowledge:
-  - psychology  and art
+  - psychology
 learning_level:
   general: intermediate
 metadata:
   created: '2026-03-17'
   last_updated: '2026-03-17'
-  learner_name: Asp
+  learner_name: Ab
 motivations:
   primary: curiosity
 sensitivity:
