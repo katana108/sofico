@@ -1,3 +1,4 @@
-draft: {}
+draft:
+  name: Asp
 is_update: false
-state: name
+state: archetype
