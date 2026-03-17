@@ -107,16 +107,26 @@ class OnboardingHandler:
 
     def start(self, user_id: str, say, is_update: bool = False):
         """Begin the onboarding flow."""
-        session = {"state": "name", "draft": {}, "is_update": is_update}
-        self.active_onboardings[user_id] = session
-        self._save_state(user_id)
-
         if is_update:
+            # Skip name on updates — load existing name from profile
+            existing_profile = self.profile_service.load_profile(user_id)
+            existing_name = existing_profile.get("metadata", {}).get("learner_name", "")
+            session = {"state": "archetype", "draft": {"name": existing_name}, "is_update": True}
+            self.active_onboardings[user_id] = session
+            self._save_state(user_id)
             say(
                 "Let's update your preferences. I'll ask you a few quick questions.\n\n"
-                "What's your name? (or the name you'd like me to use)"
+                "How would you like me to show up for you?\n\n"
+                "*1* — Wise mentor — thoughtful, philosophical, asks you to reflect\n"
+                "*2* — Martial arts master — direct, disciplined, demands precision\n"
+                "*3* — Patient teacher — gentle, encouraging, thorough\n"
+                "*4* — Research advisor — rigorous, curious, precise\n\n"
+                "Type *1, 2, 3, or 4*."
             )
         else:
+            session = {"state": "name", "draft": {}, "is_update": False}
+            self.active_onboardings[user_id] = session
+            self._save_state(user_id)
             say(
                 "Welcome! I'm *Sofi*, your learning companion. "
                 "Before we begin, I'd love to get to know you a little.\n\n"
