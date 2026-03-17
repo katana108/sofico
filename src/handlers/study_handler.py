@@ -177,10 +177,8 @@ class StudyHandler:
             return
 
         q = questions[idx]
-        say(
-            f"*Question {idx + 1}/{len(questions)}* ({q['topic']} - {q['category']})\n\n"
-            f"{q['text']}"
-        )
+        total = len(questions)
+        say(f"_{idx + 1}/{total}_ — *{q['topic']}*\n\n{q['text']}")
 
     def _handle_message(self, user: str, message: str, say):
         """Handle any user message during a session using unified LLM service"""
@@ -245,13 +243,8 @@ class StudyHandler:
             self._end_session(user, say)
 
         elif intent == "followup":
-            # User asked for help - show hint and repeat question
-            say(
-                f"{result['response']}\n\n"
-                f"---\n"
-                f"*Ready to answer?* Here's the question again:\n\n"
-                f"*{q['text']}*"
-            )
+            # User asked for help — respond naturally, let them answer when ready
+            say(result['response'])
 
         elif intent == "answer":
             # Graded answer
@@ -271,12 +264,7 @@ class StudyHandler:
             })
 
             # Show feedback
-            say(
-                f"*Score: {score}/5*\n\n"
-                f"{result['response']}\n\n"
-                f"*Reference answer:* {q['answer']}\n\n"
-                f"---"
-            )
+            say(f"{result['response']}\n\n---")
 
             # Move to next question
             session["current_index"] += 1

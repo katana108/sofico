@@ -1,65 +1,58 @@
 """
 Onboarding Handler
-Runs a 5-question conversational setup to build a learner's profile.yaml
+LLM-driven conversational profile setup. No state machine — Claude conducts
+a natural conversation and extracts profile data when it has everything it needs.
 
 Triggered by: "customize", "my preferences", "set up profile"
 Also auto-triggered for new users with no profile on first greeting.
-
-State machine:
-    name → archetype → motivation → error_style → background → done
 """
 
+import json
 import logging
+import os
 from datetime import date
 from typing import Dict, Any
 
+import anthropic
+
 logger = logging.getLogger(__name__)
 
-# ── Archetype options ────────────────────────────────────────────────────────
+ONBOARDING_SYSTEM_PROMPT = """You are Sofi, a warm and curious learning companion. You are meeting a learner and want to understand how to teach them best.
 
-ARCHETYPES = {
-    "1": ("sophia",          "Wise mentor — thoughtful, philosophical, Socratic"),
-    "2": ("sensei",          "Martial arts master — direct, disciplined, demands precision"),
-    "3": ("grandmother",     "Patient teacher — gentle, encouraging, thorough"),
-    "4": ("research-mentor", "Research advisor — rigorous, empirical, treats you as a peer"),
-}
+Your goal is to naturally discover 5 things through friendly conversation:
+1. Their **name**
+2. Their preferred **teaching style** — how they like to be taught:
+   - *sophia*: wise mentor, thoughtful, philosophical, Socratic — asks you to reflect
+   - *sensei*: martial arts master, direct, disciplined, demands precision
+   - *grandmother*: patient teacher, gentle, encouraging, thorough
+   - *research-mentor*: research advisor, rigorous, empirical, treats you as a peer
+3. What **motivates** them to learn:
+   - *curiosity*: loves figuring things out, discovery is the reward
+   - *achievement*: loves seeing progress and leveling up
+   - *play*: wants it to be fun and engaging, like a game
+   - *social*: learns to help others or be part of something bigger
+4. How they handle **mistakes** (error_sensitivity):
+   - *low*: wants direct feedback, no softening needed
+   - *medium*: analytical and conversational about errors
+   - *high*: gets discouraged by mistakes, needs gentle encouragement
+5. Their **background** — what they already know well and what they're curious about
 
-# ── Motivation options ───────────────────────────────────────────────────────
-# Based on four intrinsic motivation types from educational research.
-# Each type produces genuinely different Sofi behavior:
-#   curiosity   → highlights surprising patterns, "what's fascinating here is..."
-#   achievement → progress framing, milestones, "you've improved X% on this"
-#   play        → lighter tone, variety, gamified language
-#   social      → contribution framing, "imagine explaining this to a colleague..."
+Guidelines:
+- Be genuinely warm and curious, not clinical or formal
+- Ask 1-2 things at a time — don't bombard them with questions
+- If they give a vague or unexpected answer, explore it with a follow-up question
+- If they seem uncertain about a choice, help them figure it out through conversation
+- Keep your responses short: 2-4 sentences
+- It's fine if the conversation takes several turns — that's natural
 
-MOTIVATIONS = {
-    "1": "curiosity",
-    "2": "achievement",
-    "3": "play",
-    "4": "social",
-}
+When you are confident you have clear answers for all 5 fields, end your message with this exact line (on its own line at the very end, no extra text after it):
+PROFILE_COMPLETE:{"name":"...","archetype":"...","motivation":"...","error_sensitivity":"...","background":"..."}
 
-# ── Error sensitivity options ────────────────────────────────────────────────
+Valid archetype values: sophia, sensei, grandmother, research-mentor
+Valid motivation values: curiosity, achievement, play, social
+Valid error_sensitivity values: low, medium, high
 
-ERROR_STYLES = {
-    "1": {
-        "error_sensitivity": "low",
-        "criticism_directness": "high",
-        "feedback_style": "direct",
-    },
-    "2": {
-        "error_sensitivity": "medium",
-        "criticism_directness": "medium",
-        "feedback_style": "analytical-encouraging",
-    },
-    "3": {
-        "error_sensitivity": "high",
-        "criticism_directness": "low",
-        "feedback_style": "encouraging",
-    },
-}
-
-# ── Archetype confirmation messages ─────────────────────────────────────────
+Do not include PROFILE_COMPLETE until you genuinely have confident answers for all 5 fields."""
 
 CONFIRMATIONS = {
     "sophia": (
@@ -80,61 +73,84 @@ CONFIRMATIONS = {
     ),
 }
 
+ERROR_STYLE_MAP = {
+    "low": {
+        "error_sensitivity": "low",
+        "criticism_directness": "high",
+        "feedback_style": "direct",
+    },
+    "medium": {
+        "error_sensitivity": "medium",
+        "criticism_directness": "medium",
+        "feedback_style": "analytical-encouraging",
+    },
+    "high": {
+        "error_sensitivity": "high",
+        "criticism_directness": "low",
+        "feedback_style": "encouraging",
+    },
+}
+
 
 class OnboardingHandler:
     """
-    Manages the conversational profile setup for new and returning learners.
+    Manages conversational profile setup using Claude.
+    No state machine — the LLM conducts the conversation and signals
+    completion by outputting PROFILE_COMPLETE: followed by JSON.
 
-    active_onboardings: user_id → { state, draft }
+    active_onboardings: user_id → { history: [...], is_update: bool }
     """
-
-    STATES = ["name", "archetype", "motivation", "error_style", "background"]
 
     def __init__(self, data_service, profile_service):
         self.data_service = data_service
         self.profile_service = profile_service
         self.active_onboardings: Dict[str, Dict[str, Any]] = {}
+        self.client = anthropic.Anthropic(api_key=os.getenv("ANTHROPIC_API_KEY"))
+        self.model = "claude-sonnet-4-6"
 
     def is_active(self, user_id: str) -> bool:
         if user_id in self.active_onboardings:
             return True
-        # Check disk — recovers state after bot restart
+        # Recover state after bot restart
         state = self.data_service.load_onboarding_state(user_id)
-        if state:
+        if state and state.get("history"):
             self.active_onboardings[user_id] = state
             return True
         return False
 
     def start(self, user_id: str, say, is_update: bool = False):
-        """Begin the onboarding flow."""
+        """Begin the onboarding conversation."""
         if is_update:
-            # Skip name on updates — load existing name from profile
             existing_profile = self.profile_service.load_profile(user_id)
             existing_name = existing_profile.get("metadata", {}).get("learner_name", "")
-            session = {"state": "archetype", "draft": {"name": existing_name}, "is_update": True}
-            self.active_onboardings[user_id] = session
-            self._save_state(user_id)
-            say(
-                "Let's update your preferences. I'll ask you a few quick questions.\n\n"
-                "How would you like me to show up for you?\n\n"
-                "*1* — Wise mentor — thoughtful, philosophical, asks you to reflect\n"
-                "*2* — Martial arts master — direct, disciplined, demands precision\n"
-                "*3* — Patient teacher — gentle, encouraging, thorough\n"
-                "*4* — Research advisor — rigorous, curious, precise\n\n"
-                "Type *1, 2, 3, or 4*."
-            )
+            if existing_name:
+                opening = (
+                    f"Let's update your learning preferences, {existing_name}. "
+                    "Has anything changed about how you like to be taught, "
+                    "what motivates you, or how you prefer to receive feedback?"
+                )
+            else:
+                opening = (
+                    "Let's update your learning preferences. "
+                    "Tell me a bit about how you like to learn and what motivates you."
+                )
         else:
-            session = {"state": "name", "draft": {}, "is_update": False}
-            self.active_onboardings[user_id] = session
-            self._save_state(user_id)
-            say(
+            opening = (
                 "Welcome! I'm *Sofi*, your learning companion. "
-                "Before we begin, I'd love to get to know you a little.\n\n"
+                "Before we begin, I'd love to get to know you a little. "
                 "What's your name?"
             )
 
+        session = {
+            "history": [{"role": "assistant", "content": opening}],
+            "is_update": is_update,
+        }
+        self.active_onboardings[user_id] = session
+        self._save_state(user_id)
+        say(opening)
+
     def handle(self, event, say):
-        """Process the user's current answer and advance the state machine."""
+        """Process a user message during onboarding."""
         user_id = event.get("user")
         text = event.get("text", "").strip()
 
@@ -142,24 +158,49 @@ class OnboardingHandler:
             return
 
         session = self.active_onboardings[user_id]
-        state = session["state"]
+        history = session["history"]
 
-        if state == "name":
-            self._handle_name(user_id, text, say)
+        history.append({"role": "user", "content": text})
 
-        elif state == "archetype":
-            self._handle_archetype(user_id, text, say)
+        try:
+            response = self.client.messages.create(
+                model=self.model,
+                max_tokens=400,
+                system=ONBOARDING_SYSTEM_PROMPT,
+                messages=history,
+            )
+            reply = response.content[0].text.strip()
+        except Exception as e:
+            logger.error(f"Error in onboarding LLM call for {user_id}: {e}")
+            say("I'm having a little trouble right now — please try again in a moment.")
+            return
 
-        elif state == "motivation":
-            self._handle_motivation(user_id, text, say)
+        if "PROFILE_COMPLETE:" in reply:
+            # Split conversational part from the JSON
+            parts = reply.split("PROFILE_COMPLETE:", 1)
+            conversational_part = parts[0].strip()
+            json_str = parts[1].strip()
 
-        elif state == "error_style":
-            self._handle_error_style(user_id, text, say)
+            if conversational_part:
+                say(conversational_part)
 
-        elif state == "background":
-            self._handle_background(user_id, text, say)
+            try:
+                profile_data = json.loads(json_str)
+                self._save_and_confirm(user_id, profile_data, say)
+            except (json.JSONDecodeError, KeyError) as e:
+                logger.error(f"Failed to parse profile JSON for {user_id}: {e} | raw: {json_str}")
+                # Keep conversation going rather than crashing
+                history.append({"role": "assistant", "content": conversational_part or reply})
+                self._save_state(user_id)
+        else:
+            history.append({"role": "assistant", "content": reply})
+            # Only keep last 20 messages to avoid huge stored state
+            if len(history) > 20:
+                session["history"] = history[-20:]
+            self._save_state(user_id)
+            say(reply)
 
-    # ── State handlers ────────────────────────────────────────────────────────
+    # ── Internal helpers ──────────────────────────────────────────────────────
 
     def _save_state(self, user_id: str):
         try:
@@ -167,96 +208,20 @@ class OnboardingHandler:
         except Exception as e:
             logger.warning(f"Could not persist onboarding state for {user_id}: {e}")
 
-    def _handle_name(self, user_id: str, text: str, say):
-        parts = text.strip().split()
-        if not parts:
-            say("What's your name? (just type it and hit send)")
-            return
-        name = parts[0].capitalize()  # Just the first word
-        self.active_onboardings[user_id]["draft"]["name"] = name
-        self.active_onboardings[user_id]["state"] = "archetype"
-        self._save_state(user_id)
+    def _save_and_confirm(self, user_id: str, profile_data: dict, say):
+        """Build and save the profile, then send confirmation in archetype voice."""
+        name = profile_data.get("name", "Learner")
+        archetype = profile_data.get("archetype", "sophia")
+        motivation = profile_data.get("motivation", "curiosity")
+        error_sensitivity = profile_data.get("error_sensitivity", "medium")
+        background = profile_data.get("background", "")
 
-        say(
-            f"Nice to meet you, *{name}*! How would you like me to show up for you?\n\n"
-            "*1* — Wise mentor — thoughtful, philosophical, asks you to reflect\n"
-            "*2* — Martial arts master — direct, disciplined, demands precision\n"
-            "*3* — Patient teacher — gentle, encouraging, thorough\n"
-            "*4* — Research advisor — rigorous, curious, precise\n\n"
-            "Type *1, 2, 3, or 4*."
-        )
+        # Normalise archetype in case LLM output slightly off
+        valid_archetypes = {"sophia", "sensei", "grandmother", "research-mentor"}
+        if archetype not in valid_archetypes:
+            archetype = "sophia"
 
-    def _handle_archetype(self, user_id: str, text: str, say):
-        choice = text.strip()
-        if choice not in ARCHETYPES:
-            say("Just type *1, 2, 3, or 4* to choose.")
-            return
-
-        archetype, _ = ARCHETYPES[choice]
-        self.active_onboardings[user_id]["draft"]["archetype"] = archetype
-        self.active_onboardings[user_id]["state"] = "motivation"
-        self._save_state(user_id)
-
-        say(
-            "What makes learning enjoyable for you?\n\n"
-            "*1* — Curiosity — I love figuring things out and asking 'why' — the discovery is the reward\n"
-            "*2* — Achievement — I love seeing progress and leveling up — finishing things motivates me\n"
-            "*3* — Play — I want it to be fun and engaging — if it feels like a game, I'm in\n"
-            "*4* — Social — I learn to help others or be part of something bigger\n\n"
-            "Type *1, 2, 3, or 4*."
-        )
-
-    def _handle_motivation(self, user_id: str, text: str, say):
-        choice = text.strip()
-        if choice not in MOTIVATIONS:
-            say("Just type *1, 2, 3, or 4* to choose.")
-            return
-
-        motivation = MOTIVATIONS[choice]
-        self.active_onboardings[user_id]["draft"]["motivation"] = motivation
-        self.active_onboardings[user_id]["state"] = "error_style"
-        self._save_state(user_id)
-
-        say(
-            "When you get something wrong, what works best?\n\n"
-            "*1* — Just tell me directly — I don't need softening\n"
-            "*2* — Show me where I went wrong, conversationally\n"
-            "*3* — Be gentle — mistakes discourage me\n\n"
-            "Type *1, 2, or 3*."
-        )
-
-    def _handle_error_style(self, user_id: str, text: str, say):
-        choice = text.strip()
-        if choice not in ERROR_STYLES:
-            say("Just type *1, 2, or 3* to choose.")
-            return
-
-        error_prefs = ERROR_STYLES[choice]
-        self.active_onboardings[user_id]["draft"]["error_prefs"] = error_prefs
-        self.active_onboardings[user_id]["state"] = "background"
-        self._save_state(user_id)
-
-        say(
-            "Last one. Tell me a bit about yourself:\n\n"
-            "• What do you already know well?\n"
-            "• What are you curious about beyond what you're currently studying?\n\n"
-            "A few sentences is plenty — this helps me find good analogies when I explain things."
-        )
-
-    def _handle_background(self, user_id: str, text: str, say):
-        self.active_onboardings[user_id]["draft"]["background"] = text
-        self._save_and_confirm(user_id, say)
-
-    # ── Profile save ──────────────────────────────────────────────────────────
-
-    def _save_and_confirm(self, user_id: str, say):
-        """Build the profile dict, save it, and send confirmation."""
-        draft = self.active_onboardings[user_id]["draft"]
-        name = draft.get("name", "Learner")
-        archetype = draft.get("archetype", "sophia")
-        motivation = draft.get("motivation", "curiosity")
-        error_prefs = draft.get("error_prefs", ERROR_STYLES["2"])
-        background = draft.get("background", "")
+        error_prefs = ERROR_STYLE_MAP.get(error_sensitivity, ERROR_STYLE_MAP["medium"])
 
         profile = {
             "metadata": {
@@ -302,7 +267,6 @@ class OnboardingHandler:
             del self.active_onboardings[user_id]
             return
 
-        # Send confirmation in the learner's chosen archetype voice
         template = CONFIRMATIONS.get(archetype, CONFIRMATIONS["sophia"])
         say(template.format(name=name))
 
