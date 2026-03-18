@@ -7,4 +7,34 @@ history:
 - content: Got it, **An** it is! 😊 Just to make sure I have everything updated correctly,
     can you remind me of your preferred teaching style and what motivates you to learn?
   role: assistant
+- content: well maybe you can give me some hints? what can i choose? examples?
+  role: user
+- content: 'Of course! Here are some options to spark your thinking:
+
+
+    **Teaching style** — do you prefer someone who...
+
+    - Asks you deep questions to help you discover answers yourself? *(wise mentor)*
+
+    - Is direct and precise, no fluff, just the core of what you need? *(sensei)*
+
+    - Is super patient and thorough, walks you through everything gently? *(grandmother)*
+
+    - Treats you like a peer and gets into the research/evidence with you? *(research
+    mentor)*
+
+
+    **What drives you to learn** — is it more like...
+
+    - "I just love figuring things out" *(curiosity)*
+
+    - "I want to see myself improve and level up" *(achievement)*
+
+    - "Learning should be fun, like a game" *(play)*
+
+    - "I want to help others or be part of something bigger" *(social)*
+
+
+    Which of these feels most like you? 😊'
+  role: assistant
 is_update: true
