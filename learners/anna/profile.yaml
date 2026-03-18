@@ -1,9 +1,9 @@
 character:
   archetype: sophia
 feedback_preferences:
-  criticism_directness: low
+  criticism_directness: high
   detail_level: medium
-  style: encouraging
+  style: direct
   tone: formal-warm
   use_emojis: false
 interests:
@@ -13,12 +13,12 @@ learning_level:
   general: intermediate
 metadata:
   created: '2026-03-03'
-  last_updated: '2026-03-03'
-  learner_name: An
+  last_updated: '2026-03-18'
+  learner_name: Anna
 motivations:
   primary: curiosity
 sensitivity:
-  error_sensitivity: high
+  error_sensitivity: low
 session_preferences:
   interleaving_enabled: true
   preferred_session_size: 15
