@@ -377,6 +377,14 @@ average_score: {avg_score:.2f}
 
         logger.info(f"Saved profile for {user_id} to {profile_path}")
 
+    def save_study_guide(self, user_id: str, date: str, content: str):
+        """Save a post-session study guide to local file."""
+        guides_path = self.base_path / self._user_folder(user_id) / "study-guides"
+        guides_path.mkdir(parents=True, exist_ok=True)
+        with open(guides_path / f"{date}.md", 'w') as f:
+            f.write(content)
+        logger.info(f"Saved study guide for {user_id}")
+
     def load_memory(self, user_id: str) -> dict:
         """Load the learner's memory.yaml file."""
         try:

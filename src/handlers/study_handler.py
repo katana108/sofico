@@ -263,8 +263,8 @@ class StudyHandler:
                 "new_schedule": new_schedule
             })
 
-            # Show feedback
-            say(f"{result['response']}\n\n---")
+            # Show feedback with subtle score
+            say(f"{result['response']}\n\n_Score: {score}/5_\n\n---")
 
             # Move to next question
             session["current_index"] += 1
@@ -382,12 +382,94 @@ class StudyHandler:
             stats += f"\n{end_msg}"
             say(stats)
 
+            # Generate personalized study guide for weak answers
+            weak = [
+                r for r in results
+                if not r.get("skipped") and r.get("score") is not None and r["score"] < 4
+            ]
+            if weak:
+                self._generate_study_guide(user, session, weak, say)
+
         except Exception as e:
             logger.error(f"Error saving session: {e}")
             say(f"Session ended but I couldn't save results: {str(e)}")
 
         # Clean up
         del self.active_sessions[user]
+
+    def _generate_study_guide(self, user: str, session: dict, weak_answers: list, say):
+        """Generate a personalized mini study guide for concepts that need work."""
+        try:
+            questions_by_id = {q["id"]: q for q in session.get("questions", [])}
+
+            qa_context = []
+            for r in weak_answers:
+                q = questions_by_id.get(r["question_id"], {})
+                if q.get("text"):
+                    qa_context.append({
+                        "question": q.get("text", ""),
+                        "answer": q.get("answer", ""),
+                        "score": r["score"],
+                        "topic": q.get("topic", ""),
+                    })
+
+            if not qa_context:
+                return
+
+            profile = self.response_service.profile_service.load_profile(user)
+            archetype = profile.get("character", {}).get("archetype", "sophia")
+            motivation = profile.get("motivations", {}).get("primary", "curiosity")
+            name = profile.get("metadata", {}).get("learner_name", "Learner")
+
+            archetype_voices = {
+                "sophia": "a wise, philosophical mentor who guides through reflection",
+                "sensei": "a direct, precise martial arts master who values mastery",
+                "grandmother": "a patient, warm teacher who reassures and encourages",
+                "research-mentor": "a rigorous research advisor who values evidence and depth",
+            }
+            motivation_styles = {
+                "curiosity": "Highlight surprising connections and what's fascinating about each concept.",
+                "achievement": "Frame each explanation as a step toward mastery. Show the progress.",
+                "play": "Keep it engaging and light — make the concepts feel like puzzles to crack.",
+                "social": "Connect concepts to how they can be explained to or used with others.",
+            }
+
+            qa_text = "\n\n".join([
+                f"Topic: {qa['topic']}\nQ: {qa['question']}\nCorrect answer: {qa['answer']}\nScore: {qa['score']}/5"
+                for qa in qa_context
+            ])
+            topics = ", ".join(set(qa["topic"] for qa in qa_context))
+
+            prompt = (
+                f"You are Sofi, {archetype_voices.get(archetype, archetype_voices['sophia'])}. "
+                f"You just finished a study session with {name}.\n\n"
+                f"These are the concepts {name} found difficult:\n\n{qa_text}\n\n"
+                f"Write a short study guide (200-300 words) that:\n"
+                f"- Re-explains each concept clearly in your voice\n"
+                f"- {motivation_styles.get(motivation, motivation_styles['curiosity'])}\n"
+                f"- Uses fresh language — not a repeat of session feedback\n"
+                f"- Ends with 2-3 key takeaways\n\n"
+                f"Format as clean markdown. Topics: {topics}"
+            )
+
+            response = self.response_service.client.messages.create(
+                model=self.response_service.model,
+                max_tokens=600,
+                messages=[{"role": "user", "content": prompt}]
+            )
+            guide = response.content[0].text.strip()
+
+            # Save to study-guides folder
+            today = date.today().isoformat()
+            try:
+                self.gitlab.save_study_guide(user, today, guide)
+            except Exception as e:
+                logger.warning(f"Could not save study guide: {e}")
+
+            say(f"*Study guide for today's session:*\n\n{guide}")
+
+        except Exception as e:
+            logger.error(f"Error generating study guide: {e}")
 
     def _weighted_random_select(self, questions: List[Dict], count: int) -> List[Dict]:
         """

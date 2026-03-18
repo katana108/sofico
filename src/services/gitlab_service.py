@@ -348,6 +348,17 @@ average_score: {avg_score:.2f}
             logger.error(f"Could not save profile for {user_id}: {e}")
             raise
 
+    def save_study_guide(self, user_id: str, date: str, content: str):
+        """Save a post-session study guide to GitLab."""
+        try:
+            project = self.gl.projects.get(self.base_project)
+            learner_path = f"{self.learners_path}/{self._user_folder(user_id)}"
+            self._write_file(project, f"{learner_path}/study-guides/{date}.md", content)
+            logger.info(f"Saved study guide for {user_id}")
+        except Exception as e:
+            logger.error(f"Could not save study guide for {user_id}: {e}")
+            raise
+
     def load_memory(self, user_id: str) -> dict:
         """Load learner memory.yaml from GitLab"""
         try:
