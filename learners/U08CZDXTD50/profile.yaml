@@ -1,24 +1,24 @@
 character:
-  archetype: sophia
+  archetype: sensei
 feedback_preferences:
-  criticism_directness: high
+  criticism_directness: low
   detail_level: medium
-  style: direct
+  style: encouraging
   tone: formal-warm
   use_emojis: false
 interests:
   background_knowledge:
-  - psychology
+  - flowers and freediving
 learning_level:
   general: intermediate
 metadata:
-  created: '2026-03-17'
-  last_updated: '2026-03-17'
-  learner_name: Ab
+  created: '2026-03-18'
+  last_updated: '2026-03-18'
+  learner_name: An
 motivations:
-  primary: curiosity
+  primary: social
 sensitivity:
-  error_sensitivity: low
+  error_sensitivity: high
 session_preferences:
   interleaving_enabled: true
   preferred_session_size: 15
