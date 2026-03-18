@@ -163,6 +163,19 @@ class StudyHandler:
             logger.error(f"Error starting session: {e}")
             say(f"Sorry, I couldn't start the session. Error: {str(e)}")
 
+    def repeat_current_question(self, user: str, say):
+        """Re-ask the current question after a side conversation."""
+        session = self.active_sessions.get(user)
+        if not session:
+            return
+        idx = session["current_index"]
+        questions = session["questions"]
+        if idx >= len(questions):
+            return
+        q = questions[idx]
+        total = len(questions)
+        say(f"_Back to your quiz —_ _{idx + 1}/{total}_ — *{q['topic']}*\n\n{q['text']}")
+
     def _ask_next_question(self, user: str, say):
         """Ask the next question in the session"""
         session = self.active_sessions.get(user)

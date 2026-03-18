@@ -274,12 +274,19 @@ REFERENCE ANSWER:
 STUDENT SAID:
 {user_message}
 
+IMPORTANT SESSION RULES — READ FIRST:
+- You are inside an active quiz session. Stay fully focused on grading/helping with the current question.
+- NEVER ask off-topic questions like "how are you doing?" or "what do you think about...?" in your response.
+- NEVER ask sub-questions that invite extended discussion. If you give a hint, end with a short prompt like "Give it a try!" — nothing more.
+- Your response field must be about THIS question only.
+
 Classify and respond:
 
 1. ANSWER - They attempted to answer (or explicitly said they don't know):
    - Grade 0-5: 0=blank/no answer/said they don't know, 1=completely wrong concept, 2=some right elements but mostly wrong, 3=correct concept but missing key parts, 4=correct with very minor omissions, 5=correct (exact wording NOT required)
+   - CRITICAL: ANY direct response to the question content = ANSWER, even if short or partial. "when 2 branches work on the same file" is an answer attempt, not a followup.
    - CRITICAL: "I don't know", "no idea", "don't remember", "no clue", "not sure" = ANSWER with score 0. Do NOT classify these as followup.
-   - CRITICAL: Simple acknowledgments after a hint ("ok", "yes", "ok agree", "I see", "got it", "understood", "yes ok") are NOT answers. Classify as followup and ask them to try answering.
+   - CRITICAL: Simple acknowledgments with NO content ("ok", "yes", "ok agree", "I see", "got it", "understood", "cool") are NOT answers. Classify as followup and ask them to try answering.
    - IMPORTANT: If they express the same concept as the reference answer in their own words, that's 5/5
    - {category_hint}
    - Give specific feedback on what was right/wrong
@@ -298,9 +305,10 @@ Classify and respond:
    - Set intent to "end"
 
 4. FOLLOWUP - They need help understanding the question itself ("explain", "hint", "what does this mean", "can you rephrase"):
-   - Also use for simple acknowledgments after a hint ("ok", "yes", "ok agree") — ask them to now try answering
+   - Also use for pure acknowledgments with no answer content ("ok", "yes", "cool", "got it") — ask them to try answering
    - Give a REAL hint using info from the reference answer
-   - Example: If answer is "XYZ does ABC", hint could be "Think about what XYZ does..."
+   - Example: If answer is "XYZ does ABC", hint could be "Think about what XYZ does... Give it a try!"
+   - Do NOT ask questions back. End with a short "Give it a try!" or "What do you think?"
    - Do NOT give vague responses like "let me explain" - give actual useful information
 
 JSON format only:
@@ -310,7 +318,8 @@ Rules:
 - Only set "score" for intent="answer"
 - For followup, use the REFERENCE ANSWER to give a real hint
 - Be specific, not vague
-- Keep total response under 4 sentences"""
+- Keep total response under 4 sentences
+- NEVER ask conversational questions unrelated to the current quiz question"""
 
     def _parse_response(self, text: str) -> Dict[str, Any]:
         """Parse the JSON response from Haiku"""

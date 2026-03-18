@@ -160,11 +160,29 @@ class SofiSlackBot:
                     "- Or just type your answer!"
                 )
             else:
-                logger.info(f"Routing to study handler (active session)")
-                self.study_handler.handle(event, memory_say)
-                # If session ended naturally (all questions done), save memory
-                if user not in self.study_handler.active_sessions:
-                    self.memory_service.end_session(user)
+                # Pre-classify to detect off-topic requests during a session.
+                # Off-topic messages (progress, chat, questions) are handled and
+                # then Sofi returns to the quiz — the session is never accidentally ended.
+                routing_intent = self.session_response_service.classify_intent(text_stripped)
+                logger.info(f"Session routing intent: {routing_intent}")
+
+                if routing_intent == "progress":
+                    self.progress_handler.handle(event, memory_say)
+                    self.study_handler.repeat_current_question(user, memory_say)
+                elif routing_intent == "upload":
+                    self.upload_handler.handle(event, memory_say)
+                    self.study_handler.repeat_current_question(user, memory_say)
+                elif routing_intent in ["chat", "greeting"]:
+                    self._handle_chat(text_stripped, memory_say, user)
+                    self.study_handler.repeat_current_question(user, memory_say)
+                elif routing_intent == "question":
+                    self._answer_question(text_stripped, memory_say, user)
+                    self.study_handler.repeat_current_question(user, memory_say)
+                else:
+                    # "quiz", "unknown" → route to study handler
+                    self.study_handler.handle(event, memory_say)
+                    if user not in self.study_handler.active_sessions:
+                        self.memory_service.end_session(user)
             return
 
         # ── FOURTH: LLM intent classification ────────────────────────────────
