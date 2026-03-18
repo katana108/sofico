@@ -2,4 +2,9 @@ history:
 - content: Let's update your learning preferences, Ab. Has anything changed about
     how you like to be taught, what motivates you, or how you prefer to receive feedback?
   role: assistant
+- content: lets change my name to An
+  role: user
+- content: Got it, **An** it is! 😊 Just to make sure I have everything updated correctly,
+    can you remind me of your preferred teaching style and what motivates you to learn?
+  role: assistant
 is_update: true
