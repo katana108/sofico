@@ -37,4 +37,12 @@ history:
 
     Which of these feels most like you? 😊'
   role: assistant
+- content: anything else i can add?
+  role: user
+- content: "Those are the main ones I'd love to know! I'm also curious about:\n\n\
+    **Your background** — like what you already know a lot about, and what you're\
+    \ hoping to explore or learn more of. \n\nAnd **how you handle mistakes** — some\
+    \ people want blunt, direct feedback when they get something wrong, others prefer\
+    \ a gentler touch. Where do you fall on that spectrum? \U0001F60A"
+  role: assistant
 is_update: true
