@@ -169,17 +169,12 @@ class SofiSlackBot:
                 if routing_intent == "progress":
                     self.progress_handler.handle(event, memory_say)
                     self.study_handler.repeat_current_question(user, memory_say)
-                elif routing_intent == "upload":
-                    self.upload_handler.handle(event, memory_say)
-                    self.study_handler.repeat_current_question(user, memory_say)
                 elif routing_intent in ["chat", "greeting"]:
                     self._handle_chat(text_stripped, memory_say, user)
                     self.study_handler.repeat_current_question(user, memory_say)
-                elif routing_intent == "question":
-                    self._answer_question(text_stripped, memory_say, user)
-                    self.study_handler.repeat_current_question(user, memory_say)
                 else:
-                    # "quiz", "unknown" → route to study handler
+                    # Everything else — quiz answers, code, questions, upload, unknown
+                    # → route to study handler so quiz context is never lost
                     self.study_handler.handle(event, memory_say)
                     if user not in self.study_handler.active_sessions:
                         self.memory_service.end_session(user)
