@@ -385,14 +385,17 @@ Output ONLY the markdown study document. No other text."""
         logger.info(f"Extracted {len(questions)} questions from study document")
         return questions
 
-    def find_matching_topic(self, topic: str, tags: list, existing_topics: list) -> Optional[str]:
+    def find_matching_topic(self, topic: str, tags: list, existing_topics: list) -> dict:
         """
         Check if a new document belongs in an existing topic folder.
 
-        Returns the matching folder name, or None if a new topic should be created.
+        Returns:
+            {"type": "match", "folder": str}    — clearly belongs in existing folder
+            {"type": "possible", "folder": str} — probably belongs but not certain
+            {"type": "new", "folder": None}     — should be a new folder
         """
         if not existing_topics:
-            return None
+            return {"type": "new", "folder": None}
 
         existing_list = "\n".join(f"- {t}" for t in existing_topics)
 
@@ -404,18 +407,19 @@ New document tags: {tags}
 Existing topic folders:
 {existing_list}
 
-Does this new document clearly belong inside one of the existing folders?
+Does this new document belong in one of the existing folders?
 
 Rules:
-- Match if the content is a subtopic, deeper dive, or closely related aspect of an existing folder
-- Examples of good matches:
-  - "ai-selfhood-autocatalytic-networks" → "ai-consciousness" (selfhood is part of consciousness research)
-  - "ton-onboarding" → "ton-blockchain" (onboarding is part of the TON ecosystem)
-  - "portuguese-irregular-verbs" → "portuguese-verbs" (same subject area)
-- Do NOT match if the topics are only vaguely related
-- If no existing folder is a clear home for this content, respond with: new
+- "match:[folder]" — clearly belongs (same subject, subtopic, or closely related aspect)
+  Examples: "ai-selfhood" → "match:ai-consciousness", "portuguese-irregular-verbs" → "match:portuguese-verbs"
+- "possible:[folder]" — might belong but you're not certain (loosely related, overlapping)
+  Examples: "cognitive-science" when "ai-consciousness" exists — related but distinct enough to ask
+- "new" — no existing folder fits well
 
-Respond with ONLY the exact folder name (e.g. "ai-consciousness") or the word "new". Nothing else."""
+Respond with ONLY one of these exact formats:
+  match:folder-name
+  possible:folder-name
+  new"""
 
         try:
             response = self.client.messages.create(
@@ -426,10 +430,17 @@ Respond with ONLY the exact folder name (e.g. "ai-consciousness") or the word "n
             answer = response.content[0].text.strip().lower().strip('"')
             logger.info(f"Topic matching: '{topic}' → '{answer}'")
 
-            if answer == "new" or answer not in existing_topics:
-                return None
-            return answer
+            if answer.startswith("match:"):
+                folder = answer[6:].strip()
+                if folder in existing_topics:
+                    return {"type": "match", "folder": folder}
+            elif answer.startswith("possible:"):
+                folder = answer[9:].strip()
+                if folder in existing_topics:
+                    return {"type": "possible", "folder": folder}
+
+            return {"type": "new", "folder": None}
 
         except Exception as e:
             logger.warning(f"Topic matching failed: {e}")
-            return None
+            return {"type": "new", "folder": None}

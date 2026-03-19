@@ -447,6 +447,34 @@ average_score: {avg_score:.2f}
             logger.warning(f"Could not read user_map.yaml: {e}")
         return user_id
 
+    def save_study_document(self, user_id: str, topic: str, doc_name: str, content: str):
+        """Save a study document .md file to a topic folder."""
+        topic_path = self.base_path / self._user_folder(user_id) / "topics" / topic
+        topic_path.mkdir(parents=True, exist_ok=True)
+        (topic_path / f"{doc_name}.md").write_text(content, encoding="utf-8")
+        logger.info(f"Saved study document {topic}/{doc_name}.md for {user_id}")
+
+    def get_topic_index(self, user_id: str, topic: str) -> dict:
+        """Load _index.yaml for a topic, or return empty structure."""
+        index_path = self.base_path / self._user_folder(user_id) / "topics" / topic / "_index.yaml"
+        if not index_path.exists():
+            return {}
+        try:
+            return yaml.safe_load(index_path.read_text(encoding="utf-8")) or {}
+        except Exception:
+            return {}
+
+    def update_topic_index(self, user_id: str, topic: str, index_data: dict):
+        """Write _index.yaml for a topic."""
+        topic_path = self.base_path / self._user_folder(user_id) / "topics" / topic
+        topic_path.mkdir(parents=True, exist_ok=True)
+        index_path = topic_path / "_index.yaml"
+        index_path.write_text(
+            yaml.dump(index_data, default_flow_style=False, allow_unicode=True),
+            encoding="utf-8"
+        )
+        logger.info(f"Updated index for {user_id}/{topic}")
+
     # ── RAG: study note retrieval ─────────────────────────────────────────────
 
     def get_topic_notes(self, user_id: str, topic: str) -> str:

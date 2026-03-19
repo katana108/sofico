@@ -24,6 +24,38 @@ class UploadHandler:
         self.slack_app = slack_app
         self.parser = DocumentParserService()
         self.extractor = FileExtractionService(slack_client=slack_app)
+        # Pending uploads waiting for user topic confirmation
+        # user_id → {"result": ..., "suggested_topic": ...}
+        self.pending_uploads: Dict[str, Any] = {}
+
+    def has_pending(self, user_id: str) -> bool:
+        return user_id in self.pending_uploads
+
+    def handle_pending(self, user_id: str, message: str, say):
+        """Handle user's reply to a topic confirmation question."""
+        pending = self.pending_uploads.pop(user_id, None)
+        if not pending:
+            return
+
+        result = pending["result"]
+        suggested = pending["suggested_topic"]
+        msg_lower = message.strip().lower()
+
+        # "yes" / "add there" / "yeah" → use suggested topic
+        if msg_lower in {"yes", "yeah", "yep", "sure", "add there", "add it there", "ok", "okay", "y"}:
+            folder_topic = suggested
+            doc_name = result["topic"]
+        # "no" / "new" / "create new" → use LLM-suggested name as new folder
+        elif msg_lower in {"no", "nope", "new", "create new", "different", "n"}:
+            folder_topic = result["topic"]
+            doc_name = folder_topic
+        # Anything else: treat as the folder name they want to use
+        else:
+            # Normalize: lowercase, hyphens
+            folder_topic = message.strip().lower().replace(" ", "-")
+            doc_name = result["topic"]
+
+        self._finalize_save(user_id, result, folder_topic, doc_name, say)
 
     def handle(self, event, say):
         """Handle upload/process request — process inline text if present, otherwise show instructions"""
@@ -133,112 +165,89 @@ class UploadHandler:
                 f"Please try again or contact support if this persists.")
 
     def _save_study_document(self, user: str, result: Dict[str, Any], say):
-        """Save study document and update index"""
+        """Check topic match, ask user if unsure, then save."""
+        topic = result["topic"]
+        tags = result["tags"]
+
+        existing_topics = self.data_service.get_available_topics(user)
+        match = self.parser.find_matching_topic(topic, tags, existing_topics)
+
+        if match["type"] == "match":
+            # Confident match — merge silently
+            self._finalize_save(user, result, match["folder"], topic, say)
+
+        elif match["type"] == "possible":
+            # Unsure — ask the user
+            self.pending_uploads[user] = {
+                "result": result,
+                "suggested_topic": match["folder"],
+            }
+            say(
+                f"I found an existing folder *{match['folder']}* that might be a good fit.\n\n"
+                f"Should I add these notes there, or create a new folder called *{topic}*?\n"
+                f"_(Say `yes` to add to {match['folder']}, `no` for a new folder, "
+                f"or type any folder name to use that.)_"
+            )
+
+        else:
+            # New topic
+            self._finalize_save(user, result, topic, topic, say)
+
+    def _finalize_save(self, user: str, result: Dict[str, Any], folder_topic: str, doc_name: str, say):
+        """Save study document and update index using data service."""
         try:
-            topic = result["topic"]
             study_doc = result["study_document"]
             questions = result["questions"]
             tags = result["tags"]
+            is_new_folder = folder_topic == doc_name
 
-            # Determine paths
-            from services.local_file_service import LocalFileService
-            if isinstance(self.data_service, LocalFileService):
-                # Local file service
-                user_folder = self.data_service._user_folder(user)
-                learner_path = self.data_service.base_path / user_folder
-                topics_root = learner_path / "topics"
+            # Save the .md file
+            self.data_service.save_study_document(user, folder_topic, doc_name, study_doc)
 
-                # Check if this document belongs in an existing topic folder
-                existing_topics = [
-                    d.name for d in topics_root.iterdir()
-                    if d.is_dir() and not d.name.startswith('.')
-                ] if topics_root.exists() else []
+            # Update index
+            self._update_index_via_service(user, folder_topic, questions, tags)
 
-                original_topic = topic  # keep original for filename
-                matched_topic = self.parser.find_matching_topic(topic, tags, existing_topics)
-
-                if matched_topic:
-                    folder_topic = matched_topic
-                    merged = True
-                else:
-                    folder_topic = topic
-                    merged = False
-
-                topic_path = topics_root / folder_topic
-                topic_path.mkdir(parents=True, exist_ok=True)
-
-                # Save study document — use original topic name as filename when merging
-                doc_filename = original_topic if merged else folder_topic
-                doc_path = topic_path / f"{doc_filename}.md"
-                with open(doc_path, 'w') as f:
-                    f.write(study_doc)
-
-                # Update or create index
-                index_path = topic_path / "_index.yaml"
-                self._update_index(index_path, questions, tags, folder_topic)
-
-                if merged:
-                    say(
-                        f"✅ *Study document added to existing topic!*\n\n"
-                        f"**Folder:** {folder_topic}\n"
-                        f"**File:** `{doc_filename}.md`\n"
-                        f"**Questions added:** {len(questions)}\n"
-                        f"**Tags:** {', '.join(tags)}\n\n"
-                        f"Ready to study? Say *\"quiz me on {folder_topic}\"* to start!"
-                    )
-                else:
-                    say(
-                        f"✅ *Study document created!*\n\n"
-                        f"**Topic:** {folder_topic}\n"
-                        f"**Questions:** {len(questions)} across all 4 categories\n"
-                        f"**Tags:** {', '.join(tags)}\n\n"
-                        f"Ready to study? Say *\"quiz me on {folder_topic}\"* to start!"
-                    )
-
-                logger.info(f"Saved study document for user {user}, topic {folder_topic} (merged={merged})")
-
+            if is_new_folder:
+                say(
+                    f"*Study document created!*\n\n"
+                    f"Folder: `{folder_topic}`\n"
+                    f"Questions: {len(questions)} across Recall, Explain, Apply, Connect\n"
+                    f"Tags: {', '.join(tags)}\n\n"
+                    f"Say `quiz me on {folder_topic}` to start, or `explain {folder_topic}` to walk through it."
+                )
             else:
-                # GitLab service - TODO: implement GitLab save
-                say("GitLab upload is not yet implemented. Using local files for now.")
-                logger.warning("GitLab document save not implemented")
+                say(
+                    f"*Added to {folder_topic}!*\n\n"
+                    f"File: `{doc_name}.md`\n"
+                    f"New questions: {len(questions)}\n\n"
+                    f"Say `quiz me on {folder_topic}` to study, or `explain {folder_topic}` to walk through it."
+                )
+
+            logger.info(f"Saved study doc for {user}: folder={folder_topic}, doc={doc_name}")
 
         except Exception as e:
             logger.error(f"Error saving study document: {e}")
-            raise
+            say(f"I had trouble saving the document: {str(e)}\nPlease try again.")
 
-    def _update_index(self, index_path: Path, questions: list, tags: list, topic: str):
-        """Update or create topic index with new questions"""
-        try:
-            # Load existing index or create new
-            if index_path.exists():
-                with open(index_path, 'r') as f:
-                    index_data = yaml.safe_load(f) or {}
-            else:
-                index_data = {
-                    "topic": topic,
-                    "last_updated": date.today().isoformat(),
-                    "questions": []
-                }
+    def _update_index_via_service(self, user: str, topic: str, questions: list, tags: list):
+        """Load, update, and save the topic index via data service."""
+        index_data = self.data_service.get_topic_index(user, topic)
 
-            # Add tags to questions
-            for q in questions:
-                q["tags"] = tags  # Use document tags for all questions
+        if not index_data:
+            index_data = {
+                "topic": topic,
+                "last_updated": date.today().isoformat(),
+                "questions": []
+            }
 
-            # Append new questions
-            existing_ids = {q["id"] for q in index_data.get("questions", [])}
-            for q in questions:
-                if q["id"] not in existing_ids:
-                    index_data["questions"].append(q)
+        for q in questions:
+            q["tags"] = tags
 
-            # Update timestamp
-            index_data["last_updated"] = date.today().isoformat()
+        existing_ids = {q["id"] for q in index_data.get("questions", [])}
+        for q in questions:
+            if q["id"] not in existing_ids:
+                index_data["questions"].append(q)
 
-            # Save index
-            with open(index_path, 'w') as f:
-                yaml.dump(index_data, f, default_flow_style=False, allow_unicode=True)
-
-            logger.info(f"Updated index for topic {topic}: {len(questions)} new questions")
-
-        except Exception as e:
-            logger.error(f"Error updating index: {e}")
-            raise
+        index_data["last_updated"] = date.today().isoformat()
+        self.data_service.update_topic_index(user, topic, index_data)
+        logger.info(f"Updated index for {user}/{topic}: {len(questions)} new questions")

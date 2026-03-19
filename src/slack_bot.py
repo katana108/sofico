@@ -143,6 +143,11 @@ class SofiSlackBot:
             self.onboarding_handler.start(user, memory_say)
             return
 
+        # ── PENDING UPLOAD: Topic confirmation waiting ────────────────────────
+        if self.upload_handler.has_pending(user):
+            self.upload_handler.handle_pending(user, text_stripped, memory_say)
+            return
+
         # ── SECOND: Customize trigger ─────────────────────────────────────────
         if any(trigger in text_stripped for trigger in CUSTOMIZE_TRIGGERS):
             self.onboarding_handler.start(user, memory_say, is_update=True)

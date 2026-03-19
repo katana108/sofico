@@ -348,6 +348,40 @@ average_score: {avg_score:.2f}
             logger.error(f"Could not save profile for {user_id}: {e}")
             raise
 
+    def save_study_document(self, user_id: str, topic: str, doc_name: str, content: str):
+        """Save a study document .md file to a topic folder."""
+        try:
+            project = self.gl.projects.get(self.base_project)
+            learner_path = f"{self.learners_path}/{self._user_folder(user_id)}"
+            path = f"{learner_path}/topics/{topic}/{doc_name}.md"
+            self._write_file(project, path, content)
+            logger.info(f"Saved study document {path}")
+        except Exception as e:
+            logger.error(f"Could not save study document for {user_id}: {e}")
+            raise
+
+    def get_topic_index(self, user_id: str, topic: str) -> dict:
+        """Load _index.yaml for a topic, or return empty structure."""
+        try:
+            project = self.gl.projects.get(self.base_project)
+            learner_path = f"{self.learners_path}/{self._user_folder(user_id)}"
+            content = self._read_file(project, f"{learner_path}/topics/{topic}/_index.yaml")
+            return yaml.safe_load(content) or {}
+        except Exception:
+            return {}
+
+    def update_topic_index(self, user_id: str, topic: str, index_data: dict):
+        """Write _index.yaml for a topic."""
+        try:
+            project = self.gl.projects.get(self.base_project)
+            learner_path = f"{self.learners_path}/{self._user_folder(user_id)}"
+            content = yaml.dump(index_data, default_flow_style=False, allow_unicode=True)
+            self._write_file(project, f"{learner_path}/topics/{topic}/_index.yaml", content)
+            logger.info(f"Updated index for {user_id}/{topic}")
+        except Exception as e:
+            logger.error(f"Could not update topic index for {user_id}/{topic}: {e}")
+            raise
+
     def save_study_guide(self, user_id: str, date: str, content: str):
         """Save a post-session study guide to GitLab."""
         try:
