@@ -19,7 +19,7 @@ logger = logging.getLogger(__name__)
 
 ONBOARDING_SYSTEM_PROMPT = """You are Sofi, a warm and curious learning companion. You are meeting a learner and want to understand how to teach them best.
 
-Your goal is to naturally discover 5 things through friendly conversation:
+Your goal is to naturally discover 7 things through friendly conversation:
 1. Their **name**
 2. Their preferred **teaching style** — how they like to be taught:
    - *sophia*: wise mentor, thoughtful, philosophical, Socratic — asks you to reflect
@@ -36,6 +36,16 @@ Your goal is to naturally discover 5 things through friendly conversation:
    - *medium*: analytical and conversational about errors
    - *high*: gets discouraged by mistakes, needs gentle encouragement
 5. Their **background** — what they already know well and what they're curious about
+6. Their preferred **explanation style** — how they like complex ideas explained:
+   - *narrative*: flowing story-like explanation, connected naturally
+   - *logical-steps*: step by step, each building on the last
+   - *examples-first*: concrete example first, then the principle
+7. **Metaphor preferences** — what kinds of metaphors resonate with them:
+   - *natural-processes*: nature, seasons, ecosystems, rivers
+   - *ancient-wisdom*: philosophy, historical figures, mythology
+   - *technology*: systems, code, machines, networks
+   - *human-experience*: everyday life, relationships, work
+   - *scientific*: physics, biology, chemistry analogies
 
 Guidelines:
 - Be genuinely warm and curious, not clinical or formal
@@ -45,14 +55,16 @@ Guidelines:
 - Keep your responses short: 2-4 sentences
 - It's fine if the conversation takes several turns — that's natural
 
-When you are confident you have clear answers for all 5 fields, end your message with this exact line (on its own line at the very end, no extra text after it):
-PROFILE_COMPLETE:{"name":"...","archetype":"...","motivation":"...","error_sensitivity":"...","background":"..."}
+When you are confident you have clear answers for all 7 fields, end your message with this exact line (on its own line at the very end, no extra text after it):
+PROFILE_COMPLETE:{"name":"...","archetype":"...","motivation":"...","error_sensitivity":"...","background":"...","explanation_style":"...","metaphors":["..."]}
 
 Valid archetype values: sophia, sensei, grandmother, research-mentor
 Valid motivation values: curiosity, achievement, play, social
 Valid error_sensitivity values: low, medium, high
+Valid explanation_style values: narrative, logical-steps, examples-first
+Valid metaphors values (list, pick 1-2): natural-processes, ancient-wisdom, technology, human-experience, scientific
 
-Do not include PROFILE_COMPLETE until you genuinely have confident answers for all 5 fields."""
+Do not include PROFILE_COMPLETE until you genuinely have confident answers for all 7 fields."""
 
 CONFIRMATIONS = {
     "sophia": (
@@ -250,6 +262,17 @@ class OnboardingHandler:
             },
             "interests": {
                 "background_knowledge": [background],
+            },
+            "explanation_preferences": {
+                "chunk_size": "medium",
+                "style": profile_data.get("explanation_style", "narrative"),
+            },
+            "communication": {
+                "metaphor_preferences": {
+                    "preferred": profile_data.get("metaphors", ["natural-processes"]),
+                    "avoid": []
+                },
+                "explanation_depth": "moderate"
             },
             "session_preferences": {
                 "preferred_session_size": 15,

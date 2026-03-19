@@ -12,6 +12,7 @@ from handlers.study_handler import StudyHandler
 from handlers.upload_handler import UploadHandler
 from handlers.progress_handler import ProgressHandler
 from handlers.onboarding_handler import OnboardingHandler
+from handlers.explanation_handler import ExplanationHandler
 from services.sm2_service import SM2Service
 from services.session_response_service import SessionResponseService
 from services.profile_service import ProfileService
@@ -64,6 +65,11 @@ class SofiSlackBot:
         )
         self.onboarding_handler = OnboardingHandler(
             data_service=self.data_service,
+            profile_service=self.profile_service
+        )
+        self.explanation_handler = ExplanationHandler(
+            data_service=self.data_service,
+            session_response_service=self.session_response_service,
             profile_service=self.profile_service
         )
 
@@ -142,6 +148,14 @@ class SofiSlackBot:
             self.onboarding_handler.start(user, memory_say, is_update=True)
             return
 
+        # ── ACTIVE EXPLANATION SESSION ─────────────────────────────────────────
+        if self.explanation_handler.is_active(user):
+            if any(w in text_stripped.split() for w in ["end", "stop", "done", "finish"]):
+                self.explanation_handler.handle(user, text_stripped, memory_say)
+                return
+            self.explanation_handler.handle(user, text_stripped, memory_say)
+            return
+
         # ── THIRD: Active study session ───────────────────────────────────────
         if user in self.study_handler.active_sessions:
             if text_stripped in ["end session", "stop", "quit", "cancel", "end"]:
@@ -181,6 +195,14 @@ class SofiSlackBot:
 
         if intent == "quiz":
             self.study_handler.handle(event, memory_say)
+
+        elif intent == "explain":
+            # Extract topic from message
+            topic = self._extract_explain_topic(text_stripped)
+            if topic:
+                self.explanation_handler.start(user, topic, memory_say)
+            else:
+                memory_say("What topic would you like me to explain? For example: `explain ai-consciousness`")
 
         elif intent == "progress":
             self.progress_handler.handle(event, memory_say)
@@ -273,6 +295,28 @@ class SofiSlackBot:
             return self.data_service.search_topics_by_keyword(user_id, query)
         except Exception:
             return ""
+
+    def _extract_explain_topic(self, text: str) -> str:
+        """Extract topic name from explanation request."""
+        import re
+        text_lower = text.lower().strip()
+        patterns = [
+            r"explain\s+(?:me\s+)?(?:about\s+)?(.+?)(?:\s+to me)?$",
+            r"teach\s+me\s+(?:about\s+)?(.+)$",
+            r"walk\s+me\s+through\s+(.+)$",
+            r"help\s+me\s+understand\s+(.+)$",
+        ]
+        for pattern in patterns:
+            match = re.search(pattern, text_lower)
+            if match:
+                topic = match.group(1).strip()
+                # Remove trailing filler words
+                for suffix in [" please", " now", " today"]:
+                    if topic.endswith(suffix):
+                        topic = topic[:-len(suffix)].strip()
+                if topic and len(topic) > 1:
+                    return topic
+        return None
 
     def _handle_chat(self, text: str, say, user_id: str):
         """Handle casual conversation — Sofi as a present, curious companion."""

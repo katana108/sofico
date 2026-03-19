@@ -273,6 +273,10 @@ class ProfileService:
                 },
                 "explanation_depth": "moderate"
             },
+            "explanation_preferences": {
+                "chunk_size": "medium",
+                "style": "narrative",
+            },
             "session_preferences": {
                 "preferred_session_size": 15,
                 "interleaving_enabled": True

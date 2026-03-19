@@ -122,6 +122,8 @@ Which topic best matches what they want to study? Reply with ONLY the exact topi
                                          "start session", "begin studying", "ready to learn",
                                          "practice", "study session"]):
                 return "quiz"
+            if any(kw in msg for kw in ["explain", "teach me", "walk me through", "explain this"]):
+                return "explain"
             if msg in ["hi", "hey", "hello", "yo", "hiya", "sup"]:
                 return "greeting"
             if any(kw in msg for kw in ["show progress", "my progress", "my stats", "how am i doing",
@@ -138,6 +140,10 @@ Classify their intent into ONE of these categories:
   Examples: "quiz me", "let's study", "I want to practice", "test me", "start a session", "let's go", "ready to learn", "begin studying"
   ALSO quiz: "quiz me on portuguese", "quiz me on blockchain", "test me on X", "study X", "practice X" - any "quiz/test/study + topic" combo
   NOT: actual questions asking for information like "what is X?" or "explain X"
+
+- explain: They want to understand/learn content (not be quizzed)
+  Examples: "explain X to me", "teach me about Y", "walk me through Z", "explain this", "help me understand X"
+  NOT: "quiz me on X" (that's quiz)
 
 - question: They are asking a direct factual question wanting an answer
   Examples: "what is REST API?", "how does git work?", "explain blockchain", "what does X mean?"
@@ -177,7 +183,7 @@ Respond with ONLY the category name, nothing else."""
             logger.info(f"Routing intent for '{user_message[:30]}...': {intent}")
 
             # Normalize
-            if intent not in ["quiz", "progress", "upload", "help", "greeting", "question", "chat", "unknown"]:
+            if intent not in ["quiz", "explain", "progress", "upload", "help", "greeting", "question", "chat", "unknown"]:
                 intent = "chat"  # Default to chat rather than a dead end
 
             return intent

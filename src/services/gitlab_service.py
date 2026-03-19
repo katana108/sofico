@@ -359,6 +359,35 @@ average_score: {avg_score:.2f}
             logger.error(f"Could not save study guide for {user_id}: {e}")
             raise
 
+    def get_topic_notes(self, user_id: str, topic: str) -> str:
+        """Load the notes section from all study docs in a topic folder."""
+        try:
+            project = self.gl.projects.get(self.base_project)
+            learner_path = f"{self.learners_path}/{self._user_folder(user_id)}"
+            topic_path = f"{learner_path}/topics/{topic}"
+            files = self._list_files(project, topic_path)
+
+            parts = []
+            for filename in sorted(files):
+                if not filename.endswith(".md") or filename.startswith("_"):
+                    continue
+                try:
+                    content = self._read_file(project, f"{topic_path}/{filename}")
+                    notes = (
+                        content.split("## Anki Questions")[0].strip()
+                        if "## Anki Questions" in content else content.strip()
+                    )
+                    stem = filename.replace(".md", "")
+                    if notes:
+                        parts.append(f"### {stem}\n{notes}")
+                except Exception:
+                    continue
+
+            return "\n\n".join(parts)
+        except Exception as e:
+            logger.warning(f"Could not load topic notes for {user_id}/{topic}: {e}")
+            return ""
+
     def load_memory(self, user_id: str) -> dict:
         """Load learner memory.yaml from GitLab"""
         try:
