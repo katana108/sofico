@@ -265,6 +265,11 @@ class StudyHandler:
             # User asked for help — respond naturally, let them answer when ready
             say(result['response'])
 
+        elif intent == "aside":
+            # User asked a curiosity question — answer it, then re-ask current question
+            say(result['response'])
+            self.repeat_current_question(user, say)
+
         elif intent == "answer":
             # Graded answer
             score = result["score"]

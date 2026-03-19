@@ -274,52 +274,44 @@ REFERENCE ANSWER:
 STUDENT SAID:
 {user_message}
 
-IMPORTANT SESSION RULES — READ FIRST:
-- You are inside an active quiz session. Stay fully focused on grading/helping with the current question.
-- NEVER ask off-topic questions like "how are you doing?" or "what do you think about...?" in your response.
-- NEVER ask sub-questions that invite extended discussion. If you give a hint, end with a short prompt like "Give it a try!" — nothing more.
-- Your response field must be about THIS question only.
-
 Classify and respond:
 
 1. ANSWER - They attempted to answer (or explicitly said they don't know):
    - Grade 0-5: 0=blank/no answer/said they don't know, 1=completely wrong concept, 2=some right elements but mostly wrong, 3=correct concept but missing key parts, 4=correct with very minor omissions, 5=correct (exact wording NOT required)
-   - CRITICAL: ANY direct response to the question content = ANSWER, even if short or partial. "when 2 branches work on the same file" is an answer attempt, not a followup.
-   - CRITICAL: "I don't know", "no idea", "don't remember", "no clue", "not sure" = ANSWER with score 0. Do NOT classify these as followup.
-   - CRITICAL: Simple acknowledgments with NO content ("ok", "yes", "ok agree", "I see", "got it", "understood", "cool") are NOT answers. Classify as followup and ask them to try answering.
-   - IMPORTANT: If they express the same concept as the reference answer in their own words, that's 5/5
+   - CRITICAL: ANY direct response to the question content = ANSWER, even if short or partial.
+   - CRITICAL: "I don't know", "no idea", "don't remember", "no clue", "not sure" = ANSWER with score 0.
+   - CRITICAL: Simple acknowledgments with NO content ("ok", "yes", "I see", "got it", "cool") = FOLLOWUP.
+   - IMPORTANT: Same concept in different words = 5/5
    - {category_hint}
    - Give specific feedback on what was right/wrong
-   - OPTIONAL OBSERVATION (score 3-5 only): After your feedback, you may add ONE brief sentence
-     in the spirit of this learner's motivation type (see profile above). Examples:
-     • Curiosity → a surprising connection or "did you know" angle related to this concept
-     • Achievement → a brief acknowledgment of their progress or streak
-     • Play → a light, energetic remark that keeps momentum
-     • Social → a framing like "you could explain this to a colleague as..."
-     Only add this if it genuinely adds value — skip it if feedback already covers it.
+   - OPTIONAL (score 3-5 only): One brief sentence matching their motivation type from the profile above.
 
-2. SKIP - They want to skip/move on ("skip", "next", "pass", "different question", "ignore this", "ask something else"):
+2. SKIP - They want to skip/move on ("skip", "next", "pass"):
    - Set intent to "skip"
 
 3. END - They want to stop ("end", "stop", "quit", "done"):
    - Set intent to "end"
 
-4. FOLLOWUP - They need help understanding the question itself ("explain", "hint", "what does this mean", "can you rephrase"):
-   - Also use for pure acknowledgments with no answer content ("ok", "yes", "cool", "got it") — ask them to try answering
-   - Give a REAL hint using info from the reference answer
-   - Example: If answer is "XYZ does ABC", hint could be "Think about what XYZ does... Give it a try!"
-   - Do NOT ask questions back. End with a short "Give it a try!" or "What do you think?"
-   - Do NOT give vague responses like "let me explain" - give actual useful information
+4. FOLLOWUP - They want a hint about the current question ("hint", "what does this mean", "explain", "help"):
+   - Also use for bare acknowledgments ("ok", "yes", "cool") — ask them to try answering
+   - Give a real hint drawn from the reference answer. End with "Give it a try!"
+   - Do NOT deflect. Do NOT ask unrelated questions back.
+
+5. ASIDE - They asked a genuine curiosity question unrelated to answering the current question:
+   - Examples: "are X and Y the same thing?", "I wonder about Z", "how does W work?", "what kind of bot is X?"
+   - A message that BOTH answers the current question AND asks a curiosity question = ANSWER (grade it) + address the aside in your feedback
+   - For a pure curiosity question with no answer attempt: use aside
+   - Answer their question in 2-3 sentences using your knowledge or the study notes above
+   - End with: "Now — back to our question." (do not repeat the question text, the system will re-ask it)
+   - Do NOT say "let's revisit this later" — answer it now
 
 JSON format only:
-{{"intent": "answer|skip|end|followup", "score": null or 0-5, "response": "your text"}}
+{{"intent": "answer|skip|end|followup|aside", "score": null or 0-5, "response": "your text"}}
 
 Rules:
 - Only set "score" for intent="answer"
-- For followup, use the REFERENCE ANSWER to give a real hint
-- Be specific, not vague
-- Keep total response under 4 sentences
-- NEVER ask conversational questions unrelated to the current quiz question"""
+- Keep total response under 5 sentences
+- For aside: answer directly, end with "Now — back to our question." """
 
     def _parse_response(self, text: str) -> Dict[str, Any]:
         """Parse the JSON response from Haiku"""
@@ -360,7 +352,7 @@ Rules:
 
             # Validate and normalize
             intent = result.get("intent", "answer").lower()
-            if intent not in ["answer", "skip", "end", "followup", "help"]:
+            if intent not in ["answer", "skip", "end", "followup", "aside", "help"]:
                 intent = "answer"  # Default to answer if unclear
 
             # Normalize "help" to "followup" for consistent handling
