@@ -253,7 +253,13 @@ class StudyHandler:
             self._ask_next_question(user, say)
 
         elif intent == "end":
-            self._end_session(user, say)
+            # Only end if the user explicitly said a stop word.
+            # Prevents LLM from ending the session for off-topic messages.
+            _stop_words = {"end", "stop", "quit", "done", "exit", "bye", "finish"}
+            if any(w in message_stripped.split() for w in _stop_words):
+                self._end_session(user, say)
+            else:
+                say(result.get("response", "Still here! Give the question a try, or say `end` to stop."))
 
         elif intent == "followup":
             # User asked for help — respond naturally, let them answer when ready

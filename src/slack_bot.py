@@ -160,21 +160,16 @@ class SofiSlackBot:
                     "- Or just type your answer!"
                 )
             else:
-                # Pre-classify to detect off-topic requests during a session.
-                # Off-topic messages (progress, chat, questions) are handled and
-                # then Sofi returns to the quiz — the session is never accidentally ended.
-                routing_intent = self.session_response_service.classify_intent(text_stripped)
-                logger.info(f"Session routing intent: {routing_intent}")
-
-                if routing_intent == "progress":
+                # Keyword-based progress check — no LLM classification during sessions.
+                # LLM misclassifies code, foreign language, and short answers as chat/upload.
+                _progress_kws = ["show progress", "my progress", "my stats",
+                                 "how am i doing", "what needs work", "weak areas"]
+                if any(kw in text_stripped for kw in _progress_kws):
                     self.progress_handler.handle(event, memory_say)
                     self.study_handler.repeat_current_question(user, memory_say)
-                elif routing_intent in ["chat", "greeting"]:
-                    self._handle_chat(text_stripped, memory_say, user)
-                    self.study_handler.repeat_current_question(user, memory_say)
                 else:
-                    # Everything else — quiz answers, code, questions, upload, unknown
-                    # → route to study handler so quiz context is never lost
+                    # Everything else → study handler with full quiz context.
+                    # No LLM pre-classification: avoids misrouting code/foreign text.
                     self.study_handler.handle(event, memory_say)
                     if user not in self.study_handler.active_sessions:
                         self.memory_service.end_session(user)
