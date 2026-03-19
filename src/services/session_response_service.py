@@ -37,6 +37,46 @@ class SessionResponseService:
         self.profile_service = ProfileService(data_service=data_service)
         self.memory_service = memory_service
 
+    def answer_aside_with_search(self, question: str, notes_context: str = "") -> str:
+        """
+        Answer a curiosity question using web search + study notes + training knowledge.
+        Used for 'aside' intents during quiz sessions.
+
+        Returns the answer text, or empty string on failure (caller uses LLM fallback).
+        """
+        try:
+            notes_block = (
+                f"\nRelevant study notes (use if applicable):\n{notes_context[:2000]}\n"
+            ) if notes_context else ""
+
+            system = (
+                "You are Sofi, an educational tutor. "
+                "Answer the student's question concisely in 2-3 sentences. "
+                "Use web search when the question is about a specific tool, product, or recent info "
+                "that may not be in your training data. "
+                "Draw from the study notes below if they are relevant."
+                f"{notes_block}"
+            )
+
+            response = self.client.messages.create(
+                model=self.model,
+                max_tokens=350,
+                tools=[{"type": "web_search_20250305", "name": "web_search", "max_uses": 2}],
+                system=system,
+                messages=[{"role": "user", "content": question}]
+            )
+
+            # Extract text blocks (response may also contain tool_use/tool_result blocks)
+            text_parts = [
+                block.text for block in response.content
+                if hasattr(block, "text") and block.text
+            ]
+            return " ".join(text_parts).strip()
+
+        except Exception as e:
+            logger.warning(f"Web search aside failed: {e}")
+            return ""
+
     def resolve_topic(self, topic_filter: str, available_topics: list) -> str:
         """
         Use LLM to fuzzy-match a topic filter to the closest available topic folder.

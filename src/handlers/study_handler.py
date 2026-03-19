@@ -266,8 +266,10 @@ class StudyHandler:
             say(result['response'])
 
         elif intent == "aside":
-            # User asked a curiosity question — answer it, then re-ask current question
-            say(result['response'])
+            # User asked a curiosity question.
+            # Try web search + notes for a richer answer; fall back to LLM response.
+            enriched = self.response_service.answer_aside_with_search(message, notes_context)
+            say(enriched if enriched else result['response'])
             self.repeat_current_question(user, say)
 
         elif intent == "answer":
