@@ -20,10 +20,6 @@ from services.conversation_memory_service import ConversationMemoryService
 
 logger = logging.getLogger(__name__)
 
-# Keywords that trigger the profile setup flow
-CUSTOMIZE_TRIGGERS = {"customize", "my preferences", "set up profile", "setup profile",
-                      "update profile", "change preferences", "profile setup", "/setup"}
-
 
 class SofiSlackBot:
     """Main Slack bot for Sofi"""
@@ -148,50 +144,21 @@ class SofiSlackBot:
             self.upload_handler.handle_pending(user, text_stripped, memory_say)
             return
 
-        # ── SECOND: Customize trigger ─────────────────────────────────────────
-        if any(trigger in text_stripped for trigger in CUSTOMIZE_TRIGGERS):
-            self.onboarding_handler.start(user, memory_say, is_update=True)
-            return
-
-        # ── ACTIVE EXPLANATION SESSION ─────────────────────────────────────────
+        # ── ACTIVE EXPLANATION SESSION ────────────────────────────────────────
         if self.explanation_handler.is_active(user):
-            if any(w in text_stripped.split() for w in ["end", "stop", "done", "finish"]):
-                self.explanation_handler.handle(user, text_stripped, memory_say)
-                return
             self.explanation_handler.handle(user, text_stripped, memory_say)
+            # If session ended and user wanted to customize, start customize flow
+            if not self.explanation_handler.is_active(user):
+                intent = self.session_response_service.classify_explanation_message(text_stripped)
+                if intent == "customize":
+                    self.onboarding_handler.start(user, memory_say, is_update=True)
             return
 
-        # ── THIRD: Active study session ───────────────────────────────────────
+        # ── ACTIVE STUDY SESSION ──────────────────────────────────────────────
         if user in self.study_handler.active_sessions:
-            if text_stripped in ["end session", "stop", "quit", "cancel", "end"]:
-                self.study_handler.handle(event, memory_say)
-                # End memory session when study session ends explicitly
+            self.study_handler.handle(event, memory_say)
+            if user not in self.study_handler.active_sessions:
                 self.memory_service.end_session(user)
-            elif any(trigger in text_stripped for trigger in CUSTOMIZE_TRIGGERS):
-                self.study_handler._end_session(user, memory_say)
-                self.onboarding_handler.start(user, memory_say, is_update=True)
-            elif text_stripped in ["help", "commands", "?"]:
-                memory_say(
-                    "You're in a study session. Commands:\n"
-                    "- `skip` - Skip this question\n"
-                    "- `end` - End the session\n"
-                    "- `customize` - Change my style\n"
-                    "- Or just type your answer!"
-                )
-            else:
-                # Keyword-based progress check — no LLM classification during sessions.
-                # LLM misclassifies code, foreign language, and short answers as chat/upload.
-                _progress_kws = ["show progress", "my progress", "my stats",
-                                 "how am i doing", "what needs work", "weak areas"]
-                if any(kw in text_stripped for kw in _progress_kws):
-                    self.progress_handler.handle(event, memory_say)
-                    self.study_handler.repeat_current_question(user, memory_say)
-                else:
-                    # Everything else → study handler with full quiz context.
-                    # No LLM pre-classification: avoids misrouting code/foreign text.
-                    self.study_handler.handle(event, memory_say)
-                    if user not in self.study_handler.active_sessions:
-                        self.memory_service.end_session(user)
             return
 
         # ── FOURTH: LLM intent classification ────────────────────────────────
@@ -218,6 +185,9 @@ class SofiSlackBot:
 
         elif intent == "upload":
             self.upload_handler.handle(event, memory_say)
+
+        elif intent == "customize":
+            self.onboarding_handler.start(user, memory_say, is_update=True)
 
         elif intent == "help":
             self._send_help(memory_say)

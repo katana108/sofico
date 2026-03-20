@@ -144,64 +144,43 @@ Which topic best matches what they want to study? Reply with ONLY the exact topi
 
     def classify_intent(self, user_message: str) -> str:
         """
-        Classify what the user wants to do (routing level).
+        Classify what the user wants to do (routing level). Always uses LLM — no keyword shortcuts.
 
-        Returns one of: "quiz", "progress", "upload", "help", "greeting", "question", "unknown"
+        Returns one of: "quiz", "explain", "progress", "upload", "help", "greeting",
+                        "question", "customize", "chat", "unknown"
         """
-        # Fast-path keyword shortcuts — only apply to short messages (commands, not content)
-        msg = user_message.lower().strip()
-        word_count = len(msg.split())
-        if word_count <= 10:
-            if any(kw in msg for kw in ["quiz me", "quiz on", "test me", "let's study", "lets study",
-                                         "start session", "begin studying", "ready to learn",
-                                         "practice", "study session"]):
-                return "quiz"
-            if any(kw in msg for kw in ["explain", "teach me", "walk me through", "explain this"]):
-                return "explain"
-            if msg in ["hi", "hey", "hello", "yo", "hiya", "sup"]:
-                return "greeting"
-            if any(kw in msg for kw in ["show progress", "my progress", "my stats", "how am i doing",
-                                         "what needs work", "weak areas"]):
-                return "progress"
-            if any(kw in msg for kw in ["help", "commands", "what can you do"]):
-                return "help"
-
         try:
             prompt = f"""You are Sofi, a study tutor bot. A user just sent you a message.
 Classify their intent into ONE of these categories:
 
-- quiz: They want to START a study session, practice session, be quizzed, etc.
-  Examples: "quiz me", "let's study", "I want to practice", "test me", "start a session", "let's go", "ready to learn", "begin studying"
-  ALSO quiz: "quiz me on portuguese", "quiz me on blockchain", "test me on X", "study X", "practice X" - any "quiz/test/study + topic" combo
-  NOT: actual questions asking for information like "what is X?" or "explain X"
+- quiz: They want to start a study/practice session or be quizzed
+  Examples: "quiz me", "let's study", "practice", "test me on X", "quiz me on portuguese"
+  NOT: factual questions like "what is X?" or explanation requests like "explain X"
 
-- explain: They want to understand/learn content (not be quizzed)
-  Examples: "explain X to me", "teach me about Y", "walk me through Z", "explain this", "help me understand X"
-  NOT: "quiz me on X" (that's quiz)
+- explain: They want something explained or taught to them (not quizzed)
+  Examples: "explain X", "teach me about Y", "walk me through Z", "help me understand X", "can you explain something?"
 
 - question: They are asking a direct factual question wanting an answer
-  Examples: "what is REST API?", "how does git work?", "explain blockchain", "what does X mean?"
-  This is when they want information, not when they want to be quizzed
+  Examples: "what is REST API?", "how does git work?", "what does X mean?"
 
-- progress: They want to see their stats, progress, how they're doing
-  Examples: "show progress", "how am I doing", "my stats"
+- progress: They want to see their stats or learning progress
+  Examples: "show progress", "how am I doing", "my stats", "what needs work"
 
 - upload: They want to upload or process study material
-  Examples: "process this", "create study doc"
+  Examples: "process this", "create study doc", "I want to upload notes"
 
-- help: They want to know what you can do
-  Examples: "help", "what can you do", "commands"
+- customize: They want to update their learning preferences or profile
+  Examples: "customize", "change my preferences", "update my profile", "I want to change how you teach me", "set up my profile"
 
-- greeting: Just saying hi
-  Examples: "hi", "hello", "hey"
+- help: They want to know what Sofi can do
+  Examples: "help", "what can you do", "commands", "how do I use this"
 
-- chat: Casual conversation, wants to talk, share something, or just connect
-  Examples: "can we just talk for a sec?", "I'm feeling overwhelmed", "how are you",
-  "I had a rough day", "tell me about yourself", "what do you think about...",
-  "I've been thinking about...", anything conversational that isn't a study request
+- greeting: Just saying hi with nothing else
+  Examples: "hi", "hello", "hey", "good morning"
+
+- chat: Casual conversation — sharing something, asking how Sofi is, venting, connecting
+  Examples: "I had a rough day", "how are you", "I've been thinking about...", "let's just talk"
   USE THIS for anything that doesn't clearly fit another category
-
-- unknown: Truly unclear even with context
 
 USER MESSAGE: {user_message}
 
@@ -214,13 +193,42 @@ Respond with ONLY the category name, nothing else."""
             )
 
             intent = response.content[0].text.strip().lower()
-            logger.info(f"Routing intent for '{user_message[:30]}...': {intent}")
+            logger.info(f"Routing intent for '{user_message[:50]}': {intent}")
 
-            # Normalize
-            if intent not in ["quiz", "explain", "progress", "upload", "help", "greeting", "question", "chat", "unknown"]:
-                intent = "chat"  # Default to chat rather than a dead end
+            valid = {"quiz", "explain", "progress", "upload", "help", "greeting",
+                     "question", "customize", "chat", "unknown"}
+            return intent if intent in valid else "chat"
 
-            return intent
+        except Exception as e:
+            logger.error(f"Error classifying intent: {e}")
+            return "unknown"
+
+    def classify_explanation_message(self, user_message: str) -> str:
+        """
+        During an explanation session, classify what the user wants.
+
+        Returns one of: "next" | "deeper" | "end" | "question" | "customize"
+        """
+        try:
+            response = self.client.messages.create(
+                model=self.model,
+                max_tokens=20,
+                messages=[{"role": "user", "content": f"""A user is in an explanation/tutoring session and just said: "{user_message}"
+
+What do they want?
+- next: Move to the next section (e.g. "ok", "got it", "next", "continue", "ready", "yes", "understood", "makes sense", "move on")
+- deeper: Go deeper into the current section (e.g. "go deeper", "more detail", "elaborate", "expand", "tell me more")
+- end: Stop the session (e.g. "stop", "end", "done", "enough", "finish", "quit", "exit")
+- customize: Change their learning preferences (e.g. "customize", "change preferences", "update my profile")
+- question: They are asking a genuine question about the content or something curious
+
+Reply with ONLY one word: next, deeper, end, customize, or question."""}]
+            )
+            result = response.content[0].text.strip().lower()
+            return result if result in {"next", "deeper", "end", "question", "customize"} else "question"
+        except Exception as e:
+            logger.warning(f"classify_explanation_message failed: {e}")
+            return "question"
 
         except Exception as e:
             logger.error(f"Error classifying intent: {e}")

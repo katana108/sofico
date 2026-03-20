@@ -84,40 +84,34 @@ class ExplanationHandler:
         if not session:
             return
 
-        msg_lower = message.strip().lower()
-
-        # Awaiting summary (end of session)
+        # Awaiting summary (end of session) — LLM grades or skips
         if session.get("awaiting_summary"):
             self._handle_summary(user_id, message, say)
             return
 
-        # Awaiting check-in response
+        # Awaiting check-in response — always treat as a check-in answer
         if session.get("awaiting_check"):
             self._handle_check_response(user_id, message, say)
             return
 
-        # Explicit end
-        if any(w in msg_lower.split() for w in ["end", "stop", "done", "enough", "finish"]):
-            self._end_explanation(user_id, say)
-            return
+        # LLM classifies what the user wants
+        intent = self.response_service.classify_explanation_message(message)
 
-        # Navigation: advance to next chunk
-        next_words = {"next", "continue", "ok", "yes", "go", "ready", "understood", "clear", "move"}
-        if msg_lower.strip() in next_words or msg_lower in ["got it", "makes sense", "i see", "ok got it"]:
+        if intent == "end":
+            self._end_explanation(user_id, say)
+        elif intent == "customize":
+            self._end_explanation(user_id, say)
+            # Signal to caller to start customize flow — handled in slack_bot routing
+        elif intent == "deeper":
+            self._explain_deeper(user_id, say)
+        elif intent == "next":
             session["current_chunk"] += 1
             if session["current_chunk"] >= len(session["chunks"]):
                 self._end_explanation(user_id, say)
             else:
                 self._explain_chunk(user_id, say)
-            return
-
-        # Go deeper
-        if "deeper" in msg_lower or "more detail" in msg_lower or "elaborate" in msg_lower or "expand" in msg_lower:
-            self._explain_deeper(user_id, say)
-            return
-
-        # Everything else: treat as a question
-        self._answer_question(user_id, message, say)
+        else:  # "question"
+            self._answer_question(user_id, message, say)
 
     # ── Internal ──────────────────────────────────────────────────────────────
 
