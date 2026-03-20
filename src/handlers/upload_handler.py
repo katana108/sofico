@@ -192,10 +192,8 @@ class UploadHandler:
                 "suggested_topic": match["folder"],
             }
             say(
-                f"I found an existing folder *{match['folder']}* that might be a good fit.\n\n"
-                f"Should I add these notes there, or create a new folder called *{topic}*?\n"
-                f"_(Say `yes` to add to {match['folder']}, `no` for a new folder, "
-                f"or type any folder name to use that.)_"
+                f"I already have notes on *{match['folder']}* — should I add these there?\n"
+                f"Say *yes* to merge, *no* to create a new topic, or just tell me what to call it."
             )
 
         else:
@@ -218,18 +216,13 @@ class UploadHandler:
 
             if is_new_folder:
                 say(
-                    f"*Study document created!*\n\n"
-                    f"Folder: `{folder_topic}`\n"
-                    f"Questions: {len(questions)} across Recall, Explain, Apply, Connect\n"
-                    f"Tags: {', '.join(tags)}\n\n"
-                    f"Say `quiz me on {folder_topic}` to start, or `explain {folder_topic}` to walk through it."
+                    f"*Done!* Created {len(questions)} study questions across Recall, Explain, Apply, and Connect.\n\n"
+                    f"Say *quiz me* to start, or *explain it* to walk through it."
                 )
             else:
                 say(
-                    f"*Added to {folder_topic}!*\n\n"
-                    f"File: `{doc_name}.md`\n"
-                    f"New questions: {len(questions)}\n\n"
-                    f"Say `quiz me on {folder_topic}` to study, or `explain {folder_topic}` to walk through it."
+                    f"*Done!* Added {len(questions)} new questions to your notes.\n\n"
+                    f"Say *quiz me* to start, or *explain it* to walk through it."
                 )
 
             logger.info(f"Saved study doc for {user}: folder={folder_topic}, doc={doc_name}")
