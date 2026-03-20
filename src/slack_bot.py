@@ -207,7 +207,12 @@ class SofiSlackBot:
             if topic:
                 self.explanation_handler.start(user, topic, memory_say)
             else:
-                memory_say("What topic would you like me to explain? For example: `explain ai-consciousness`")
+                available = self.data_service.get_available_topics(user)
+                if available:
+                    topics_str = ", ".join(f"`{t}`" for t in available)
+                    memory_say(f"What would you like me to explain? Your topics: {topics_str}")
+                else:
+                    memory_say("What topic would you like me to explain? Upload some notes first, then say `explain [topic]`.")
 
         elif intent == "progress":
             self.progress_handler.handle(event, memory_say)
@@ -304,22 +309,24 @@ class SofiSlackBot:
     def _extract_explain_topic(self, text: str) -> str:
         """Extract topic name from explanation request."""
         import re
-        text_lower = text.lower().strip()
+        # Strip trailing punctuation before matching
+        text_lower = text.lower().strip().rstrip("?.!")
         patterns = [
-            r"explain\s+(?:me\s+)?(?:about\s+)?(.+?)(?:\s+to me)?$",
+            r"explain\s+(?:me\s+)?(?:about\s+)?(.+?)(?:\s+to\s+me)?$",
             r"teach\s+me\s+(?:about\s+)?(.+)$",
             r"walk\s+me\s+through\s+(.+)$",
             r"help\s+me\s+understand\s+(.+)$",
         ]
+        # Vague placeholder words — return None so Sofi asks what topic
+        _placeholders = {"smth", "something", "anything", "stuff", "things", "it", "this", "that", "me"}
         for pattern in patterns:
             match = re.search(pattern, text_lower)
             if match:
                 topic = match.group(1).strip()
-                # Remove trailing filler words
-                for suffix in [" please", " now", " today"]:
+                for suffix in [" please", " now", " today", " to me"]:
                     if topic.endswith(suffix):
                         topic = topic[:-len(suffix)].strip()
-                if topic and len(topic) > 1:
+                if topic and len(topic) > 1 and topic not in _placeholders:
                     return topic
         return None
 
