@@ -185,7 +185,9 @@ class ExplanationHandler:
             f"CONTENT TO EXPLAIN:\n{chunk}\n\n"
             f"WHAT WAS COVERED BEFORE:\n{history_block}\n\n"
             f"Explain this section clearly in your voice. Keep it to 3-5 sentences. "
-            f"Do NOT end with a question or 'ready for the next part?' — the system handles navigation."
+            f"Do NOT end with a question or 'ready for the next part?' — the system handles navigation. "
+            f"Do NOT use theatrical stage directions like *settles*, *pauses*, *smiles*, or *leans forward*. "
+            f"Just explain the content directly."
         )
 
         try:
@@ -312,6 +314,12 @@ class ExplanationHandler:
         session = self.active_explanations[user_id]
         full_content = session["full_content"]
         topic = session["topic"]
+
+        # If user skips the summary, just save notes without grading
+        skip_words = {"next", "skip", "no", "pass", "later", "done", "end", "stop", "just save", "save it"}
+        if summary.strip().lower() in skip_words:
+            self._generate_and_save_notes(user_id, say)
+            return
 
         # Grade the summary
         try:

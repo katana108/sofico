@@ -75,7 +75,8 @@ class UploadHandler:
                 break
 
         # If there's substantial content inline, process it directly
-        if len(content.strip()) >= 50:
+        # 200 char minimum to avoid treating short intent messages as document content
+        if len(content.strip()) >= 200:
             self.process_text(content.strip(), user, say)
         else:
             say(

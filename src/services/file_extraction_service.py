@@ -114,13 +114,16 @@ class FileExtractionService:
             raise
 
     def _extract_from_pdf(self, content: bytes) -> str:
-        """Extract text from PDF using PyPDF2"""
+        """Extract text from PDF using pypdf"""
         try:
-            import PyPDF2
             import io
+            try:
+                from pypdf import PdfReader
+            except ImportError:
+                from PyPDF2 import PdfReader  # fallback for older installs
 
             pdf_file = io.BytesIO(content)
-            reader = PyPDF2.PdfReader(pdf_file)
+            reader = PdfReader(pdf_file)
 
             text = []
             for page in reader.pages:
@@ -129,8 +132,8 @@ class FileExtractionService:
             return "\n\n".join(text)
 
         except ImportError:
-            logger.error("PyPDF2 not installed. Install with: pip install PyPDF2")
-            raise ImportError("PyPDF2 required for PDF extraction")
+            logger.error("pypdf not installed. Install with: pip install pypdf")
+            raise ImportError("pypdf required for PDF extraction. Run: pip install pypdf")
         except Exception as e:
             logger.error(f"Error extracting PDF: {e}")
             raise
