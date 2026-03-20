@@ -19,9 +19,10 @@ logger = logging.getLogger(__name__)
 class UploadHandler:
     """Handles document uploads and processing"""
 
-    def __init__(self, gitlab_service, slack_app=None):
+    def __init__(self, gitlab_service, slack_app=None, session_response_service=None):
         self.data_service = gitlab_service
         self.slack_app = slack_app
+        self.response_service = session_response_service
         self.parser = DocumentParserService()
         self.extractor = FileExtractionService(slack_client=slack_app)
         # Pending uploads waiting for user topic confirmation
@@ -39,21 +40,28 @@ class UploadHandler:
 
         result = pending["result"]
         suggested = pending["suggested_topic"]
-        msg_lower = message.strip().lower()
 
-        # "yes" / "add there" / "yeah" → use suggested topic
-        if msg_lower in {"yes", "yeah", "yep", "sure", "add there", "add it there", "ok", "okay", "y"}:
-            folder_topic = suggested
-            doc_name = result["topic"]
-        # "no" / "new" / "create new" → use LLM-suggested name as new folder
-        elif msg_lower in {"no", "nope", "new", "create new", "different", "n"}:
+        # LLM parses the free-form reply to extract intent + folder name
+        if self.response_service:
+            parsed = self.response_service.parse_upload_topic_reply(
+                user_message=message,
+                suggested_topic=suggested,
+                document_topic=result["topic"]
+            )
+            action = parsed["action"]
+            if action == "use_suggested":
+                folder_topic = suggested
+                doc_name = result["topic"]
+            elif action == "use_custom":
+                folder_topic = parsed["folder"]
+                doc_name = result["topic"]
+            else:  # use_document_topic
+                folder_topic = result["topic"]
+                doc_name = folder_topic
+        else:
+            # Fallback if service not available
             folder_topic = result["topic"]
             doc_name = folder_topic
-        # Anything else: treat as the folder name they want to use
-        else:
-            # Normalize: lowercase, hyphens
-            folder_topic = message.strip().lower().replace(" ", "-")
-            doc_name = result["topic"]
 
         self._finalize_save(user_id, result, folder_topic, doc_name, say)
 

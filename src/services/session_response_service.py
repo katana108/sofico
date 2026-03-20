@@ -111,6 +111,51 @@ Reply with ONLY the topic name or "none"."""}]
             logger.warning(f"LLM explain topic extraction failed: {e}")
             return None
 
+    def parse_upload_topic_reply(self, user_message: str, suggested_topic: str, document_topic: str) -> dict:
+        """
+        After asking the user where to save a document (existing folder vs new),
+        parse their free-form reply.
+
+        Returns one of:
+          {"action": "use_suggested"}          — user said yes / ok / agree
+          {"action": "use_document_topic"}     — user said no / new / create new
+          {"action": "use_custom", "folder": "name"}  — user named a specific folder
+        """
+        try:
+            response = self.client.messages.create(
+                model=self.model,
+                max_tokens=60,
+                messages=[{"role": "user", "content": f"""A user was asked where to save a study document.
+We suggested adding it to an existing folder: "{suggested_topic}"
+The document's own topic name is: "{document_topic}"
+
+The user replied: "{user_message}"
+
+What do they want?
+- If they agree to use the suggested folder (e.g. "yes", "ok", "sure", "add there", "sounds good"): reply with exactly: use_suggested
+- If they want a completely new folder without specifying a name (e.g. "no", "new folder", "create new"): reply with exactly: use_document_topic
+- If they named a specific folder (e.g. "call it ai-motivation", "ai_motivation", "machine-learning"): reply with exactly: use_custom:folder-name
+  (convert the folder name to lowercase-with-hyphens, no spaces, no special chars)
+
+Reply with ONLY one of the three formats above."""}]
+            )
+            result = response.content[0].text.strip().lower()
+            if result == "use_suggested":
+                return {"action": "use_suggested"}
+            elif result == "use_document_topic":
+                return {"action": "use_document_topic"}
+            elif result.startswith("use_custom:"):
+                folder = result[len("use_custom:"):].strip()
+                # Sanitize: lowercase, hyphens only, no special chars
+                import re
+                folder = re.sub(r"[^a-z0-9\-_]", "-", folder).strip("-")
+                if folder:
+                    return {"action": "use_custom", "folder": folder}
+            return {"action": "use_document_topic"}  # safe fallback
+        except Exception as e:
+            logger.warning(f"parse_upload_topic_reply failed: {e}")
+            return {"action": "use_document_topic"}
+
     def resolve_topic(self, topic_filter: str, available_topics: list) -> str:
         """
         Use LLM to fuzzy-match a topic filter to the closest available topic folder.

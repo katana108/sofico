@@ -54,7 +54,8 @@ class SofiSlackBot:
         )
         self.upload_handler = UploadHandler(
             gitlab_service=self.data_service,
-            slack_app=self.app
+            slack_app=self.app,
+            session_response_service=self.session_response_service
         )
         self.progress_handler = ProgressHandler(
             gitlab_service=self.data_service
