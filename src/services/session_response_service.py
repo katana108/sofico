@@ -77,6 +77,40 @@ class SessionResponseService:
             logger.warning(f"Web search aside failed: {e}")
             return ""
 
+    def extract_explain_topic(self, user_message: str, available_topics: list) -> Optional[str]:
+        """
+        Use LLM to understand what topic a user wants explained and match it
+        against their available topics. Returns the matched topic name, or None
+        if no specific topic is identifiable.
+        """
+        try:
+            topics_str = "\n".join(f"- {t}" for t in available_topics) if available_topics else "(none)"
+            response = self.client.messages.create(
+                model=self.model,
+                max_tokens=50,
+                messages=[{"role": "user", "content": f"""A user said: "{user_message}"
+
+They want something explained. What topic are they asking about?
+
+Available topics:
+{topics_str}
+
+If they named a specific topic (or something that clearly matches one of the available topics), reply with ONLY that exact topic name from the list.
+If they were vague ("explain something", "explain smth", "can you explain?") or didn't name a topic, reply with: none
+
+Reply with ONLY the topic name or "none"."""}]
+            )
+            result = response.content[0].text.strip().lower()
+            if result == "none":
+                return None
+            for t in available_topics:
+                if t.lower() == result:
+                    return t
+            return None
+        except Exception as e:
+            logger.warning(f"LLM explain topic extraction failed: {e}")
+            return None
+
     def resolve_topic(self, topic_filter: str, available_topics: list) -> str:
         """
         Use LLM to fuzzy-match a topic filter to the closest available topic folder.

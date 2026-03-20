@@ -202,12 +202,11 @@ class SofiSlackBot:
             self.study_handler.handle(event, memory_say)
 
         elif intent == "explain":
-            # Extract topic from message
-            topic = self._extract_explain_topic(text_stripped)
+            available = self.data_service.get_available_topics(user)
+            topic = self.session_response_service.extract_explain_topic(text_stripped, available)
             if topic:
                 self.explanation_handler.start(user, topic, memory_say)
             else:
-                available = self.data_service.get_available_topics(user)
                 if available:
                     topics_str = ", ".join(f"`{t}`" for t in available)
                     memory_say(f"What would you like me to explain? Your topics: {topics_str}")
@@ -305,30 +304,6 @@ class SofiSlackBot:
             return self.data_service.search_topics_by_keyword(user_id, query)
         except Exception:
             return ""
-
-    def _extract_explain_topic(self, text: str) -> str:
-        """Extract topic name from explanation request."""
-        import re
-        # Strip trailing punctuation before matching
-        text_lower = text.lower().strip().rstrip("?.!")
-        patterns = [
-            r"explain\s+(?:me\s+)?(?:about\s+)?(.+?)(?:\s+to\s+me)?$",
-            r"teach\s+me\s+(?:about\s+)?(.+)$",
-            r"walk\s+me\s+through\s+(.+)$",
-            r"help\s+me\s+understand\s+(.+)$",
-        ]
-        # Vague placeholder words — return None so Sofi asks what topic
-        _placeholders = {"smth", "something", "anything", "stuff", "things", "it", "this", "that", "me"}
-        for pattern in patterns:
-            match = re.search(pattern, text_lower)
-            if match:
-                topic = match.group(1).strip()
-                for suffix in [" please", " now", " today", " to me"]:
-                    if topic.endswith(suffix):
-                        topic = topic[:-len(suffix)].strip()
-                if topic and len(topic) > 1 and topic not in _placeholders:
-                    return topic
-        return None
 
     def _handle_chat(self, text: str, say, user_id: str):
         """Handle casual conversation — Sofi as a present, curious companion."""
