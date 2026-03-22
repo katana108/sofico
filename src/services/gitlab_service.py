@@ -184,9 +184,15 @@ class GitLabService:
             learner_path = f"{self.learners_path}/{self._user_folder(user_id)}"
             today = date.today().isoformat()
 
-            # Save session log first
+            # Save session log — avoid overwriting if multiple sessions on same day
             session_content = self._format_session_log(session)
-            session_path = f"{learner_path}/sessions/{today}.md"
+            existing = self._list_files(project, f"{learner_path}/sessions")
+            session_filename = f"{today}.md"
+            counter = 2
+            while session_filename in existing:
+                session_filename = f"{today}-{counter}.md"
+                counter += 1
+            session_path = f"{learner_path}/sessions/{session_filename}"
             self._write_file(project, session_path, session_content)
 
             # Update question schedules in index files (grouped by topic)

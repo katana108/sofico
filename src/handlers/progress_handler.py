@@ -77,4 +77,4 @@ class ProgressHandler:
         """Create a visual mastery bar"""
         filled = int(mastery * 10)
         empty = 10 - filled
-        return "" * filled + "" * empty
+        return "█" * filled + "░" * empty

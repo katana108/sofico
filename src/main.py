@@ -24,12 +24,11 @@ def main():
     load_dotenv()
 
     # Verify required environment variables
-    required_vars = [
-        'SLACK_BOT_TOKEN',
-        'SLACK_APP_TOKEN',
-        'ANTHROPIC_API_KEY',
-        'GITLAB_ACCESS_TOKEN'
-    ]
+    required_vars = ['SLACK_BOT_TOKEN', 'SLACK_APP_TOKEN', 'ANTHROPIC_API_KEY']
+
+    use_local = os.getenv('SOFI_USE_LOCAL_FILES', 'true').lower() == 'true'
+    if not use_local:
+        required_vars.append('GITLAB_ACCESS_TOKEN')
 
     missing = [var for var in required_vars if not os.getenv(var)]
     if missing:

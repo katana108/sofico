@@ -23,3 +23,5 @@ python-dateutil>=2.8.0
 # File extraction
 pypdf>=4.0.0
 python-docx>=1.1.0
+requests>=2.31.0
+beautifulsoup4>=4.12.0

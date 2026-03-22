@@ -248,6 +248,10 @@ class LocalFileService:
 
         today = date.today().isoformat()
         session_file = sessions_path / f"{today}.md"
+        counter = 2
+        while session_file.exists():
+            session_file = sessions_path / f"{today}-{counter}.md"
+            counter += 1
 
         # Format session log
         content = self._format_session_log(session)

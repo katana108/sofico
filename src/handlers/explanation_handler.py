@@ -98,9 +98,9 @@ class ExplanationHandler:
         intent = self.response_service.classify_explanation_message(message)
 
         if intent == "end":
-            self._end_explanation(user_id, say)
+            self._end_explanation(user_id, say, forced=True)
         elif intent == "customize":
-            self._end_explanation(user_id, say)
+            self._end_explanation(user_id, say, forced=True)
             # Signal to caller to start customize flow — handled in slack_bot routing
         elif intent == "deeper":
             self._explain_deeper(user_id, say)
@@ -290,19 +290,24 @@ class ExplanationHandler:
 
         say("_Say `next` to move on, or keep exploring._")
 
-    def _end_explanation(self, user_id: str, say):
+    def _end_explanation(self, user_id: str, say, forced: bool = False):
         session = self.active_explanations.get(user_id)
         if not session:
             return
 
         topic = session["topic"]
-        total = len(session["chunks"])
-        say(
-            f"*We've covered all {total} sections of {topic}.*\n\n"
-            f"Before I save your notes — can you summarize the main ideas in your own words? "
-            f"Just a few sentences. This is the best way to cement what you've learned."
-        )
-        session["awaiting_summary"] = True
+
+        if forced:
+            say(f"Ending the explanation session for *{topic}*.")
+            self._generate_and_save_notes(user_id, say)
+        else:
+            total = len(session["chunks"])
+            say(
+                f"*We've covered all {total} sections of {topic}.*\n\n"
+                f"Before I save your notes — can you summarize the main ideas in your own words? "
+                f"Just a few sentences. This is the best way to cement what you've learned."
+            )
+            session["awaiting_summary"] = True
 
     def _handle_summary(self, user_id: str, summary: str, say):
         session = self.active_explanations[user_id]
