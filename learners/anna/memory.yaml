@@ -1,22 +1,24 @@
 psychological_profile:
   best_strategies:
-  - Use very low-stakes, ultra-short entry points to reduce the activation cost of
-    engagement
-  - Provide immediate value or curiosity hooks in the first interaction to prevent
-    early dropout
-  - Avoid requiring upfront configuration — default settings should feel inviting
-    rather than demanding
+  - Use ultra-short, zero-friction entry points that deliver immediate value or intrigue
+    within the first interaction
+  - Avoid any upfront configuration requirements — defaults should feel effortless
+    and inviting, not demanding
+  - Embed a single compelling curiosity hook or micro-reward early enough to extend
+    session length past the first touchpoint
   growth_areas:
-  - Sustaining initial engagement beyond surface-level exploration
-  - Committing to a task long enough to produce measurable output
-  learning_style: Unclear from available data; user appears to be in an exploratory
-    or evaluative phase rather than active learning mode.
+  - Sustaining engagement beyond initial exploration or curiosity-driven entry
+  - Committing to at least one complete interaction before exiting
+  - Building tolerance for minimal task initiation without immediate dropout
+  learning_style: Unclear from available data; user appears to be in a passive, evaluative
+    mode — testing the environment rather than actively engaging with learning content.
   resistance_patterns:
-  - Minimal entry behavior suggesting low commitment or high ambiguity tolerance before
-    investing effort
-  - Skipped customization, possibly avoiding decisions or preferring passive defaults
-  - Disengaged before completing even one interaction, indicating a low threshold
-    for early exit
+  - Low-commitment entry behavior suggesting high exit threshold before any effort
+    is invested
+  - Avoidance of decision-making by skipping customization and defaulting to passive
+    choices
+  - Disengaged before producing any measurable output, indicating a very low activation
+    ceiling for sustained effort
   strengths: []
 session_history:
 - date: '2026-03-03'
@@ -41,3 +43,56 @@ session_history:
     The user initiated a quiz but the session was interrupted or abandoned before
     any answers were given.
   topics: []
+weekly_summaries:
+- generated_date: '2026-03-26'
+  report: '📊 *Weekly Learning Report — March 26, 2026*
+
+
+    Hey — here''s a quick look at how this past week went.
+
+
+    *What Was Learned*
+
+    Honestly? Not much content-wise, and that''s okay to name directly. Two sessions
+    happened this week, but neither produced enough activity to point to specific
+    topics or concepts. The learning itself hasn''t really started yet — and that''s
+    actually useful information.
+
+
+    *Patterns of Struggle*
+
+    The clearest pattern right now isn''t about a subject — it''s about getting started.
+    One session didn''t generate enough data to summarize, and the other ended before
+    the first question was even answered. Something is creating friction right at
+    the entry point. Whether that''s timing, uncertainty about how this works, or
+    just not feeling ready — it''s real, and it''s worth paying attention to.
+
+
+    *Patterns of Strength*
+
+    You showed up twice. That''s not nothing. There''s clearly some intention here
+    — curiosity, at minimum. Returning after an incomplete session suggests this hasn''t
+    been written off entirely.
+
+
+    *Psychological Observations*
+
+    What''s visible right now looks less like a learning block and more like an evaluation
+    phase — you''re circling the tool, testing whether it''s worth the investment
+    before fully committing. That''s actually a pretty rational instinct. The tricky
+    part is that the only way to find out if this is useful is to get one full interaction
+    under your belt. Right now the activation cost of starting feels higher than the
+    perceived reward of continuing. That gap is the real thing to close.
+
+
+    *One Recommendation for Next Week*
+
+    Give yourself a *single, tiny, non-negotiable goal*: finish one quiz — just one,
+    any topic, any length. Don''t worry about performance or streaks. The whole point
+    is just to get one complete loop: question → answer → feedback. Five minutes is
+    enough. That first full cycle tends to break the pattern and make the next one
+    significantly easier to start.
+
+
+    You''re not behind. You''re just not in yet. Let''s change that this week. 🙂'
+  sessions_covered: 2
