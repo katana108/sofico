@@ -1,0 +1,5 @@
+history:
+- content: Welcome! I'm *Sofi*, your learning companion. Before we begin, I'd love
+    to get to know you a little. What's your name?
+  role: assistant
+is_update: false
