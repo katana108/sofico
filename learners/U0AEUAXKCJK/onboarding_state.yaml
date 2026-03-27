@@ -2,4 +2,12 @@ history:
 - content: Welcome! I'm *Sofi*, your learning companion. Before we begin, I'd love
     to get to know you a little. What's your name?
   role: assistant
+- content: Grant
+  role: user
+- content: Nice to meet you, Grant! 😊 I'm curious — when you're learning something
+    new, what kind of teacher do you click with best? For example, some people love
+    a wise mentor who asks deep questions and helps them reflect, others prefer someone
+    direct and no-nonsense who pushes for precision, and others love a warm, patient
+    guide who takes things step by step. Does any of that resonate with you?
+  role: assistant
 is_update: false
