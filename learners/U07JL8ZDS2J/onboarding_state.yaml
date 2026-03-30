@@ -2,4 +2,14 @@ history:
 - content: Hi there! I'm Sofi, your learning companion — I'm so glad you're here.
     What's your name?
   role: assistant
+- content: I would say that I'm more drawn to human puzzles like strategy, behavior
+    and communication. I have a Bachelor's degree in Communication Arts.
+  role: user
+- content: 'That''s fascinating — communication and human behavior are such rich areas
+    to explore! Strategy, the way people connect and influence each other... there''s
+    always something new to uncover there.
+
+
+    I didn''t catch your name though — what should I call you? 😊'
+  role: assistant
 is_update: false
