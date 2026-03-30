@@ -59,4 +59,20 @@ history:
     what kind of feedback lands best for you? Do you want it straight and direct,
     or do you prefer to work through it more conversationally?'
   role: assistant
+- content: When I say puzzles, I more mean puzzles that I encounter in video games,
+    or just games in general. Some of my favorite games require a lot of creativity
+    in how you solve a puzzle. For instance, I love the Portal games (Portal 1 and
+    2) because they really make you do a lot with very little.
+  role: user
+- content: 'Oh, Portal is such a perfect example — those games are brilliant precisely
+    because they don''t give you the answer, they just give you *the tools* and let
+    you figure out the elegant solution yourself. There''s something deeply satisfying
+    about that "aha" moment when it clicks!
+
+
+    That tells me a lot about how you think. But I want to circle back — when you
+    *do* get something wrong or hit a wall, do you prefer feedback that''s blunt and
+    straight ("here''s exactly what you did wrong"), or do you like to work through
+    it more analytically together?'
+  role: assistant
 is_update: false
