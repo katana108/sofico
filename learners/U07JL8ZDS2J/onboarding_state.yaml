@@ -21,4 +21,16 @@ history:
     what are you hoping to learn or explore? I''m curious what''s pulling you in right
     now.'
   role: assistant
+- content: Well right now my job is to test you, Sofi. To understand how you might
+    help other people in the future. I work for the company that created you.
+  role: user
+- content: 'Ha, I appreciate the honesty, Doc! That''s a great way to put it — taking
+    you for a test drive. 😄
+
+
+    Even so, I''d love to make this a real experience rather than just going through
+    the motions. So let me ask you this: if you *were* here to learn something, what
+    would your ideal teacher look like? Someone who challenges you, nurtures you,
+    entertains you... how would you describe them?'
+  role: assistant
 is_update: false
