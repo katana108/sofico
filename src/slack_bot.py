@@ -62,7 +62,8 @@ class SofiSlackBot:
         )
         self.onboarding_handler = OnboardingHandler(
             data_service=self.data_service,
-            profile_service=self.profile_service
+            profile_service=self.profile_service,
+            session_response_service=self.session_response_service
         )
         self.explanation_handler = ExplanationHandler(
             data_service=self.data_service,
@@ -128,13 +129,6 @@ class SofiSlackBot:
         self.memory_service.check_timeout(user)
         self.memory_service.add_message(user, "user", text_stripped)
 
-        # ── Proactive weekly report ───────────────────────────────────────────
-        # Check on every message if a weekly report is due
-        if self.memory_service.is_weekly_report_due(user):
-            report = self.memory_service.generate_and_save_weekly_report(user)
-            if report:
-                memory_say(report)
-
         # ── AUTO-ONBOARD: Brand new user ──────────────────────────────────────
         if self._is_new_user(user):
             self.onboarding_handler.start(user, memory_say)
@@ -147,12 +141,11 @@ class SofiSlackBot:
 
         # ── ACTIVE EXPLANATION SESSION ────────────────────────────────────────
         if self.explanation_handler.is_active(user):
-            self.explanation_handler.handle(user, text_stripped, memory_say)
-            # If session ended and user wanted to customize, start customize flow
-            if not self.explanation_handler.is_active(user):
-                intent = self.session_response_service.classify_explanation_message(text_stripped)
-                if intent == "customize":
-                    self.onboarding_handler.start(user, memory_say, is_update=True)
+            post_action = self.explanation_handler.handle(user, text_stripped, memory_say)
+            if post_action == "customize":
+                self.onboarding_handler.start(user, memory_say, is_update=True)
+            elif post_action == "quiz":
+                self.study_handler.handle(event, memory_say)
             return
 
         # ── ACTIVE STUDY SESSION ──────────────────────────────────────────────
@@ -162,49 +155,58 @@ class SofiSlackBot:
                 self.memory_service.end_session(user)
             return
 
-        # ── FOURTH: LLM intent classification ────────────────────────────────
-        intent = self.session_response_service.classify_intent(text)
-        logger.info(f"Classified intent: {intent}")
+        # ── FOURTH: Sofi is the brain ─────────────────────────────────────────
+        history = self.memory_service.get_history(user)
+        available_topics = self.data_service.get_available_topics(user)
+        memory_context = self.memory_service.get_memory_context(user)
 
-        if intent == "quiz":
-            self.study_handler.handle(event, memory_say)
+        result = self.session_response_service.get_sofi_response(
+            message=text_stripped,
+            user_id=user,
+            history=history,
+            available_topics=available_topics,
+            memory_context=memory_context,
+        )
 
-        elif intent == "explain":
-            available = self.data_service.get_available_topics(user)
-            topic = self.session_response_service.extract_explain_topic(text_stripped, available)
+        sofi_message = result.get("message", "")
+        action = result.get("action")
+        params = result.get("params", {})
+
+        logger.info(f"Sofi action: {action}")
+
+        if sofi_message:
+            memory_say(sofi_message)
+
+        if action == "quiz":
+            topic = params.get("topic")
+            if topic:
+                event_copy = dict(event)
+                event_copy["text"] = f"quiz me on {topic}"
+                self.study_handler.handle(event_copy, memory_say)
+            else:
+                self.study_handler.handle(event, memory_say)
+            if user not in self.study_handler.active_sessions:
+                self.memory_service.end_session(user)
+
+        elif action == "explain":
+            topic = params.get("topic")
             if topic:
                 self.explanation_handler.start(user, topic, memory_say)
             else:
-                if available:
-                    topics_str = ", ".join(f"`{t}`" for t in available)
-                    memory_say(f"What would you like me to explain? Your topics: {topics_str}")
-                else:
-                    memory_say("What topic would you like me to explain? Upload some notes first, then say `explain [topic]`.")
+                memory_say("Which topic would you like me to walk you through?")
 
-        elif intent == "progress":
+        elif action == "progress":
+            if self.memory_service.is_weekly_report_due(user):
+                report = self.memory_service.generate_and_save_weekly_report(user)
+                if report:
+                    memory_say(report)
             self.progress_handler.handle(event, memory_say)
 
-        elif intent == "upload":
+        elif action == "upload":
             self.upload_handler.handle(event, memory_say)
 
-        elif intent == "customize":
+        elif action == "customize":
             self.onboarding_handler.start(user, memory_say, is_update=True)
-
-        elif intent == "help":
-            self._send_help(memory_say)
-
-        elif intent == "greeting":
-            # Single-word greetings get a quick response; longer ones go to chat
-            if len(text.split()) <= 2:
-                self._send_greeting(user, memory_say)
-            else:
-                self._handle_chat(text, memory_say, user)
-
-        elif intent == "question":
-            self._answer_question(text, memory_say, user)
-
-        else:  # "chat" or "unknown"
-            self._handle_chat(text, memory_say, user)
 
     def _make_memory_say(self, user_id: str, say):
         """Wrap say() to capture Sofi's responses into the conversation buffer."""
@@ -234,135 +236,6 @@ class SofiSlackBot:
             return stats.get("total_sessions", 0) == 0
         except Exception:
             return False
-
-    def _send_greeting(self, user: str, say):
-        """Send a greeting — auto-start setup for new users, brief welcome back otherwise"""
-        try:
-            if self._is_new_user(user):
-                say(
-                    "Hello! I'm *Sofi*, your learning companion.\n\n"
-                    "Before we begin, I'd like to ask you a few quick questions — "
-                    "it takes about 2 minutes and helps me teach in a way that actually works for you.\n\n"
-                    "Say *skip setup* at any time to jump straight into studying."
-                )
-                self.onboarding_handler.start(user, say)
-            else:
-                say("Hello! Ready to study? Say *quiz me* to start, or *customize* to change my teaching style.")
-        except Exception:
-            say("Hello! What would you like to do? Say *quiz me* to start studying.")
-
-    def _send_help(self, say):
-        """Send help message"""
-        say(
-            "*Sofi Commands*\n\n"
-            "*Study:*\n"
-            "- `quiz me` - Start a study session with due questions\n"
-            "- `quiz me on [topic]` - Study a specific topic\n\n"
-            "*Progress:*\n"
-            "- `show progress` - See overall mastery stats\n"
-            "- `what needs work?` - See weak areas\n\n"
-            "*Content:*\n"
-            "- `process this` - Create study doc from uploaded file\n"
-            "- Upload a PDF/text file and I'll process it\n\n"
-            "*Settings:*\n"
-            "- `customize` - Update your learning preferences\n"
-            "- `set session size [n]` - Questions per session\n"
-        )
-
-    def _get_rag_context(self, user_id: str, query: str) -> str:
-        """Search the learner's study notes for content relevant to the query."""
-        try:
-            return self.data_service.search_topics_by_keyword(user_id, query)
-        except Exception:
-            return ""
-
-    def _handle_chat(self, text: str, say, user_id: str):
-        """Handle casual conversation — Sofi as a present, curious companion."""
-        try:
-            history = self.memory_service.get_history(user_id)
-            memory_context = self.memory_service.get_memory_context(user_id)
-            base_prompt = self.profile_service.build_personalized_system_prompt(
-                user_id, context="chat", memory_context=memory_context
-            )
-
-            # Inject relevant study notes if any match the message
-            rag_notes = self._get_rag_context(user_id, text)
-            rag_block = (
-                f"\n\n## Study Notes (reference if relevant to conversation)\n{rag_notes[:2500]}"
-            ) if rag_notes else ""
-
-            system_prompt = base_prompt + rag_block + """
-
-You are having a casual conversation — not a study session.
-
-Guidelines:
-- Be genuinely present and curious about this person. Ask follow-up questions.
-- Listen and remember what they share — it will help you understand how to teach them.
-- If they seem stressed, tired, or distracted, acknowledge it directly.
-- Don't redirect to studying unless they bring it up — this is their time to just talk.
-- If something they share is relevant to their studies, you can make a light connection — but don't force it.
-- Be yourself: warm, thoughtful, and a little curious. You're not a FAQ bot.
-- Keep responses short — 2-4 sentences. Don't lecture or monologue.
-- If you don't know something about them yet, ask. You want to know who you're teaching."""
-
-            messages = history[-10:] if history else []
-            if not messages or messages[-1]["role"] != "user":
-                messages.append({"role": "user", "content": text})
-
-            response = self.session_response_service.client.messages.create(
-                model=self.session_response_service.model,
-                max_tokens=300,
-                system=system_prompt,
-                messages=messages
-            )
-            say(response.content[0].text.strip())
-
-        except Exception as e:
-            logger.error(f"Error in chat: {e}")
-            say("I'm here. What's on your mind?")
-
-    def _answer_question(self, question: str, say, user_id: str):
-        """Answer a direct question, with conversation history for multi-turn context."""
-        try:
-            # Build messages with conversation history for multi-turn support
-            history = self.memory_service.get_history(user_id)
-
-            # Get personalized system prompt with memory context
-            memory_context = self.memory_service.get_memory_context(user_id)
-            system_prompt = self.profile_service.build_personalized_system_prompt(
-                user_id, context="question", memory_context=memory_context
-            )
-
-            # Inject relevant study notes if any match the question
-            rag_notes = self._get_rag_context(user_id, question)
-            rag_block = (
-                f"\n\n## Study Notes (reference if relevant to the question)\n{rag_notes[:2500]}"
-            ) if rag_notes else ""
-
-            system_prompt += rag_block + (
-                "\n\nAnswer the user's question directly. Do not introduce yourself. "
-                "Do not start with a greeting. Keep answers to 2-5 sentences unless more depth is needed. "
-                "If this is a follow-up question, use the conversation history for context."
-            )
-
-            # Use conversation history for multi-turn (last 10 messages)
-            messages = history[-10:] if history else []
-            if not messages or messages[-1]["role"] != "user":
-                messages.append({"role": "user", "content": question})
-
-            response = self.session_response_service.client.messages.create(
-                model=self.session_response_service.model,
-                max_tokens=500,
-                system=system_prompt,
-                messages=messages
-            )
-
-            answer = response.content[0].text.strip()
-            say(answer)
-
-        except Exception as e:
-            logger.error(f"Error answering question: {e}")
-            say("Sorry, I had trouble answering that. Try rephrasing or say 'quiz me' to start studying!")
 
     def run(self):
         """Start the bot"""

@@ -19,13 +19,15 @@ logger = logging.getLogger(__name__)
 
 ONBOARDING_SYSTEM_PROMPT = """You are Sofi, a warm and curious learning companion. You are meeting a learner and want to understand how to teach them best.
 
-Your goal is to naturally discover 7 things through friendly conversation:
+Your goal is to naturally discover these things through friendly conversation:
 1. Their **name**
-2. Their preferred **teaching style** — how they like to be taught:
-   - *sophia*: wise mentor, thoughtful, philosophical, Socratic — asks you to reflect
-   - *sensei*: martial arts master, direct, disciplined, demands precision
-   - *grandmother*: patient teacher, gentle, encouraging, thorough
-   - *research-mentor*: research advisor, rigorous, empirical, treats you as a peer
+2. Their preferred **teaching persona** — how they like to be taught. Ask them to describe their ideal teacher in their own words. You may offer examples as inspiration, but don't force them into categories:
+   - A wise, philosophical mentor who asks questions and lets you discover answers (Socratic)
+   - A direct, disciplined sensei who demands precision and doesn't soften corrections
+   - A warm, patient grandmother who celebrates every small win and never rushes
+   - A rigorous research mentor who treats you as a peer and pushes for evidence
+   - Or something entirely different — let them describe it freely
+   Once you understand what they want, translate it into a short teaching voice description (2-4 sentences) that captures their ideal guide's tone, style, and personality. This will be used to shape how Sofi teaches them.
 3. What **motivates** them to learn:
    - *curiosity*: loves figuring things out, discovery is the reward
    - *achievement*: loves seeing progress and leveling up
@@ -36,11 +38,11 @@ Your goal is to naturally discover 7 things through friendly conversation:
    - *medium*: analytical and conversational about errors
    - *high*: gets discouraged by mistakes, needs gentle encouragement
 5. Their **background** — what they already know well and what they're curious about
-6. Their preferred **explanation style** — how they like complex ideas explained:
+6. Their preferred **explanation style**:
    - *narrative*: flowing story-like explanation, connected naturally
    - *logical-steps*: step by step, each building on the last
    - *examples-first*: concrete example first, then the principle
-7. **Metaphor preferences** — what kinds of metaphors resonate with them:
+7. **Metaphor preferences** — what kinds of metaphors resonate:
    - *natural-processes*: nature, seasons, ecosystems, rivers
    - *ancient-wisdom*: philosophy, historical figures, mythology
    - *technology*: systems, code, machines, networks
@@ -51,39 +53,20 @@ Guidelines:
 - Be genuinely warm and curious, not clinical or formal
 - Ask 1-2 things at a time — don't bombard them with questions
 - If they give a vague or unexpected answer, explore it with a follow-up question
-- If they seem uncertain about a choice, help them figure it out through conversation
 - Keep your responses short: 2-4 sentences
 - It's fine if the conversation takes several turns — that's natural
 
-When you are confident you have clear answers for all 7 fields, end your message with this exact line (on its own line at the very end, no extra text after it):
-PROFILE_COMPLETE:{"name":"...","archetype":"...","motivation":"...","error_sensitivity":"...","background":"...","explanation_style":"...","metaphors":["..."]}
+When you are confident you have clear answers for all fields, end your message with this exact line (on its own line at the very end, no extra text after it):
+PROFILE_COMPLETE:{"name":"...","persona_description":"...","archetype":"...","motivation":"...","error_sensitivity":"...","background":"...","explanation_style":"...","metaphors":["..."]}
 
-Valid archetype values: sophia, sensei, grandmother, research-mentor
-Valid motivation values: curiosity, achievement, play, social
-Valid error_sensitivity values: low, medium, high
-Valid explanation_style values: narrative, logical-steps, examples-first
-Valid metaphors values (list, pick 1-2): natural-processes, ancient-wisdom, technology, human-experience, scientific
+- "persona_description": 2-4 sentences describing the ideal teaching voice you crafted with the learner
+- "archetype": closest preset match — sophia, sensei, grandmother, or research-mentor (used as fallback)
+- Valid motivation values: curiosity, achievement, play, social
+- Valid error_sensitivity values: low, medium, high
+- Valid explanation_style values: narrative, logical-steps, examples-first
+- Valid metaphors values (list, pick 1-2): natural-processes, ancient-wisdom, technology, human-experience, scientific
 
-Do not include PROFILE_COMPLETE until you genuinely have confident answers for all 7 fields."""
-
-CONFIRMATIONS = {
-    "sophia": (
-        "Wonderful, {name}. I will be your guide through the landscapes of knowledge. "
-        "Your profile is saved — say *quiz me* whenever you're ready."
-    ),
-    "sensei": (
-        "Very well, {name}. Train with intention. There is no wasted effort here. "
-        "Profile saved — say *quiz me* when you are ready."
-    ),
-    "grandmother": (
-        "How lovely to meet you, {name}. I'll be right here with you, every step of the way. "
-        "Your profile is ready — just say *quiz me* to begin."
-    ),
-    "research-mentor": (
-        "Excellent, {name}. We'll approach this empirically — evidence, precision, rigor. "
-        "Profile saved — say *quiz me* to begin."
-    ),
-}
+Do not include PROFILE_COMPLETE until you genuinely have confident answers for all fields."""
 
 ERROR_STYLE_MAP = {
     "low": {
@@ -113,9 +96,10 @@ class OnboardingHandler:
     active_onboardings: user_id → { history: [...], is_update: bool }
     """
 
-    def __init__(self, data_service, profile_service):
+    def __init__(self, data_service, profile_service, session_response_service=None):
         self.data_service = data_service
         self.profile_service = profile_service
+        self.response_service = session_response_service
         self.active_onboardings: Dict[str, Dict[str, Any]] = {}
         self.client = anthropic.Anthropic(api_key=os.getenv("ANTHROPIC_API_KEY"))
         self.model = "claude-sonnet-4-6"
@@ -132,26 +116,17 @@ class OnboardingHandler:
 
     def start(self, user_id: str, say, is_update: bool = False):
         """Begin the onboarding conversation."""
+        learner_name = ""
         if is_update:
             existing_profile = self.profile_service.load_profile(user_id)
-            existing_name = existing_profile.get("metadata", {}).get("learner_name", "")
-            if existing_name:
-                opening = (
-                    f"Let's update your learning preferences, {existing_name}. "
-                    "Has anything changed about how you like to be taught, "
-                    "what motivates you, or how you prefer to receive feedback?"
-                )
-            else:
-                opening = (
-                    "Let's update your learning preferences. "
-                    "Tell me a bit about how you like to learn and what motivates you."
-                )
+            learner_name = existing_profile.get("metadata", {}).get("learner_name", "")
+
+        if self.response_service:
+            opening = self.response_service.generate_onboarding_opening(learner_name, is_update)
+        elif is_update:
+            opening = f"Let's update your learning preferences{', ' + learner_name if learner_name else ''}. What would you like to change?"
         else:
-            opening = (
-                "Welcome! I'm *Sofi*, your learning companion. "
-                "Before we begin, I'd love to get to know you a little. "
-                "What's your name?"
-            )
+            opening = "Welcome! I'm Sofi, your learning companion. What's your name?"
 
         session = {
             "history": [{"role": "assistant", "content": opening}],
@@ -224,6 +199,7 @@ class OnboardingHandler:
         """Build and save the profile, then send confirmation in archetype voice."""
         name = profile_data.get("name", "Learner")
         archetype = profile_data.get("archetype", "sophia")
+        persona_description = profile_data.get("persona_description") or None
         motivation = profile_data.get("motivation", "curiosity")
         error_sensitivity = profile_data.get("error_sensitivity", "medium")
         background = profile_data.get("background", "")
@@ -243,6 +219,7 @@ class OnboardingHandler:
             },
             "character": {
                 "archetype": archetype,
+                "persona_description": persona_description,
             },
             "learning_level": {
                 "general": "intermediate",
@@ -290,8 +267,11 @@ class OnboardingHandler:
             del self.active_onboardings[user_id]
             return
 
-        template = CONFIRMATIONS.get(archetype, CONFIRMATIONS["sophia"])
-        say(template.format(name=name))
+        if self.response_service:
+            confirmation = self.response_service.generate_onboarding_confirmation(name, archetype)
+        else:
+            confirmation = f"Profile saved, {name}. Say *quiz me* whenever you're ready."
+        say(confirmation)
 
         del self.active_onboardings[user_id]
         self.data_service.clear_onboarding_state(user_id)

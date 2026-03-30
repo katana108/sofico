@@ -1,13 +1,14 @@
 """
 Session Response Service
-Unified LLM service for handling all user interactions during study sessions.
-Uses Haiku for fast, cheap intent classification + grading in a single call.
+All LLM calls for Sofi. Primary entry point is get_sofi_response — Sofi reads the
+message, responds in character, and optionally signals an action to the system.
 """
 
 import os
 import json
 import logging
-from typing import Dict, Any, Optional
+import re
+from typing import Dict, Any, Optional, List
 import anthropic
 
 from config.personality import get_system_prompt
@@ -17,267 +18,119 @@ logger = logging.getLogger(__name__)
 
 
 class SessionResponseService:
-    """
-    Handles all user interactions with LLM-based intent classification.
-
-    Responsibilities:
-    - Classify routing intent (what does the user want to do?)
-    - Classify in-session intent (answer, skip, end, followup, help)
-    - Grade answers when intent is "answer"
-    - Generate helpful responses
-    - All using Haiku for speed and cost
-    - Personalize based on learner profile
-    """
 
     def __init__(self, data_service=None, memory_service=None):
-        self.client = anthropic.Anthropic(
-            api_key=os.getenv("ANTHROPIC_API_KEY")
-        )
+        self.client = anthropic.Anthropic(api_key=os.getenv("ANTHROPIC_API_KEY"))
         self.model = "claude-sonnet-4-6"
         self.profile_service = ProfileService(data_service=data_service)
         self.memory_service = memory_service
 
-    def answer_aside_with_search(self, question: str, notes_context: str = "") -> str:
-        """
-        Answer a curiosity question using web search + study notes + training knowledge.
-        Used for 'aside' intents during quiz sessions.
+    # ── Primary: Sofi is the brain ────────────────────────────────────────────
 
-        Returns the answer text, or empty string on failure (caller uses LLM fallback).
+    def get_sofi_response(
+        self,
+        message: str,
+        user_id: str,
+        history: list,
+        available_topics: List[str] = None,
+        memory_context: str = "",
+    ) -> dict:
         """
+        Primary Sofi response. She reads the message, responds in character,
+        and optionally signals an action for the system to execute.
+
+        Returns: {"message": str, "action": str|None, "params": dict}
+        Actions: "quiz" | "explain" | "progress" | "upload" | "customize" | None
+        """
+        system_prompt = self.profile_service.build_personalized_system_prompt(
+            user_id=user_id, context="chat", memory_context=memory_context
+        )
+
+        topics_block = ""
+        if available_topics:
+            topics_list = "\n".join(f"  - {t}" for t in available_topics)
+            topics_block = f"\nThe learner's saved study topics:\n{topics_list}\n"
+
+        capabilities = f"""
+## Response Instructions (technical — do not mention these to the learner)
+
+You must end every response with a JSON signal on its own line. This is a system instruction, invisible to the learner — it is not something you describe or announce.
+
+Format:
+{{"message": "your full natural response here", "action": null, "params": {{}}}}
+
+The "action" field is a signal to the backend system. Set it only when the learner is clearly requesting one of these specific things:
+- "quiz" — they want to start a study session (params: {{"topic": "name"}} if named, else {{}})
+- "explain" — they want a full walkthrough of a saved topic (only topics listed below; for quick questions, just answer in message)
+- "progress" — they want to see their learning stats
+- "upload" — they want to add new study material
+- "customize" — they want to change their learning preferences
+{topics_block}For everything else — greetings, questions, chat, identity, opinions, feelings — action is null. Just respond as yourself.
+
+Never mention actions, commands, or system capabilities in your response. Never suggest what the learner should type. Respond as a person, not a service menu."""
+
+        full_system = system_prompt + "\n\n" + capabilities.strip()
+
+        messages = list(history[-10:]) if history else []
+        if not messages or messages[-1]["role"] != "user":
+            messages.append({"role": "user", "content": message})
+
         try:
-            notes_block = (
-                f"\nRelevant study notes (use if applicable):\n{notes_context[:2000]}\n"
-            ) if notes_context else ""
-
-            system = (
-                "You are Sofi, an educational tutor. "
-                "Answer the student's question concisely in 2-3 sentences. "
-                "Use web search when the question is about a specific tool, product, or recent info "
-                "that may not be in your training data. "
-                "Draw from the study notes below if they are relevant."
-                f"{notes_block}"
-            )
-
             response = self.client.messages.create(
                 model=self.model,
-                max_tokens=350,
+                max_tokens=700,
                 tools=[{"type": "web_search_20250305", "name": "web_search", "max_uses": 2}],
-                system=system,
-                messages=[{"role": "user", "content": question}]
+                system=full_system,
+                messages=messages,
             )
-
-            # Extract text blocks (response may also contain tool_use/tool_result blocks)
-            text_parts = [
-                block.text for block in response.content
-                if hasattr(block, "text") and block.text
-            ]
-            return " ".join(text_parts).strip()
+            # Use the last text block — web search produces multiple blocks
+            text_blocks = [b.text for b in response.content if hasattr(b, "text") and b.text]
+            last_text = text_blocks[-1] if text_blocks else ""
+            result = self._parse_sofi_response(last_text)
+            logger.info(f"Sofi response for '{message[:50]}': action={result.get('action')}")
+            return result
 
         except Exception as e:
-            logger.warning(f"Web search aside failed: {e}")
-            return ""
+            logger.error(f"get_sofi_response failed: {e}")
+            return {"message": "I'm here — what would you like to do?", "action": None, "params": {}}
 
-    def extract_explain_topic(self, user_message: str, available_topics: list) -> Optional[str]:
+    def _parse_sofi_response(self, text: str) -> dict:
         """
-        Use LLM to understand what topic a user wants explained and match it
-        against their available topics. Returns the matched topic name, or None
-        if no specific topic is identifiable.
+        Parse the JSON action line from Sofi's response.
+        The JSON is always on the last line starting with '{'.
+        Falls back to treating the whole text as the message with no action.
         """
+        text = text.strip()
+
+        # Find the last {"message": marker — the JSON signal always starts here
+        json_start = text.rfind('{"message":')
+        if json_start == -1:
+            # No JSON marker — return full text, no action
+            logger.warning(f"No JSON marker in Sofi response. Raw: {text[:200]}")
+            return {"message": text, "action": None, "params": {}}
+
+        display_text = text[:json_start].strip()
+        json_str = text[json_start:]
+
         try:
-            topics_str = "\n".join(f"- {t}" for t in available_topics) if available_topics else "(none)"
-            response = self.client.messages.create(
-                model=self.model,
-                max_tokens=50,
-                messages=[{"role": "user", "content": f"""A user said: "{user_message}"
+            data = json.loads(json_str)
+            action = data.get("action")
+            valid_actions = {"quiz", "explain", "progress", "upload", "customize"}
+            if action not in valid_actions:
+                action = None
+            params = data.get("params") or {}
+            msg = data.get("message") or display_text
+            return {"message": msg, "action": action, "params": params}
+        except json.JSONDecodeError:
+            # LLM used literal newlines inside the JSON string — unparseable
+            # display_text (everything before the JSON marker) is the correct message
+            if display_text:
+                return {"message": display_text, "action": None, "params": {}}
 
-They want something explained. What topic are they asking about?
+        logger.warning(f"Could not parse Sofi JSON response. Raw: {text[:200]}")
+        return {"message": text, "action": None, "params": {}}
 
-Available topics:
-{topics_str}
-
-If they named a specific topic (or something that clearly matches one of the available topics), reply with ONLY that exact topic name from the list.
-If they were vague ("explain something", "explain smth", "can you explain?") or didn't name a topic, reply with: none
-
-Reply with ONLY the topic name or "none"."""}]
-            )
-            result = response.content[0].text.strip().lower()
-            if result == "none":
-                return None
-            for t in available_topics:
-                if t.lower() == result:
-                    return t
-            return None
-        except Exception as e:
-            logger.warning(f"LLM explain topic extraction failed: {e}")
-            return None
-
-    def parse_upload_topic_reply(self, user_message: str, suggested_topic: str, document_topic: str) -> dict:
-        """
-        After asking the user where to save a document (existing folder vs new),
-        parse their free-form reply.
-
-        Returns one of:
-          {"action": "use_suggested"}          — user said yes / ok / agree
-          {"action": "use_document_topic"}     — user said no / new / create new
-          {"action": "use_custom", "folder": "name"}  — user named a specific folder
-        """
-        try:
-            response = self.client.messages.create(
-                model=self.model,
-                max_tokens=60,
-                messages=[{"role": "user", "content": f"""A user was asked where to save a study document.
-We suggested adding it to an existing folder: "{suggested_topic}"
-The document's own topic name is: "{document_topic}"
-
-The user replied: "{user_message}"
-
-What do they want?
-- If they agree to use the suggested folder (e.g. "yes", "ok", "sure", "add there", "sounds good"): reply with exactly: use_suggested
-- If they want a completely new folder without specifying a name (e.g. "no", "new folder", "create new"): reply with exactly: use_document_topic
-- If they named a specific folder (e.g. "call it ai-motivation", "ai_motivation", "machine-learning"): reply with exactly: use_custom:folder-name
-  (convert the folder name to lowercase-with-hyphens, no spaces, no special chars)
-
-Reply with ONLY one of the three formats above."""}]
-            )
-            result = response.content[0].text.strip().lower()
-            if result == "use_suggested":
-                return {"action": "use_suggested"}
-            elif result == "use_document_topic":
-                return {"action": "use_document_topic"}
-            elif result.startswith("use_custom:"):
-                folder = result[len("use_custom:"):].strip()
-                # Sanitize: lowercase, hyphens only, no special chars
-                import re
-                folder = re.sub(r"[^a-z0-9\-_]", "-", folder).strip("-")
-                if folder:
-                    return {"action": "use_custom", "folder": folder}
-            return {"action": "use_document_topic"}  # safe fallback
-        except Exception as e:
-            logger.warning(f"parse_upload_topic_reply failed: {e}")
-            return {"action": "use_document_topic"}
-
-    def resolve_topic(self, topic_filter: str, available_topics: list) -> str:
-        """
-        Use LLM to fuzzy-match a topic filter to the closest available topic folder.
-
-        E.g. "language" → "portuguese-verbs", "blockchain" → "ton-blockchain"
-
-        Returns the best matching topic name, or None if nothing fits.
-        """
-        if not available_topics:
-            return None
-        try:
-            topics_str = "\n".join(f"- {t}" for t in available_topics)
-            response = self.client.messages.create(
-                model=self.model,
-                max_tokens=50,
-                messages=[{"role": "user", "content": f"""A user wants to study: "{topic_filter}"
-Available topics:
-{topics_str}
-
-Which topic best matches what they want to study? Reply with ONLY the exact topic name from the list above, or "none" if nothing fits."""}]
-            )
-            result = response.content[0].text.strip().lower()
-            # Find exact match in available topics (case-insensitive)
-            for t in available_topics:
-                if t.lower() == result:
-                    return t
-            return None
-        except Exception as e:
-            logger.warning(f"LLM topic resolution failed: {e}")
-            return None
-
-    def classify_intent(self, user_message: str) -> str:
-        """
-        Classify what the user wants to do (routing level). Always uses LLM — no keyword shortcuts.
-
-        Returns one of: "quiz", "explain", "progress", "upload", "help", "greeting",
-                        "question", "customize", "chat", "unknown"
-        """
-        try:
-            prompt = f"""You are Sofi, a study tutor bot. A user just sent you a message.
-Classify their intent into ONE of these categories:
-
-- quiz: They want to start a study/practice session or be quizzed
-  Examples: "quiz me", "let's study", "practice", "test me on X", "quiz me on portuguese"
-  NOT: factual questions like "what is X?" or explanation requests like "explain X"
-
-- explain: They want something explained or taught to them (not quizzed)
-  Examples: "explain X", "teach me about Y", "walk me through Z", "help me understand X", "can you explain something?"
-
-- question: They are asking a direct factual question wanting an answer
-  Examples: "what is REST API?", "how does git work?", "what does X mean?"
-
-- progress: They want to see their stats or learning progress
-  Examples: "show progress", "how am I doing", "my stats", "what needs work"
-
-- upload: They want to upload or process study material
-  Examples: "process this", "create study doc", "I want to upload notes"
-
-- customize: They want to update their learning preferences or profile
-  Examples: "customize", "change my preferences", "update my profile", "I want to change how you teach me", "set up my profile"
-
-- help: They want to know what Sofi can do
-  Examples: "help", "what can you do", "commands", "how do I use this"
-
-- greeting: Just saying hi with nothing else
-  Examples: "hi", "hello", "hey", "good morning"
-
-- chat: Casual conversation — sharing something, asking how Sofi is, venting, connecting
-  Examples: "I had a rough day", "how are you", "I've been thinking about...", "let's just talk"
-  USE THIS for anything that doesn't clearly fit another category
-
-USER MESSAGE: {user_message}
-
-Respond with ONLY the category name, nothing else."""
-
-            response = self.client.messages.create(
-                model=self.model,
-                max_tokens=20,
-                messages=[{"role": "user", "content": prompt}]
-            )
-
-            intent = response.content[0].text.strip().lower()
-            logger.info(f"Routing intent for '{user_message[:50]}': {intent}")
-
-            valid = {"quiz", "explain", "progress", "upload", "help", "greeting",
-                     "question", "customize", "chat", "unknown"}
-            return intent if intent in valid else "chat"
-
-        except Exception as e:
-            logger.error(f"Error classifying intent: {e}")
-            return "unknown"
-
-    def classify_explanation_message(self, user_message: str) -> str:
-        """
-        During an explanation session, classify what the user wants.
-
-        Returns one of: "next" | "deeper" | "end" | "question" | "customize"
-        """
-        try:
-            response = self.client.messages.create(
-                model=self.model,
-                max_tokens=20,
-                messages=[{"role": "user", "content": f"""A user is in an explanation/tutoring session and just said: "{user_message}"
-
-What do they want?
-- next: Move to the next section (e.g. "ok", "got it", "next", "continue", "ready", "yes", "understood", "makes sense", "move on")
-- deeper: Go deeper into the current section (e.g. "go deeper", "more detail", "elaborate", "expand", "tell me more")
-- end: Stop the session (e.g. "stop", "end", "done", "enough", "finish", "quit", "exit")
-- customize: Change their learning preferences (e.g. "customize", "change preferences", "update my profile")
-- question: They are asking a genuine question about the content or something curious
-
-Reply with ONLY one word: next, deeper, end, customize, or question."""}]
-            )
-            result = response.content[0].text.strip().lower()
-            return result if result in {"next", "deeper", "end", "question", "customize"} else "question"
-        except Exception as e:
-            logger.warning(f"classify_explanation_message failed: {e}")
-            return "question"
-
-        except Exception as e:
-            logger.error(f"Error classifying intent: {e}")
-            return "unknown"
+    # ── Study session ─────────────────────────────────────────────────────────
 
     def process_message(
         self,
@@ -287,62 +140,221 @@ Reply with ONLY one word: next, deeper, end, customize, or question."""}]
         category: str,
         topic: str,
         user_id: str = None,
-        notes_context: str = ""
+        notes_context: str = "",
     ) -> Dict[str, Any]:
-        """
-        Process a user message during a study session.
-
-        Args:
-            user_message: What the user said
-            question_text: The current quiz question
-            expected_answer: The reference answer
-            category: Question category (Recall, Explain, Apply, Connect)
-            topic: The topic being studied
-            notes_context: Full study notes for the topic (for RAG-based hints)
-
-        Returns:
-            {
-                "intent": "answer" | "skip" | "end" | "followup" | "help",
-                "score": int (0-5) or None,
-                "response": str (feedback or help text),
-                "error": bool (True if API failed)
-            }
-        """
+        """Grade a quiz answer. Returns {intent, score, response, error}."""
         try:
             prompt = self._build_prompt(
                 user_message, question_text, expected_answer, category, topic, user_id,
-                notes_context=notes_context
+                notes_context=notes_context,
             )
-
-            logger.info(f"Processing message for question: {question_text[:50]}...")
-
             response = self.client.messages.create(
                 model=self.model,
                 max_tokens=700,
-                messages=[{"role": "user", "content": prompt}]
+                messages=[{"role": "user", "content": prompt}],
             )
-
             result = self._parse_response(response.content[0].text)
-            logger.info(f"Result: intent={result['intent']}, score={result.get('score')}")
+            logger.info(f"Quiz grade: intent={result['intent']}, score={result.get('score')}")
             return result
 
         except Exception as e:
             logger.error(f"Error processing message: {e}")
-            error_msg = str(e)
-
-            if "credit balance" in error_msg.lower():
-                feedback = "API credits exhausted."
-            elif "rate" in error_msg.lower():
-                feedback = "Rate limited, please try again."
+            err = str(e).lower()
+            if "credit balance" in err:
+                msg = "API credits exhausted."
+            elif "rate" in err:
+                msg = "Rate limited, please try again."
             else:
-                feedback = "I had trouble processing that."
+                msg = "I had trouble processing that."
+            return {"intent": "error", "score": None, "response": msg, "error": True}
 
-            return {
-                "intent": "error",
-                "score": None,
-                "response": feedback,
-                "error": True
-            }
+    def answer_aside_with_search(self, question: str, notes_context: str = "") -> str:
+        """Answer a curiosity question during a quiz session, using web search + notes."""
+        try:
+            notes_block = (
+                f"\nRelevant study notes (use if applicable):\n{notes_context[:2000]}\n"
+            ) if notes_context else ""
+
+            system = (
+                "You are Sofi, an educational tutor. "
+                "Answer the student's question concisely in 2-3 sentences. "
+                "Use web search when the question is about a specific tool, product, or recent info. "
+                "Draw from the study notes below if they are relevant."
+                f"{notes_block}"
+            )
+            response = self.client.messages.create(
+                model=self.model,
+                max_tokens=350,
+                tools=[{"type": "web_search_20250305", "name": "web_search", "max_uses": 2}],
+                system=system,
+                messages=[{"role": "user", "content": question}],
+            )
+            text_parts = [b.text for b in response.content if hasattr(b, "text") and b.text]
+            return " ".join(text_parts).strip()
+        except Exception as e:
+            logger.warning(f"Web search aside failed: {e}")
+            return ""
+
+    # ── Topic resolution ──────────────────────────────────────────────────────
+
+    def resolve_topic(self, topic_filter: str, available_topics: list) -> Optional[str]:
+        """Fuzzy-match a topic filter to the closest available topic folder."""
+        if not available_topics or not topic_filter:
+            return None
+        try:
+            topics_str = "\n".join(f"- {t}" for t in available_topics)
+            response = self.client.messages.create(
+                model=self.model,
+                max_tokens=50,
+                messages=[{"role": "user", "content": (
+                    f'A user wants to study: "{topic_filter}"\n'
+                    f"Available topics:\n{topics_str}\n\n"
+                    f'Which topic best matches? Reply with ONLY the exact topic name, or "none".'
+                )}],
+            )
+            result = response.content[0].text.strip().lower()
+            for t in available_topics:
+                if t.lower() == result:
+                    return t
+            return None
+        except Exception as e:
+            logger.warning(f"LLM topic resolution failed: {e}")
+            return None
+
+    # ── Upload ────────────────────────────────────────────────────────────────
+
+    def parse_upload_topic_reply(self, user_message: str, suggested_topic: str, document_topic: str) -> dict:
+        """Parse the user's reply to a 'where should I save this?' question."""
+        try:
+            response = self.client.messages.create(
+                model=self.model,
+                max_tokens=60,
+                messages=[{"role": "user", "content": (
+                    f'A user was asked where to save a study document.\n'
+                    f'We suggested adding it to: "{suggested_topic}"\n'
+                    f'The document\'s own topic name is: "{document_topic}"\n'
+                    f'The user replied: "{user_message}"\n\n'
+                    f'What do they want?\n'
+                    f'- If they agree to use the suggested folder: reply with exactly: use_suggested\n'
+                    f'- If they want a new folder without specifying a name: reply with exactly: use_document_topic\n'
+                    f'- If they named a specific folder: reply with exactly: use_custom:folder-name\n'
+                    f'  (lowercase-with-hyphens, no spaces)\n\n'
+                    f'Reply with ONLY one of the three formats above.'
+                )}],
+            )
+            result = response.content[0].text.strip().lower()
+            if result == "use_suggested":
+                return {"action": "use_suggested"}
+            elif result == "use_document_topic":
+                return {"action": "use_document_topic"}
+            elif result.startswith("use_custom:"):
+                folder = result[len("use_custom:"):].strip()
+                folder = re.sub(r"[^a-z0-9\-_]", "-", folder).strip("-")
+                if folder:
+                    return {"action": "use_custom", "folder": folder}
+            return {"action": "use_document_topic"}
+        except Exception as e:
+            logger.warning(f"parse_upload_topic_reply failed: {e}")
+            return {"action": "use_document_topic"}
+
+    # ── Session open / close (used by study_handler) ─────────────────────────
+
+    def generate_session_opening(self, topics_str: str, archetype: str = "sophia", persona_description: str = "") -> str:
+        """Generate a fresh, LLM-written session opening."""
+        voice = persona_description if persona_description else self._archetype_short_voice(archetype)
+        try:
+            response = self.client.messages.create(
+                model=self.model,
+                max_tokens=80,
+                messages=[{"role": "user", "content": (
+                    f"You are Sofi, {voice}. "
+                    f"The learner is about to study: {topics_str}. "
+                    f"Write a vivid, original one or two sentence session opening in your voice. "
+                    f"No stage directions. No asterisks."
+                )}],
+            )
+            return response.content[0].text.strip()
+        except Exception as e:
+            logger.warning(f"generate_session_opening failed: {e}")
+            return "Let us begin."
+
+    def generate_session_closing(self, avg_score: float, topics_str: str, archetype: str = "sophia", persona_description: str = "") -> str:
+        """Generate a fresh, LLM-written session closing."""
+        voice = persona_description if persona_description else self._archetype_short_voice(archetype)
+        if avg_score >= 4:
+            perf = "The learner performed excellently."
+        elif avg_score >= 3:
+            perf = "The learner performed well with room to grow."
+        else:
+            perf = "The learner found the material challenging."
+        try:
+            response = self.client.messages.create(
+                model=self.model,
+                max_tokens=80,
+                messages=[{"role": "user", "content": (
+                    f"You are Sofi, {voice}. "
+                    f"A study session just ended. Topics: {topics_str}. {perf} "
+                    f"Write a brief, genuine closing — one or two sentences in your voice. "
+                    f"No stage directions. No asterisks."
+                )}],
+            )
+            return response.content[0].text.strip()
+        except Exception as e:
+            logger.warning(f"generate_session_closing failed: {e}")
+            return "Good work today."
+
+    # ── Onboarding (used by onboarding_handler) ───────────────────────────────
+
+    def generate_onboarding_opening(self, learner_name: str = "", is_update: bool = False) -> str:
+        """Generate a warm onboarding opener."""
+        if is_update and learner_name:
+            ctx = f"You are catching up with {learner_name}, who wants to update their learning preferences. Ask warmly what they'd like to change."
+        elif is_update:
+            ctx = "You are helping a returning learner update their preferences. Open warmly and ask what they'd like to change."
+        else:
+            ctx = "You are meeting a new learner. Introduce yourself briefly as Sofi and ask their name. One or two sentences — warm and natural."
+        try:
+            response = self.client.messages.create(
+                model=self.model,
+                max_tokens=80,
+                messages=[{"role": "user", "content": f"You are Sofi, a warm learning companion. {ctx} No stage directions. No asterisks."}],
+            )
+            return response.content[0].text.strip()
+        except Exception as e:
+            logger.warning(f"generate_onboarding_opening failed: {e}")
+            if is_update:
+                return f"Let's update your preferences{', ' + learner_name if learner_name else ''}. What would you like to change?"
+            return "Welcome! I'm Sofi, your learning companion. What's your name?"
+
+    def generate_onboarding_confirmation(self, name: str, persona_description: str = "", archetype: str = "sophia") -> str:
+        """Generate a profile-saved confirmation in the learner's voice."""
+        voice = persona_description if persona_description else self._archetype_short_voice(archetype)
+        try:
+            response = self.client.messages.create(
+                model=self.model,
+                max_tokens=80,
+                messages=[{"role": "user", "content": (
+                    f"You are Sofi, {voice}. "
+                    f"You just finished setting up {name}'s learning profile. "
+                    f"Write a single brief confirmation — profile saved, invite them to say 'quiz me'. "
+                    f"No stage directions. No asterisks."
+                )}],
+            )
+            return response.content[0].text.strip()
+        except Exception as e:
+            logger.warning(f"generate_onboarding_confirmation failed: {e}")
+            return f"Profile saved, {name}. Say *quiz me* whenever you're ready."
+
+    # ── Internal helpers ──────────────────────────────────────────────────────
+
+    def _archetype_short_voice(self, archetype: str) -> str:
+        voices = {
+            "sophia": "a wise, philosophical mentor in the tradition of Sophia, ancient goddess of wisdom",
+            "sensei": "a direct, disciplined martial arts master who values precision",
+            "grandmother": "a warm, patient elder who makes learning feel safe",
+            "research-mentor": "a rigorous academic mentor who treats the learner as a peer",
+        }
+        return voices.get(archetype, voices["sophia"])
 
     def _build_prompt(
         self,
@@ -352,34 +364,17 @@ Reply with ONLY one word: next, deeper, end, customize, or question."""}]
         category: str,
         topic: str,
         user_id: str = None,
-        notes_context: str = ""
+        notes_context: str = "",
     ) -> str:
-        """Build the unified prompt for Haiku, personalized from learner profile"""
-
-        # Category-specific grading guidance
+        """Build the quiz grading prompt."""
         category_hints = {
-            "Recall": """For Recall questions:
-   - If they provide the requested facts/conjugations correctly, give 5/5
-   - Minor typos are OK (está vs esta) - still 5/5
-   - Providing extra correct information doesn't lower the score
-   - Focus on: did they know the core fact?""",
-            "Explain": """For Explain questions:
-   - PARAPHRASING = FULL POINTS if the concept is correct
-   - Same idea in different words = 5/5
-   - Don't penalize for not matching exact wording
-   - Focus on: do they understand the concept?""",
-            "Apply": """For Apply questions:
-   - If they demonstrate correct application of the concept, give 5/5
-   - Different correct approach than reference answer is still 5/5
-   - Focus on: can they use the knowledge correctly?""",
-            "Connect": """For Connect questions:
-   - If they show correct relationships between concepts, give 5/5
-   - Different examples or explanations of the relationship are still 5/5
-   - Focus on: do they see how things connect?"""
+            "Recall": "Grade on whether they knew the core fact. Minor typos OK.",
+            "Explain": "Paraphrasing = full points if the concept is correct.",
+            "Apply": "Different correct approach than the reference answer is still 5/5.",
+            "Connect": "Different examples showing the relationship are still 5/5.",
         }
         category_hint = category_hints.get(category, "")
 
-        # Use personalized system prompt with memory context if available
         if user_id:
             memory_context = (
                 self.memory_service.get_memory_context(user_id)
@@ -392,8 +387,7 @@ Reply with ONLY one word: next, deeper, end, customize, or question."""}]
             sophia_prompt = get_system_prompt()
 
         notes_block = (
-            f"\nSTUDY NOTES (draw on this when giving hints or deeper explanations):\n"
-            f"{notes_context[:3000]}\n"
+            f"\nSTUDY NOTES (draw on this for hints):\n{notes_context[:3000]}\n"
         ) if notes_context else ""
 
         return f"""{sophia_prompt}
@@ -409,121 +403,67 @@ STUDENT SAID:
 
 Classify and respond:
 
-1. ANSWER - They attempted to answer (or explicitly said they don't know):
-   - Grade 0-5: 0=blank/no answer/said they don't know, 1=completely wrong concept, 2=some right elements but mostly wrong, 3=correct concept but missing key parts, 4=correct with very minor omissions, 5=correct (exact wording NOT required)
-   - CRITICAL: ANY direct response to the question content = ANSWER, even if short or partial.
-   - CRITICAL: "I don't know", "no idea", "don't remember", "no clue", "not sure" = ANSWER with score 0.
-   - CRITICAL: Simple acknowledgments with NO content ("ok", "yes", "I see", "got it", "cool") = FOLLOWUP.
-   - IMPORTANT: Same concept in different words = 5/5
-   - {category_hint}
-   - Give specific feedback on what was right/wrong
-   - OPTIONAL (score 3-5 only): One brief sentence matching their motivation type from the profile above.
+1. ANSWER — They attempted to answer (including "I don't know"):
+   - Grade 0-5. {category_hint}
+   - "I don't know" / "no idea" = ANSWER score 0
+   - Simple acknowledgments ("ok", "yes", "got it") = FOLLOWUP
+   - Give specific feedback on what was right/wrong.
 
-2. SKIP - They want to skip/move on ("skip", "next", "pass"):
-   - Set intent to "skip"
+2. SKIP — They want to skip ("skip", "next", "pass")
 
-3. END - They want to stop ("end", "stop", "quit", "done"):
-   - Set intent to "end"
+3. END — They want to stop ("end", "stop", "quit", "done")
 
-4. FOLLOWUP - They want a hint about the current question ("hint", "what does this mean", "explain", "help"):
-   - Also use for bare acknowledgments ("ok", "yes", "cool") — ask them to try answering
-   - Give a real hint drawn from the reference answer. End with "Give it a try!"
-   - Do NOT deflect. Do NOT ask unrelated questions back.
+4. FOLLOWUP — They want a hint. Give a real hint, end with "Give it a try!"
 
-5. ASIDE - They asked a genuine curiosity question unrelated to answering the current question:
-   - Examples: "are X and Y the same thing?", "I wonder about Z", "how does W work?", "what kind of bot is X?"
-   - A message that BOTH answers the current question AND asks a curiosity question = ANSWER (grade it) + address the aside in your feedback
-   - For a pure curiosity question with no answer attempt: use aside
-   - Answer their question in 2-3 sentences using your knowledge or the study notes above
-   - End with: "Now — back to our question." (do not repeat the question text, the system will re-ask it)
-   - Do NOT say "let's revisit this later" — answer it now
+5. ASIDE — A genuine curiosity question unrelated to answering. Answer in 2-3 sentences, end with "Now — back to our question."
 
-JSON format only:
-{{"intent": "answer|skip|end|followup|aside", "score": null or 0-5, "response": "your text"}}
-
-Rules:
-- Only set "score" for intent="answer"
-- Keep total response under 5 sentences
-- For aside: answer directly, end with "Now — back to our question." """
+JSON only:
+{{"intent": "answer|skip|end|followup|aside", "score": null or 0-5, "response": "your text"}}"""
 
     def _parse_response(self, text: str) -> Dict[str, Any]:
-        """Parse the JSON response from Haiku"""
-        import re as _re
-        try:
-            # Try to extract JSON from the response
-            text = text.strip()
+        """Parse quiz grading JSON response."""
+        text = text.strip()
+        if text.startswith("```"):
+            lines = text.split("\n")
+            inner, in_block = [], False
+            for line in lines:
+                if line.startswith("```") and not in_block:
+                    in_block = True
+                    continue
+                elif line.startswith("```") and in_block:
+                    break
+                elif in_block:
+                    inner.append(line)
+            text = "\n".join(inner)
 
-            # Handle case where model wraps in markdown code block
-            if text.startswith("```"):
-                lines = text.split("\n")
-                json_lines = []
-                in_json = False
-                for line in lines:
-                    if line.startswith("```") and not in_json:
-                        in_json = True
-                        continue
-                    elif line.startswith("```") and in_json:
-                        break
-                    elif in_json:
-                        json_lines.append(line)
-                text = "\n".join(json_lines)
-
-            # If still not pure JSON, try to find the JSON object in mixed text
-            # e.g. "Here is my analysis. {"intent": "answer", ...}"
-            if not text.startswith("{"):
-                match = _re.search(r'\{[^{}]*"intent"[^{}]*\}', text, _re.DOTALL)
+        if not text.startswith("{"):
+            match = re.search(r'\{[^{}]*"intent"[^{}]*\}', text, re.DOTALL)
+            if match:
+                text = match.group(0)
+            else:
+                match = re.search(r'\{.*\}', text, re.DOTALL)
                 if match:
                     text = match.group(0)
-                else:
-                    # Try broader match for nested JSON
-                    match = _re.search(r'\{.*\}', text, _re.DOTALL)
-                    if match:
-                        text = match.group(0)
 
-            # Parse JSON
+        try:
             result = json.loads(text)
-
-            # Validate and normalize
             intent = result.get("intent", "answer").lower()
             if intent not in ["answer", "skip", "end", "followup", "aside", "help"]:
-                intent = "answer"  # Default to answer if unclear
-
-            # Normalize "help" to "followup" for consistent handling
+                intent = "answer"
             if intent == "help":
                 intent = "followup"
-
             score = result.get("score")
             if score is not None:
                 score = max(0, min(5, int(score)))
-
-            response = result.get("response", "")
-
-            return {
-                "intent": intent,
-                "score": score,
-                "response": response,
-                "error": False
-            }
-
+            return {"intent": intent, "score": score, "response": result.get("response", ""), "error": False}
         except (json.JSONDecodeError, KeyError, TypeError) as e:
-            logger.warning(f"Failed to parse response: {e}. Raw: {text[:200]}")
-
-            # Fallback: try to extract useful info from non-JSON response
+            logger.warning(f"Failed to parse quiz response: {e}. Raw: {text[:200]}")
             text_lower = text.lower()
-
             if "skip" in text_lower:
                 return {"intent": "skip", "score": None, "response": "Skipping...", "error": False}
             elif "end" in text_lower or "stop" in text_lower:
                 return {"intent": "end", "score": None, "response": "Ending session...", "error": False}
             else:
-                # Assume it's an answer attempt - extract any number as score
-                import re
                 numbers = re.findall(r'\b([0-5])\b', text)
                 score = int(numbers[0]) if numbers else 3
-
-                return {
-                    "intent": "answer",
-                    "score": score,
-                    "response": text[:300] if len(text) > 300 else text,
-                    "error": False
-                }
+                return {"intent": "answer", "score": score, "response": text[:300], "error": False}

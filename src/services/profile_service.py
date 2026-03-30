@@ -140,12 +140,18 @@ class ProfileService:
         from config.personality import get_system_prompt, get_archetype_voice, get_archetype_feedback_style
 
         profile = self.load_profile(user_id)
-        archetype = profile.get("character", {}).get("archetype", "sophia")
+        character = profile.get("character", {})
+        archetype = character.get("archetype", "sophia")
+        persona_description = character.get("persona_description")
 
-        # Use archetype voice as the base identity instead of the default sophia prompt
-        archetype_voice = get_archetype_voice(archetype)
-        archetype_feedback = get_archetype_feedback_style(archetype)
-        base_prompt = f"You are Sofi, an educational tutor.\n\n{archetype_voice}"
+        # Custom persona takes priority over preset archetype
+        if persona_description:
+            base_prompt = f"You are Sofi, an educational tutor.\n\n{persona_description}"
+            archetype_feedback = get_archetype_feedback_style(archetype)
+        else:
+            archetype_voice = get_archetype_voice(archetype)
+            archetype_feedback = get_archetype_feedback_style(archetype)
+            base_prompt = f"You are Sofi, an educational tutor.\n\n{archetype_voice}"
 
         # Get profile-specific settings
         feedback = self.get_feedback_style(user_id)
@@ -186,7 +192,7 @@ class ProfileService:
         personalization = f"""
 ## Learner Profile Adaptations
 
-**Character Archetype: {archetype.upper()}**
+**Character: {('Custom persona' if persona_description else archetype.upper())}**
 - When correct: {archetype_feedback['on_correct']}
 - When wrong: {archetype_feedback['on_wrong']}
 
@@ -217,10 +223,9 @@ class ProfileService:
             if sensitivity['error_sensitivity'] == 'low' and feedback['directness'] == 'high':
                 personalization += """
 **For this learner when giving feedback:**
-- Be direct and analytical
-- Focus on what was wrong and why
-- Skip excessive encouragement
-- Treat mistakes as data points to examine"""
+- Be direct and precise — name what was wrong and why
+- Skip excessive encouragement; this learner prefers honesty to comfort
+- Correct clearly, in your archetype's voice"""
             elif sensitivity['error_sensitivity'] == 'high':
                 personalization += """
 **For this learner when giving feedback:**
@@ -248,6 +253,10 @@ class ProfileService:
     def _get_default_profile(self) -> Dict[str, Any]:
         """Default profile for learners without a profile.yaml"""
         return {
+            "character": {
+                "archetype": "sophia",
+                "persona_description": None,
+            },
             "learning_level": {
                 "general": "intermediate"
             },

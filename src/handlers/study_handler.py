@@ -10,7 +10,6 @@ from pathlib import Path
 from typing import List, Dict, Any
 import random
 
-from config.personality import get_session_opening, get_session_closing
 
 logger = logging.getLogger(__name__)
 
@@ -34,14 +33,6 @@ class StudyHandler:
         except Exception as e:
             logger.warning(f"Could not load personality: {e}")
             return {"responses": {}}
-
-    def _get_response(self, category: str) -> str:
-        """Get a poetic response for session start/end"""
-        if category == "session_start":
-            return get_session_opening()
-        elif category == "session_end":
-            return get_session_closing()
-        return ""
 
     def handle(self, event, say):
         """Handle study request"""
@@ -137,17 +128,29 @@ class StudyHandler:
             # Then interleave to mix topics
             questions = self._interleave_questions(questions)
 
+            topics_str = ', '.join(set(q['topic'] for q in questions))
+
+            # Load learner archetype/persona for personalized messages
+            try:
+                profile = self.response_service.profile_service.load_profile(user)
+                archetype = profile.get("character", {}).get("archetype", "sophia")
+                persona_description = profile.get("character", {}).get("persona_description")
+            except Exception:
+                archetype = "sophia"
+                persona_description = None
+
             # Store session state
             self.active_sessions[user] = {
                 "questions": questions,
                 "current_index": 0,
                 "results": [],
-                "started_at": date.today().isoformat()
+                "started_at": date.today().isoformat(),
+                "archetype": archetype,
             }
 
-            # Get a session start message from personality
-            start_msg = self._get_response("session_start") or "Let's begin!"
-            topics_str = ', '.join(set(q['topic'] for q in questions))
+            start_msg = self.response_service.generate_session_opening(
+                topics_str, archetype, persona_description=persona_description
+            )
 
             say(
                 f"*Starting study session* - {len(questions)} questions\n"
@@ -362,8 +365,17 @@ class StudyHandler:
         try:
             self.gitlab.save_session_results(user, session)
 
-            # Get closing message
-            end_msg = self._get_response("session_end") or "Good work today!"
+            # Get LLM-generated closing message
+            topics_in_session = ', '.join(set(q['topic'] for q in session["questions"]))
+            close_archetype = session.get("archetype", "sophia")
+            try:
+                close_profile = self.response_service.profile_service.load_profile(user)
+                close_persona = close_profile.get("character", {}).get("persona_description")
+            except Exception:
+                close_persona = None
+            end_msg = self.response_service.generate_session_closing(
+                avg_score, topics_in_session, close_archetype, persona_description=close_persona
+            )
 
             # Performance indicator
             if avg_score >= 4:

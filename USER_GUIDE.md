@@ -8,7 +8,7 @@ Sofi is an AI tutor that lives in Slack. She helps you study anything — langua
 
 Just **DM Sofi in Slack** — find her in your direct messages the same way you'd message a colleague.
 
-The first time you message her, she'll ask you 5 quick questions (about 2 minutes) to learn how you like to be taught. If you want to skip that and jump straight in, just say:
+The first time you message her, she'll have a short conversation to learn how you like to be taught — teaching style, what motivates you, how you handle mistakes. Takes about 2 minutes. If you want to skip it and jump straight in, just say:
 
 > *skip setup*
 
