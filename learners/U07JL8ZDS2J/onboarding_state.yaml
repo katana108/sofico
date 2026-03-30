@@ -46,4 +46,17 @@ history:
     hold back, pushes you hard, and treats you like someone capable of handling the
     real difficulty — no hand-holding?'
   role: assistant
+- content: I would say that my ideal teacher is stern, but fair. My ideal teacher
+    would encourage me to keep going and help me understand when I may not be putting
+    in the required effort.
+  role: user
+- content: 'I love that — stern but fair, like a great coach who believes in you enough
+    to hold you to a high standard. They don''t coddle you, but they''re also not
+    cruel — they push because they *know* you can do better.
+
+
+    One more thing I''m curious about: when you make a mistake or get something wrong,
+    what kind of feedback lands best for you? Do you want it straight and direct,
+    or do you prefer to work through it more conversationally?'
+  role: assistant
 is_update: false
