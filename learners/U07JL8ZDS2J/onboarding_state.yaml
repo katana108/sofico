@@ -33,4 +33,17 @@ history:
     would your ideal teacher look like? Someone who challenges you, nurtures you,
     entertains you... how would you describe them?'
   role: assistant
+- content: As a lifelong gamer, I enjoy mastering a game or a puzzle and getting better
+    and better at it. I usually play games on the hardest mode available, and I don't
+    mind having to try and try again to solve a problem.
+  role: user
+- content: 'That paints a vivid picture, Doc! You''re the kind of person who *leans
+    into* the challenge — failure isn''t discouraging, it''s just part of the process
+    of getting sharper.
+
+
+    So would you say your ideal teacher would match that energy? Someone who doesn''t
+    hold back, pushes you hard, and treats you like someone capable of handling the
+    real difficulty — no hand-holding?'
+  role: assistant
 is_update: false
