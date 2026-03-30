@@ -75,4 +75,22 @@ history:
     straight ("here''s exactly what you did wrong"), or do you like to work through
     it more analytically together?'
   role: assistant
+- content: I'm fine with blunt and straight feedback, providing it is actually helpful.
+    So if you tell me, you failed because you missed the shot, then my reaction is
+    "yeah, obviously." That kind of blunt feedback wouldn't exactly be actionable.
+    But if the feedback was, "you failed because you were going too fast and that's
+    likely why you missed the shot" then I can actually do something with that.
+  role: user
+- content: 'That''s a really sharp distinction, Doc — you don''t want softening, you
+    want *precision*. Blunt is fine, but it has to be *useful* blunt. Not just "you
+    missed" but "here''s the mechanic you need to fix." That''s actually a higher
+    standard than just being direct!
+
+
+    Now I want to understand how you like information delivered to you. When you''re
+    learning something new — say a concept or a strategy — do you prefer to start
+    with a concrete example and *then* understand the principle behind it? Or do you
+    like a logical step-by-step breakdown? Or something more like a flowing explanation
+    that connects ideas together naturally?'
+  role: assistant
 is_update: false
