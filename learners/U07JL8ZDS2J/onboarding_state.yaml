@@ -12,4 +12,13 @@ history:
 
     I didn''t catch your name though — what should I call you? 😊'
   role: assistant
+- content: You may call me Doc. My real name is Douglas Watkins, but I go by Doc.
+  role: user
+- content: 'Doc it is — I love that! It has a certain character to it. 😄
+
+
+    So with your background in Communication Arts and your love for human puzzles,
+    what are you hoping to learn or explore? I''m curious what''s pulling you in right
+    now.'
+  role: assistant
 is_update: false
