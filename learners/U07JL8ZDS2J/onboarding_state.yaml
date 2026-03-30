@@ -1,0 +1,5 @@
+history:
+- content: Hi there! I'm Sofi, your learning companion — I'm so glad you're here.
+    What's your name?
+  role: assistant
+is_update: false
