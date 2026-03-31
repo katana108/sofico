@@ -22,6 +22,7 @@ class StudyHandler:
         self.sm2 = sm2_service
         self.response_service = session_response_service
         self.active_sessions = {}  # user_id -> session state
+        self.last_completed_topic = {}  # user_id -> topic_slug of most recently completed session
         self.personality = self._load_personality()
 
     def _load_personality(self) -> Dict[str, Any]:
@@ -432,7 +433,10 @@ class StudyHandler:
             logger.error(f"Error saving session: {e}")
             say(f"Session ended but I couldn't save results: {str(e)}")
 
-        # Clean up
+        # Record completed topic for curriculum hook, then clean up
+        topics_in_session = list(set(q["topic"] for q in session.get("questions", [])))
+        if len(topics_in_session) == 1:
+            self.last_completed_topic[user] = topics_in_session[0]
         del self.active_sessions[user]
 
     def _generate_study_guide(self, user: str, session: dict, weak_answers: list, say):

@@ -1,0 +1,573 @@
+"""
+Curriculum Handler
+LLM-driven personalised course creation.
+
+Flow:
+  1. clarify  — Sofi asks 2-3 questions to understand what the learner wants
+  2. approve  — Sofi proposes a lesson outline; learner approves or adjusts
+  3. building — Sofi researches and builds lessons 1 & 2
+  4. active   — Curriculum running; next lesson built in background after each completion
+"""
+
+import json
+import logging
+import os
+import re
+import threading
+from datetime import date
+from typing import Dict, Any, Optional
+
+import anthropic
+import yaml
+
+logger = logging.getLogger(__name__)
+
+
+CLARIFY_SYSTEM_PROMPT = """You are Sofi, a warm and curious learning companion. A learner has asked you to help them build a personalised curriculum on a subject.
+
+Your goal is to understand exactly what they need through a natural, brief conversation. Discover:
+1. Their **current level** with this subject (complete beginner / some experience / intermediate / advanced)
+2. Their **goal** — what do they want to be able to do at the end? (understand basics, build something, pass an exam, professional use, etc.)
+3. **Time available** — roughly how many hours per week can they dedicate?
+4. Any **specific angle or context** — e.g. "Python for web scraping", "Spanish for travel", "ML for finance"
+5. **Deadline or timeline** — optional, but useful if they have one
+
+Guidelines:
+- Ask 1-2 questions at a time, not all at once
+- Be warm and curious, not clinical
+- If they give a vague answer, gently explore it
+- Keep responses short: 2-3 sentences
+- Once you have confident answers to all 5 areas, end your message with this exact marker:
+
+CURRICULUM_CLARIFIED:{"level":"...","goal":"...","hours_per_week":N,"angle":"...","timeline":"..."}
+
+Use null for timeline if not mentioned. hours_per_week should be a number (guess reasonably if vague).
+Do not output CURRICULUM_CLARIFIED until you genuinely have confident answers."""
+
+
+class CurriculumHandler:
+    """
+    Manages curriculum creation and progression.
+    active_curricula: user_id → {phase, history, subject, clarifications, curriculum_id}
+    """
+
+    LESSONS_AHEAD = 2  # Always keep this many lessons pre-built
+
+    def __init__(self, data_service, session_response_service, profile_service):
+        self.data_service = data_service
+        self.response_service = session_response_service
+        self.profile_service = profile_service
+        self.client = anthropic.Anthropic(api_key=os.getenv("ANTHROPIC_API_KEY"))
+        self.model = "claude-sonnet-4-6"
+        self.active_curricula: Dict[str, Dict[str, Any]] = {}
+
+        # Expose last completed topic for slack_bot lesson-completion hook
+        self.last_completed_topics: Dict[str, str] = {}
+
+    # ── Lifecycle ─────────────────────────────────────────────────────────────
+
+    def is_active(self, user_id: str) -> bool:
+        if user_id in self.active_curricula:
+            return True
+        state = self.data_service.load_curriculum_state(user_id)
+        if state and state.get("phase"):
+            self.active_curricula[user_id] = state
+            return True
+        return False
+
+    def start(self, user_id: str, subject: str, say):
+        """Begin clarification phase for a new curriculum request."""
+        profile = self.profile_service.load_profile(user_id)
+        name = profile.get("metadata", {}).get("learner_name", "")
+
+        opening = (
+            f"A curriculum on *{subject}* — wonderful. "
+            f"Before I start researching, let me ask a couple of things so I can tailor this properly.\n\n"
+            f"What's your current level with {subject}? And what do you ultimately want to be able to do with it?"
+        )
+
+        session = {
+            "phase": "clarify",
+            "subject": subject,
+            "history": [{"role": "assistant", "content": opening}],
+            "clarifications": {},
+            "curriculum_id": None,
+            "plan": None,
+        }
+        self.active_curricula[user_id] = session
+        self._save_state(user_id)
+        say(opening)
+
+    def handle(self, user_id: str, text: str, say):
+        """Route to the correct phase handler."""
+        session = self.active_curricula.get(user_id)
+        if not session:
+            return
+
+        phase = session.get("phase")
+        if phase == "clarify":
+            self._handle_clarify(user_id, text, say)
+        elif phase == "approve":
+            self._handle_approve(user_id, text, say)
+        elif phase == "active":
+            self._handle_active(user_id, text, say)
+
+    def on_lesson_complete(self, user_id: str, completed_topic_slug: str, say):
+        """
+        Called by slack_bot after a study or explanation session ends.
+        If the completed topic is the current curriculum lesson, advance and build next.
+        """
+        curriculum_id = self.data_service.get_active_curriculum_id(user_id)
+        if not curriculum_id:
+            return
+
+        plan = self.data_service.load_curriculum_plan(user_id, curriculum_id)
+        if not plan:
+            return
+
+        current_idx = plan.get("current_lesson", 0)
+        lessons = plan.get("lessons", [])
+
+        if current_idx >= len(lessons):
+            return
+
+        current_lesson = lessons[current_idx]
+        if current_lesson.get("topic_slug") != completed_topic_slug:
+            return
+
+        # Advance
+        lessons[current_idx]["status"] = "complete"
+        next_idx = current_idx + 1
+        plan["current_lesson"] = next_idx
+
+        if next_idx >= len(lessons):
+            plan["status"] = "complete"
+            self.data_service.save_curriculum_plan(user_id, curriculum_id, plan)
+            say(f"*You've completed the full curriculum!* 🎓 Every lesson is done. Say *show progress* to see your mastery.")
+            self.data_service.clear_curriculum_state(user_id)
+            return
+
+        self.data_service.save_curriculum_plan(user_id, curriculum_id, plan)
+
+        # Announce next lesson
+        next_lesson = lessons[next_idx]
+        if next_lesson.get("built"):
+            say(
+                f"*Lesson {current_idx + 1} complete!*\n\n"
+                f"Next up: *Lesson {next_idx + 1} — {next_lesson['title']}*\n"
+                f"Say *quiz me* or *explain it* whenever you're ready."
+            )
+        else:
+            say(f"*Lesson {current_idx + 1} complete!* I'm preparing lesson {next_idx + 1} — give me a moment...")
+            threading.Thread(
+                target=self._build_lesson_thread,
+                args=(user_id, curriculum_id, next_idx, say, next_lesson["title"]),
+                daemon=True
+            ).start()
+
+        # Pre-build the lesson after next (buffer)
+        buffer_idx = next_idx + 1
+        if buffer_idx < len(lessons) and not lessons[buffer_idx].get("built"):
+            threading.Thread(
+                target=self._build_lesson_thread,
+                args=(user_id, curriculum_id, buffer_idx, None, None),  # silent
+                daemon=True
+            ).start()
+
+    # ── Phase handlers ────────────────────────────────────────────────────────
+
+    def _handle_clarify(self, user_id: str, text: str, say):
+        session = self.active_curricula[user_id]
+        history = session["history"]
+        history.append({"role": "user", "content": text})
+
+        try:
+            response = self.client.messages.create(
+                model=self.model,
+                max_tokens=400,
+                system=CLARIFY_SYSTEM_PROMPT,
+                messages=history,
+            )
+            reply = response.content[0].text.strip()
+        except Exception as e:
+            logger.error(f"Clarify LLM error for {user_id}: {e}")
+            say("Something went wrong — please try again.")
+            return
+
+        if "CURRICULUM_CLARIFIED:" in reply:
+            parts = reply.split("CURRICULUM_CLARIFIED:", 1)
+            conversational = parts[0].strip()
+            if conversational:
+                say(conversational)
+            try:
+                clarifications = json.loads(parts[1].strip())
+                session["clarifications"] = clarifications
+                history.append({"role": "assistant", "content": conversational or reply})
+                if len(history) > 20:
+                    session["history"] = history[-20:]
+                self._save_state(user_id)
+                self._research_and_propose_plan(user_id, say)
+            except (json.JSONDecodeError, KeyError) as e:
+                logger.error(f"Failed to parse clarifications for {user_id}: {e}")
+                history.append({"role": "assistant", "content": reply})
+                self._save_state(user_id)
+                say("Let me ask a couple more things...")
+        else:
+            history.append({"role": "assistant", "content": reply})
+            if len(history) > 20:
+                session["history"] = history[-20:]
+            self._save_state(user_id)
+            say(reply)
+
+    def _research_and_propose_plan(self, user_id: str, say):
+        """Research the subject and propose a lesson outline."""
+        session = self.active_curricula[user_id]
+        subject = session["subject"]
+        clarifications = session["clarifications"]
+
+        say(
+            f"_Researching {subject} now — I'll look at what the best sources recommend for your level and goal. "
+            f"This takes about 30 seconds..._"
+        )
+
+        try:
+            outline = self._build_outline_with_research(subject, clarifications)
+        except Exception as e:
+            logger.error(f"Outline research failed for {user_id}: {e}")
+            say("I had trouble researching that topic. Please try again.")
+            del self.active_curricula[user_id]
+            self.data_service.clear_curriculum_state(user_id)
+            return
+
+        # Format the outline for the learner
+        clarify = clarifications
+        timeline_note = f" (timeline: {clarify.get('timeline')})" if clarify.get("timeline") else ""
+        hours = clarify.get("hours_per_week", "?")
+
+        lines = [
+            f"Here's the curriculum I've put together for *{subject}*{timeline_note}:",
+            f"_{clarify.get('goal', '')} · {hours}h/week_\n",
+        ]
+        for lesson in outline:
+            lines.append(f"*Lesson {lesson['index'] + 1}* — {lesson['title']}\n_{lesson['description']}_")
+
+        lines.append(
+            "\nDoes this look right? You can say *looks good* to start, or ask me to adjust anything "
+            "(e.g. 'add a lesson on X', 'fewer lessons', 'make it more advanced')."
+        )
+
+        proposal = "\n\n".join(lines)
+        say(proposal)
+
+        session["phase"] = "approve"
+        session["history"] = [{"role": "assistant", "content": proposal}]
+        session["plan"] = outline
+        self._save_state(user_id)
+
+    def _handle_approve(self, user_id: str, text: str, say):
+        session = self.active_curricula[user_id]
+        outline = session["plan"]
+        history = session["history"]
+        history.append({"role": "user", "content": text})
+
+        # Simple approval detection — let LLM interpret
+        approval_words = {"yes", "looks good", "good", "perfect", "great", "ok", "okay",
+                          "start", "let's go", "go ahead", "sounds good", "approved", "build it"}
+        text_lower = text.lower().strip()
+
+        is_approved = any(w in text_lower for w in approval_words)
+
+        if is_approved:
+            self._execute_approved_plan(user_id, outline, say)
+        else:
+            # Ask LLM to interpret and adjust the outline
+            self._handle_outline_adjustment(user_id, text, say)
+
+    def _handle_outline_adjustment(self, user_id: str, text: str, say):
+        session = self.active_curricula[user_id]
+        outline = session["plan"]
+        subject = session["subject"]
+
+        outline_text = "\n".join(
+            f"Lesson {l['index'] + 1}: {l['title']} — {l['description']}"
+            for l in outline
+        )
+
+        try:
+            response = self.client.messages.create(
+                model=self.model,
+                max_tokens=600,
+                messages=[{"role": "user", "content": (
+                    f"A learner is reviewing a curriculum outline for '{subject}' and has feedback.\n\n"
+                    f"Current outline:\n{outline_text}\n\n"
+                    f"Learner says: \"{text}\"\n\n"
+                    f"If they want adjustments, update the outline and reply with the revised version, "
+                    f"ending with OUTLINE_UPDATED:[{{\"index\":0,\"title\":\"...\",\"description\":\"...\"}},...]\n"
+                    f"If they are approving or satisfied, just confirm and end with OUTLINE_APPROVED.\n"
+                    f"Reply naturally in Sofi's voice."
+                )}]
+            )
+            reply = response.content[0].text.strip()
+        except Exception as e:
+            logger.error(f"Outline adjustment error for {user_id}: {e}")
+            say("I had trouble with that — could you rephrase?")
+            return
+
+        if "OUTLINE_APPROVED" in reply:
+            say(reply.split("OUTLINE_APPROVED")[0].strip() or "Great, let's build it!")
+            self._execute_approved_plan(user_id, outline, say)
+        elif "OUTLINE_UPDATED:" in reply:
+            parts = reply.split("OUTLINE_UPDATED:", 1)
+            say(parts[0].strip())
+            try:
+                new_outline = json.loads(parts[1].strip())
+                session["plan"] = new_outline
+                self._save_state(user_id)
+            except json.JSONDecodeError:
+                pass
+        else:
+            say(reply)
+            session["history"].append({"role": "assistant", "content": reply})
+            self._save_state(user_id)
+
+    def _execute_approved_plan(self, user_id: str, outline: list, say):
+        """Learner approved — save plan, build first two lessons."""
+        session = self.active_curricula[user_id]
+        subject = session["subject"]
+        clarifications = session["clarifications"]
+
+        curriculum_id = re.sub(r'[^a-z0-9]+', '-', subject.lower()).strip('-')
+        curriculum_id = f"{curriculum_id}-{date.today().isoformat()}"
+        session["curriculum_id"] = curriculum_id
+
+        plan = {
+            "id": curriculum_id,
+            "title": subject,
+            "created": date.today().isoformat(),
+            "status": "active",
+            "current_lesson": 0,
+            "lessons_built": [],
+            "clarifications": clarifications,
+            "lessons": [
+                {
+                    "index": l["index"],
+                    "title": l["title"],
+                    "description": l["description"],
+                    "topic_slug": self._make_topic_slug(curriculum_id, l["index"], l["title"]),
+                    "built": False,
+                    "status": "upcoming",
+                }
+                for l in outline
+            ],
+        }
+        plan["lessons"][0]["status"] = "current"
+
+        self.data_service.save_curriculum_plan(user_id, curriculum_id, plan)
+        session["phase"] = "active"
+        session["plan"] = plan
+        self._save_state(user_id)
+
+        say(
+            f"*Perfect.* I'll build your first two lessons now — this takes about a minute.\n"
+            f"_Researching Lesson 1: {plan['lessons'][0]['title']}..._"
+        )
+
+        # Build lessons 0 and 1 synchronously (user is waiting)
+        self._build_lesson_sync(user_id, curriculum_id, 0)
+        if len(plan["lessons"]) > 1:
+            say(f"_Researching Lesson 2: {plan['lessons'][1]['title']}..._")
+            self._build_lesson_sync(user_id, curriculum_id, 1)
+
+        # Reload plan to get updated built status
+        plan = self.data_service.load_curriculum_plan(user_id, curriculum_id)
+        built_count = len(plan.get("lessons_built", []))
+        first = plan["lessons"][0]
+
+        say(
+            f"*Your curriculum is ready!* {built_count} lessons prepared.\n\n"
+            f"*Start with Lesson 1 — {first['title']}*\n"
+            f"Say *explain it* to walk through it, or *quiz me* to jump straight into questions."
+        )
+
+    def _handle_active(self, user_id: str, text: str, say):
+        """Curriculum is active — help the learner navigate to their current lesson."""
+        curriculum_id = self.data_service.get_active_curriculum_id(user_id)
+        if not curriculum_id:
+            del self.active_curricula[user_id]
+            return
+
+        plan = self.data_service.load_curriculum_plan(user_id, curriculum_id)
+        current_idx = plan.get("current_lesson", 0)
+        lessons = plan.get("lessons", [])
+
+        if current_idx < len(lessons):
+            lesson = lessons[current_idx]
+            say(
+                f"You're on *Lesson {current_idx + 1} — {lesson['title']}*.\n"
+                f"Say *explain it* to walk through it, or *quiz me* to start questions."
+            )
+
+    # ── Lesson building ───────────────────────────────────────────────────────
+
+    def _build_lesson_sync(self, user_id: str, curriculum_id: str, lesson_index: int):
+        """Build a lesson synchronously. Logs errors but doesn't crash."""
+        try:
+            plan = self.data_service.load_curriculum_plan(user_id, curriculum_id)
+            lessons = plan.get("lessons", [])
+            if lesson_index >= len(lessons):
+                return
+
+            lesson = lessons[lesson_index]
+            subject = plan.get("title", "")
+            clarifications = plan.get("clarifications", {})
+            level = clarifications.get("level", "intermediate")
+
+            # Research the lesson content
+            research_text = self._research_lesson_content(
+                lesson["title"], lesson["description"], subject, level
+            )
+
+            # Parse into study document + cards
+            from services.document_parser_service import DocumentParserService
+            parser = DocumentParserService()
+            result = parser.parse_document(
+                content=research_text,
+                user_id=user_id,
+                topic_hint=lesson["topic_slug"],
+                data_service=self.data_service,
+            )
+
+            # Save
+            topic_slug = lesson["topic_slug"]
+            doc_name = topic_slug
+            self.data_service.save_study_document(user_id, topic_slug, doc_name, result["study_document"])
+
+            # Update topic index
+            index_data = self.data_service.get_topic_index(user_id, topic_slug) or {
+                "topic": topic_slug,
+                "last_updated": date.today().isoformat(),
+                "questions": [],
+            }
+            existing_ids = {q["id"] for q in index_data.get("questions", [])}
+            for q in result.get("questions", []):
+                if q["id"] not in existing_ids:
+                    index_data["questions"].append(q)
+            index_data["last_updated"] = date.today().isoformat()
+            self.data_service.update_topic_index(user_id, topic_slug, index_data)
+
+            # Mark built in plan
+            lessons[lesson_index]["built"] = True
+            lessons[lesson_index]["status"] = "current" if lesson_index == plan.get("current_lesson", 0) else "upcoming"
+            built = plan.get("lessons_built", [])
+            if lesson_index not in built:
+                built.append(lesson_index)
+            plan["lessons_built"] = built
+            plan["lessons"] = lessons
+            self.data_service.save_curriculum_plan(user_id, curriculum_id, plan)
+
+            logger.info(f"Built lesson {lesson_index} ({lesson['title']}) for {user_id}")
+
+        except Exception as e:
+            logger.error(f"Failed to build lesson {lesson_index} for {user_id}: {e}")
+
+    def _build_lesson_thread(self, user_id: str, curriculum_id: str, lesson_index: int,
+                              say, lesson_title: Optional[str]):
+        """Background thread wrapper for lesson building."""
+        self._build_lesson_sync(user_id, curriculum_id, lesson_index)
+        if say and lesson_title:
+            try:
+                say(f"*Lesson {lesson_index + 1} — {lesson_title}* is ready. Say *quiz me* or *explain it* to begin.")
+            except Exception as e:
+                logger.warning(f"Could not send lesson-ready message: {e}")
+
+    def _research_lesson_content(self, title: str, description: str, subject: str, level: str) -> str:
+        """Use web search to research a lesson topic. Returns raw synthesised text."""
+        prompt = (
+            f"You are researching content for a lesson titled '{title}' within a course on '{subject}'.\n"
+            f"Lesson description: {description}\n"
+            f"Target learner level: {level}\n\n"
+            f"Research this topic thoroughly using web search. Then write comprehensive lesson notes (600-900 words) covering:\n"
+            f"- Core concepts and definitions\n"
+            f"- Key principles and how they work\n"
+            f"- Practical examples\n"
+            f"- Common pitfalls or misconceptions\n"
+            f"- How this connects to what comes before and after in the course\n\n"
+            f"Write in clear, educational prose. Use markdown headers. Be specific and accurate."
+        )
+
+        response = self.client.messages.create(
+            model=self.model,
+            max_tokens=2000,
+            tools=[{"type": "web_search_20250305", "name": "web_search", "max_uses": 10}],
+            messages=[{"role": "user", "content": prompt}],
+        )
+
+        # Collect all text blocks (web search produces multiple)
+        text_blocks = [b.text for b in response.content if hasattr(b, "text") and b.text]
+        return "\n\n".join(text_blocks) if text_blocks else ""
+
+    def _build_outline_with_research(self, subject: str, clarifications: dict) -> list:
+        """Research and produce a structured lesson outline (6-12 lessons)."""
+        level = clarifications.get("level", "beginner")
+        goal = clarifications.get("goal", "understand the basics")
+        hours = clarifications.get("hours_per_week", 3)
+        angle = clarifications.get("angle") or ""
+        timeline = clarifications.get("timeline") or ""
+
+        # Estimate lesson count from available time
+        # Assume ~2h per lesson; total hours = hours/week * weeks
+        weeks_hint = ""
+        if timeline:
+            weeks_hint = f"Timeline: {timeline}. "
+
+        prompt = (
+            f"Design a curriculum for learning '{subject}'.\n"
+            f"Learner level: {level}\n"
+            f"Goal: {goal}\n"
+            f"Hours per week: {hours}\n"
+            f"{'Specific angle: ' + angle if angle else ''}\n"
+            f"{weeks_hint}\n"
+            f"Use web search to research what the best structured approach to learning {subject} is "
+            f"at this level. Look at course syllabi, expert recommendations, and learning resources.\n\n"
+            f"Then design a curriculum of 6-12 lessons that:\n"
+            f"- Builds logically from foundational to advanced\n"
+            f"- Is scoped appropriately for the learner's level and goal\n"
+            f"- Each lesson is roughly 1-2 hours of focused study\n\n"
+            f"Output ONLY a JSON array (no other text):\n"
+            f'[{{"index":0,"title":"Lesson Title","description":"One sentence describing what is covered"}},...]\n'
+        )
+
+        response = self.client.messages.create(
+            model=self.model,
+            max_tokens=3000,
+            thinking={"type": "enabled", "budget_tokens": 5000},
+            tools=[{"type": "web_search_20250305", "name": "web_search", "max_uses": 10}],
+            messages=[{"role": "user", "content": prompt}],
+        )
+
+        text_blocks = [b.text for b in response.content if hasattr(b, "text") and b.text]
+        raw = "\n".join(text_blocks)
+
+        # Extract JSON array
+        match = re.search(r'\[[\s\S]*\]', raw)
+        if match:
+            return json.loads(match.group(0))
+
+        raise ValueError(f"Could not parse outline from response: {raw[:300]}")
+
+    # ── Helpers ───────────────────────────────────────────────────────────────
+
+    def _make_topic_slug(self, curriculum_id: str, index: int, title: str) -> str:
+        slug = re.sub(r'[^a-z0-9]+', '-', title.lower()).strip('-')
+        return f"{curriculum_id}-lesson-{index + 1:02d}-{slug}"[:80]
+
+    def _save_state(self, user_id: str):
+        try:
+            state = self.active_curricula.get(user_id, {})
+            # Don't persist full plan in state if it's already in plan.yaml
+            state_to_save = {k: v for k, v in state.items() if k != "plan"}
+            if len(state.get("history", [])) > 20:
+                state_to_save["history"] = state["history"][-20:]
+            self.data_service.save_curriculum_state(user_id, state_to_save)
+        except Exception as e:
+            logger.warning(f"Could not save curriculum state for {user_id}: {e}")

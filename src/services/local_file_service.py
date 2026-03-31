@@ -439,6 +439,69 @@ average_score: {avg_score:.2f}
         except Exception as e:
             logger.warning(f"Could not clear onboarding state for {user_id}: {e}")
 
+    # ── Curriculum ────────────────────────────────────────────────────────────
+
+    def save_curriculum_state(self, user_id: str, state: dict):
+        """Persist in-progress curriculum conversation state."""
+        learner_path = self.base_path / self._user_folder(user_id)
+        learner_path.mkdir(parents=True, exist_ok=True)
+        with open(learner_path / "curriculum_state.yaml", 'w') as f:
+            yaml.dump(state, f, default_flow_style=False, allow_unicode=True)
+
+    def load_curriculum_state(self, user_id: str) -> dict:
+        """Load persisted curriculum conversation state, or empty dict."""
+        try:
+            path = self.base_path / self._user_folder(user_id) / "curriculum_state.yaml"
+            if path.exists():
+                return yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+        except Exception as e:
+            logger.warning(f"Could not load curriculum state for {user_id}: {e}")
+        return {}
+
+    def clear_curriculum_state(self, user_id: str):
+        """Delete curriculum conversation state."""
+        try:
+            path = self.base_path / self._user_folder(user_id) / "curriculum_state.yaml"
+            path.unlink(missing_ok=True)
+        except Exception as e:
+            logger.warning(f"Could not clear curriculum state for {user_id}: {e}")
+
+    def save_curriculum_plan(self, user_id: str, curriculum_id: str, plan: dict):
+        """Write plan.yaml for a curriculum."""
+        plan_path = self.base_path / self._user_folder(user_id) / "curricula" / curriculum_id
+        plan_path.mkdir(parents=True, exist_ok=True)
+        (plan_path / "plan.yaml").write_text(
+            yaml.dump(plan, default_flow_style=False, allow_unicode=True),
+            encoding="utf-8"
+        )
+
+    def load_curriculum_plan(self, user_id: str, curriculum_id: str) -> dict:
+        """Load plan.yaml for a curriculum."""
+        try:
+            path = self.base_path / self._user_folder(user_id) / "curricula" / curriculum_id / "plan.yaml"
+            if path.exists():
+                return yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+        except Exception as e:
+            logger.warning(f"Could not load curriculum plan {curriculum_id} for {user_id}: {e}")
+        return {}
+
+    def get_active_curriculum_id(self, user_id: str) -> str:
+        """Return the curriculum_id of the user's active curriculum, or empty string."""
+        try:
+            curricula_path = self.base_path / self._user_folder(user_id) / "curricula"
+            if not curricula_path.exists():
+                return ""
+            for plan_file in curricula_path.glob("*/plan.yaml"):
+                try:
+                    plan = yaml.safe_load(plan_file.read_text(encoding="utf-8")) or {}
+                    if plan.get("status") == "active":
+                        return plan.get("id", "")
+                except Exception:
+                    continue
+        except Exception as e:
+            logger.warning(f"Could not scan curricula for {user_id}: {e}")
+        return ""
+
     def _user_folder(self, user_id: str) -> str:
         """Convert Slack user ID to folder name by reading learners/user_map.yaml"""
         try:

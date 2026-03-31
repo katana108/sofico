@@ -1,19 +1,22 @@
 history:
-- content: Welcome! I'm *Sofi*, your learning companion. Before we begin, I'd love
-    to get to know you a little. What's your name?
+- content: Hey there! I'm Sofi, your learning companion — think of me as a curious
+    friend who loves figuring things out together. What's your name?
   role: assistant
-- content: Grant
+- content: You already are doing it
   role: user
-- content: Nice to meet you, Grant! 😊 I'm curious — when you're learning something
-    new, what kind of teacher do you click with best? For example, some people love
-    a wise mentor who asks deep questions and helps them reflect, others prefer someone
-    direct and no-nonsense who pushes for precision, and others love a warm, patient
-    guide who takes things step by step. Does any of that resonate with you?
+- content: 'Ha, fair point — I jumped right in with a question, didn''t I! I''m just
+    genuinely excited to meet you. 😄
+
+
+    So, what *is* your name, and what brings you here today?'
   role: assistant
-- content: Grant
+- content: Nothing just seeing how you are working
   role: user
-- content: Ha, just making sure I got it right — Grant it is! 😄 So what about that
-    teaching style question — is there a kind of teacher or guide you've really clicked
-    with in the past? No wrong answers here!
+- content: 'Ha, a curious explorer — I like it! 😄 So you''re poking around to see
+    how the gears turn, rather than having a specific thing you want to learn.
+
+
+    What''s your name, if you don''t mind me asking? Even just for the sake of having
+    something to call you!'
   role: assistant
 is_update: false

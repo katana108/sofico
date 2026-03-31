@@ -65,6 +65,7 @@ The "action" field is a signal to the backend system. Set it only when the learn
 - "progress" — they want to see their learning stats
 - "upload" — they want to add new study material
 - "customize" — they want to change their learning preferences
+- "curriculum" — they want to build a full structured course on a new subject (params: {{"subject": "what they want to learn"}})
 {topics_block}For everything else — greetings, questions, chat, identity, opinions, feelings — action is null. Just respond as yourself.
 
 Never mention actions, commands, or system capabilities in your response. Never suggest what the learner should type. Respond as a person, not a service menu."""
@@ -115,7 +116,7 @@ Never mention actions, commands, or system capabilities in your response. Never 
         try:
             data = json.loads(json_str)
             action = data.get("action")
-            valid_actions = {"quiz", "explain", "progress", "upload", "customize"}
+            valid_actions = {"quiz", "explain", "progress", "upload", "customize", "curriculum"}
             if action not in valid_actions:
                 action = None
             params = data.get("params") or {}

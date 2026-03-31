@@ -13,6 +13,7 @@ from handlers.upload_handler import UploadHandler
 from handlers.progress_handler import ProgressHandler
 from handlers.onboarding_handler import OnboardingHandler
 from handlers.explanation_handler import ExplanationHandler
+from handlers.curriculum_handler import CurriculumHandler
 from services.sm2_service import SM2Service
 from services.session_response_service import SessionResponseService
 from services.profile_service import ProfileService
@@ -66,6 +67,11 @@ class SofiSlackBot:
             session_response_service=self.session_response_service
         )
         self.explanation_handler = ExplanationHandler(
+            data_service=self.data_service,
+            session_response_service=self.session_response_service,
+            profile_service=self.profile_service
+        )
+        self.curriculum_handler = CurriculumHandler(
             data_service=self.data_service,
             session_response_service=self.session_response_service,
             profile_service=self.profile_service
@@ -139,6 +145,11 @@ class SofiSlackBot:
             self.upload_handler.handle_pending(user, text_stripped, memory_say)
             return
 
+        # ── ACTIVE CURRICULUM SESSION ─────────────────────────────────────────
+        if self.curriculum_handler.is_active(user):
+            self.curriculum_handler.handle(user, text_stripped, memory_say)
+            return
+
         # ── ACTIVE EXPLANATION SESSION ────────────────────────────────────────
         if self.explanation_handler.is_active(user):
             post_action = self.explanation_handler.handle(user, text_stripped, memory_say)
@@ -153,6 +164,8 @@ class SofiSlackBot:
             self.study_handler.handle(event, memory_say)
             if user not in self.study_handler.active_sessions:
                 self.memory_service.end_session(user)
+                # Notify curriculum handler in case this was a curriculum lesson
+                self._notify_curriculum_lesson_complete(user, memory_say)
             return
 
         # ── FOURTH: Sofi is the brain ─────────────────────────────────────────
@@ -207,6 +220,19 @@ class SofiSlackBot:
 
         elif action == "customize":
             self.onboarding_handler.start(user, memory_say, is_update=True)
+
+        elif action == "curriculum":
+            subject = params.get("subject") or text_stripped
+            self.curriculum_handler.start(user, subject, memory_say)
+
+    def _notify_curriculum_lesson_complete(self, user_id: str, say):
+        """Tell the curriculum handler when a study session ends, in case it was a lesson."""
+        try:
+            completed_topic = getattr(self.study_handler, "last_completed_topic", {}).get(user_id)
+            if completed_topic:
+                self.curriculum_handler.on_lesson_complete(user_id, completed_topic, say)
+        except Exception as e:
+            logger.warning(f"Curriculum lesson complete notification failed: {e}")
 
     def _make_memory_say(self, user_id: str, say):
         """Wrap say() to capture Sofi's responses into the conversation buffer."""
