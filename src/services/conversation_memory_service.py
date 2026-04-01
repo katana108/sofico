@@ -38,8 +38,21 @@ class ConversationMemoryService:
 
     # ── Conversation buffer ───────────────────────────────────────────────────
 
+    def _restore_if_needed(self, user_id: str):
+        """Load saved conversation buffer from disk if not yet in memory."""
+        if user_id not in self._buffers:
+            try:
+                saved = self.data_service.load_conversation(user_id)
+                if saved:
+                    self._buffers[user_id] = saved
+                    self._last_activity[user_id] = datetime.now()
+                    self._session_start.setdefault(user_id, datetime.now())
+            except Exception as e:
+                logger.warning(f"Could not restore conversation for {user_id}: {e}")
+
     def add_message(self, user_id: str, role: str, content: str):
-        """Add a message to the in-session buffer."""
+        """Add a message to the buffer and persist to disk."""
+        self._restore_if_needed(user_id)
         if user_id not in self._buffers:
             self._buffers[user_id] = []
             self._session_start[user_id] = datetime.now()
@@ -51,8 +64,19 @@ class ConversationMemoryService:
         })
         self._last_activity[user_id] = datetime.now()
 
+        # Trim to last 50 messages
+        if len(self._buffers[user_id]) > 50:
+            self._buffers[user_id] = self._buffers[user_id][-50:]
+
+        # Persist so history survives restarts and deploys
+        try:
+            self.data_service.save_conversation(user_id, self._buffers[user_id])
+        except Exception as e:
+            logger.warning(f"Could not persist conversation for {user_id}: {e}")
+
     def get_history(self, user_id: str) -> list:
         """Return conversation history in LLM messages format (no timestamps)."""
+        self._restore_if_needed(user_id)
         return [
             {"role": m["role"], "content": m["content"]}
             for m in self._buffers.get(user_id, [])
@@ -74,7 +98,8 @@ class ConversationMemoryService:
 
     def end_session(self, user_id: str):
         """
-        End the session: generate a summary, save to memory.yaml, clear the buffer.
+        End the session: generate a summary, save to memory.yaml.
+        Keeps the last 30 messages for cross-session continuity — does NOT wipe the buffer.
         Called explicitly (study session end) or on timeout.
         """
         buffer = self._buffers.get(user_id, [])
@@ -87,7 +112,14 @@ class ConversationMemoryService:
             except Exception as e:
                 logger.error(f"Failed to save session summary for {user_id}: {e}")
 
-        self._buffers.pop(user_id, None)
+        # Keep last 30 messages so the next session starts with context
+        if user_id in self._buffers:
+            self._buffers[user_id] = self._buffers[user_id][-30:]
+            try:
+                self.data_service.save_conversation(user_id, self._buffers[user_id])
+            except Exception as e:
+                logger.warning(f"Could not persist trimmed conversation for {user_id}: {e}")
+
         self._session_start.pop(user_id, None)
         self._last_activity.pop(user_id, None)
 

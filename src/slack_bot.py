@@ -107,6 +107,17 @@ class SofiSlackBot:
         if not user:
             return
 
+        try:
+            self._handle_message(event, say, user)
+        except Exception as e:
+            logger.error(f"Unhandled error routing message for {user}: {e}", exc_info=True)
+            try:
+                say("Something went wrong on my end — please try again in a moment.")
+            except Exception:
+                pass
+
+    def _handle_message(self, event, say, user):
+        """Internal handler — called by _route_message inside a try/except."""
         text = event.get("text", "").lower()
 
         # Remove bot mention if present

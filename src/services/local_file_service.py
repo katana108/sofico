@@ -502,6 +502,28 @@ average_score: {avg_score:.2f}
             logger.warning(f"Could not scan curricula for {user_id}: {e}")
         return ""
 
+    def save_conversation(self, user_id: str, messages: list):
+        """Persist conversation buffer to disk so it survives restarts."""
+        try:
+            learner_path = self.base_path / self._user_folder(user_id)
+            learner_path.mkdir(parents=True, exist_ok=True)
+            path = learner_path / "conversation.yaml"
+            with open(path, 'w') as f:
+                yaml.dump({"messages": messages}, f, default_flow_style=False, allow_unicode=True)
+        except Exception as e:
+            logger.warning(f"Could not save conversation for {user_id}: {e}")
+
+    def load_conversation(self, user_id: str) -> list:
+        """Load persisted conversation buffer, or empty list if none."""
+        try:
+            path = self.base_path / self._user_folder(user_id) / "conversation.yaml"
+            if path.exists():
+                data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+                return data.get("messages", [])
+        except Exception as e:
+            logger.warning(f"Could not load conversation for {user_id}: {e}")
+        return []
+
     def _user_folder(self, user_id: str) -> str:
         """Convert Slack user ID to folder name by reading learners/user_map.yaml"""
         try:

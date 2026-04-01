@@ -483,6 +483,27 @@ average_score: {avg_score:.2f}
         except Exception:
             pass  # File may not exist, that's fine
 
+    def save_conversation(self, user_id: str, messages: list):
+        """Persist conversation buffer to GitLab."""
+        try:
+            project = self.gl.projects.get(self.base_project)
+            learner_path = f"{self.learners_path}/{self._user_folder(user_id)}"
+            content = yaml.dump({"messages": messages}, default_flow_style=False, allow_unicode=True)
+            self._write_file(project, f"{learner_path}/conversation.yaml", content)
+        except Exception as e:
+            logger.warning(f"Could not save conversation for {user_id}: {e}")
+
+    def load_conversation(self, user_id: str) -> list:
+        """Load persisted conversation buffer from GitLab, or empty list."""
+        try:
+            project = self.gl.projects.get(self.base_project)
+            learner_path = f"{self.learners_path}/{self._user_folder(user_id)}"
+            content = self._read_file(project, f"{learner_path}/conversation.yaml")
+            data = yaml.safe_load(content) or {}
+            return data.get("messages", [])
+        except Exception:
+            return []
+
     # ── Curriculum ────────────────────────────────────────────────────────────
 
     def save_curriculum_state(self, user_id: str, state: dict):
