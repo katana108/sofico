@@ -483,6 +483,64 @@ average_score: {avg_score:.2f}
         except Exception:
             pass  # File may not exist, that's fine
 
+    # ── Curriculum ────────────────────────────────────────────────────────────
+
+    def save_curriculum_state(self, user_id: str, state: dict):
+        try:
+            project = self.gl.projects.get(self.base_project)
+            path = f"{self.learners_path}/{self._user_folder(user_id)}/curriculum_state.yaml"
+            self._write_file(project, path, yaml.dump(state, default_flow_style=False, allow_unicode=True))
+        except Exception as e:
+            logger.warning(f"Could not save curriculum state for {user_id}: {e}")
+
+    def load_curriculum_state(self, user_id: str) -> dict:
+        try:
+            project = self.gl.projects.get(self.base_project)
+            path = f"{self.learners_path}/{self._user_folder(user_id)}/curriculum_state.yaml"
+            return yaml.safe_load(self._read_file(project, path)) or {}
+        except Exception:
+            return {}
+
+    def clear_curriculum_state(self, user_id: str):
+        try:
+            project = self.gl.projects.get(self.base_project)
+            path = f"{self.learners_path}/{self._user_folder(user_id)}/curriculum_state.yaml"
+            project.files.delete(file_path=path, branch=self.branch, commit_message="Clear curriculum state")
+        except Exception:
+            pass
+
+    def save_curriculum_plan(self, user_id: str, curriculum_id: str, plan: dict):
+        try:
+            project = self.gl.projects.get(self.base_project)
+            path = f"{self.learners_path}/{self._user_folder(user_id)}/curricula/{curriculum_id}/plan.yaml"
+            self._write_file(project, path, yaml.dump(plan, default_flow_style=False, allow_unicode=True))
+        except Exception as e:
+            logger.warning(f"Could not save curriculum plan for {user_id}: {e}")
+
+    def load_curriculum_plan(self, user_id: str, curriculum_id: str) -> dict:
+        try:
+            project = self.gl.projects.get(self.base_project)
+            path = f"{self.learners_path}/{self._user_folder(user_id)}/curricula/{curriculum_id}/plan.yaml"
+            return yaml.safe_load(self._read_file(project, path)) or {}
+        except Exception:
+            return {}
+
+    def get_active_curriculum_id(self, user_id: str) -> str:
+        try:
+            project = self.gl.projects.get(self.base_project)
+            base = f"{self.learners_path}/{self._user_folder(user_id)}/curricula"
+            folders = self._list_folders(project, base)
+            for curriculum_id in folders:
+                try:
+                    plan = self.load_curriculum_plan(user_id, curriculum_id)
+                    if plan.get("status") == "active":
+                        return plan.get("id", "")
+                except Exception:
+                    continue
+        except Exception:
+            pass
+        return ""
+
     def _list_folders(self, project, path: str) -> List[str]:
         """List folders (tree items) in a GitLab path"""
         try:
