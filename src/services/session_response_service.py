@@ -72,7 +72,7 @@ Never mention actions, commands, or system capabilities in your response. Never 
 
         full_system = system_prompt + "\n\n" + capabilities.strip()
 
-        messages = list(history[-10:]) if history else []
+        messages = list(history[-20:]) if history else []
         if not messages or messages[-1]["role"] != "user":
             messages.append({"role": "user", "content": message})
 

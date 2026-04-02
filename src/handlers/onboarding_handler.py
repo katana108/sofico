@@ -55,8 +55,10 @@ Guidelines:
 - If they give a vague or unexpected answer, explore it with a follow-up question
 - Keep your responses short: 2-4 sentences
 - It's fine if the conversation takes several turns — that's natural
+- **Name is optional**: if the learner declines to share their name, prefers to stay anonymous, or clearly doesn't want to give it, accept that warmly and use "friend" as the name. Never push for a name more than once.
+- **After 8 exchanges**: if you still don't have all fields, make reasonable inferences from what you do know and complete the profile. Don't leave the learner stuck forever.
 
-When you are confident you have clear answers for all fields, end your message with this exact line (on its own line at the very end, no extra text after it):
+When you are confident you have clear answers for all fields (or have made reasonable inferences), end your message with this exact line (on its own line at the very end, no extra text after it):
 PROFILE_COMPLETE:{"name":"...","persona_description":"...","archetype":"...","motivation":"...","error_sensitivity":"...","background":"...","explanation_style":"...","metaphors":["..."]}
 
 - "persona_description": 2-4 sentences describing the ideal teaching voice you crafted with the learner
@@ -64,9 +66,7 @@ PROFILE_COMPLETE:{"name":"...","persona_description":"...","archetype":"...","mo
 - Valid motivation values: curiosity, achievement, play, social
 - Valid error_sensitivity values: low, medium, high
 - Valid explanation_style values: narrative, logical-steps, examples-first
-- Valid metaphors values (list, pick 1-2): natural-processes, ancient-wisdom, technology, human-experience, scientific
-
-Do not include PROFILE_COMPLETE until you genuinely have confident answers for all fields."""
+- Valid metaphors values (list, pick 1-2): natural-processes, ancient-wisdom, technology, human-experience, scientific"""
 
 ERROR_STYLE_MAP = {
     "low": {

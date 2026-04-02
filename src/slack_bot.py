@@ -5,6 +5,7 @@ Handles Slack connections and routes messages to handlers
 
 import os
 import logging
+import time
 from slack_bolt import App
 from slack_bolt.adapter.socket_mode import SocketModeHandler
 
@@ -77,6 +78,9 @@ class SofiSlackBot:
             profile_service=self.profile_service
         )
 
+        # Deduplication: track recently processed (user_id, ts) pairs
+        self._recent_events: dict = {}
+
         # Register event handlers
         self._register_handlers()
 
@@ -86,6 +90,10 @@ class SofiSlackBot:
         # Handle direct messages and mentions
         @self.app.event("app_mention")
         def handle_mention(event, say):
+            # Skip DMs — they're handled by the message event below.
+            # Without this, a message in a DM fires BOTH events → duplicate responses.
+            if event.get("channel_type") == "im":
+                return
             self._route_message(event, say)
 
         @self.app.event("message")
@@ -116,8 +124,26 @@ class SofiSlackBot:
             except Exception:
                 pass
 
+    def _is_duplicate(self, user: str, ts: str) -> bool:
+        """Return True if this (user, ts) was already processed recently."""
+        key = f"{user}:{ts}"
+        now = time.time()
+        if key in self._recent_events:
+            return True
+        self._recent_events[key] = now
+        # Prune entries older than 60 seconds to avoid unbounded growth
+        if len(self._recent_events) > 200:
+            cutoff = now - 60
+            self._recent_events = {k: v for k, v in self._recent_events.items() if v > cutoff}
+        return False
+
     def _handle_message(self, event, say, user):
         """Internal handler — called by _route_message inside a try/except."""
+        ts = event.get("ts", "")
+        if ts and self._is_duplicate(user, ts):
+            logger.info(f"Skipping duplicate event for {user} ts={ts}")
+            return
+
         text = event.get("text", "").lower()
 
         # Remove bot mention if present
