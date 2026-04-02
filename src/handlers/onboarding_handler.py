@@ -273,7 +273,11 @@ class OnboardingHandler:
             return
 
         if self.response_service:
-            confirmation = self.response_service.generate_onboarding_confirmation(name, archetype)
+            confirmation = self.response_service.generate_onboarding_confirmation(
+                name,
+                persona_description=persona_description or "",
+                archetype=archetype,
+            )
         else:
             confirmation = f"Profile saved, {name}. Say *quiz me* whenever you're ready."
         say(confirmation)

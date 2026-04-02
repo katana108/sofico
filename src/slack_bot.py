@@ -184,16 +184,16 @@ class SofiSlackBot:
 
         # ── ACTIVE CURRICULUM SESSION ─────────────────────────────────────────
         if self.curriculum_handler.is_active(user):
-            self.curriculum_handler.handle(user, text_stripped, memory_say)
+            post_action = self.curriculum_handler.handle(user, text_stripped, memory_say)
+            if post_action:
+                self._handle_post_action(post_action, event, user, memory_say)
             return
 
         # ── ACTIVE EXPLANATION SESSION ────────────────────────────────────────
         if self.explanation_handler.is_active(user):
             post_action = self.explanation_handler.handle(user, text_stripped, memory_say)
-            if post_action == "customize":
-                self.onboarding_handler.start(user, memory_say, is_update=True)
-            elif post_action == "quiz":
-                self.study_handler.handle(event, memory_say)
+            if post_action:
+                self._handle_post_action(post_action, event, user, memory_say)
             return
 
         # ── ACTIVE STUDY SESSION ──────────────────────────────────────────────
@@ -278,6 +278,38 @@ class SofiSlackBot:
                 self.curriculum_handler.on_lesson_complete(user_id, completed_topic, say)
         except Exception as e:
             logger.warning(f"Curriculum lesson complete notification failed: {e}")
+
+    def _handle_post_action(self, post_action, event, user_id: str, say):
+        """Handle action hand-offs returned from active handlers."""
+        if isinstance(post_action, str):
+            post_action = {"action": post_action}
+
+        action = post_action.get("action")
+        topic = post_action.get("topic")
+
+        if action == "customize":
+            self.onboarding_handler.start(user_id, say, is_update=True)
+            return
+
+        if action == "quiz":
+            event_copy = dict(event)
+            if topic:
+                event_copy["text"] = f"quiz me on {topic}"
+            self.study_handler.handle(event_copy, say)
+            return
+
+        if action == "explain":
+            if topic:
+                self.explanation_handler.start(user_id, topic, say)
+            else:
+                say("Tell me what you'd like me to walk you through.")
+            return
+
+        if action == "end" and topic:
+            try:
+                self.curriculum_handler.on_lesson_complete(user_id, topic, say)
+            except Exception as e:
+                logger.warning(f"Curriculum lesson complete notification failed: {e}")
 
     def _make_memory_say(self, user_id: str, say):
         """Wrap say() to capture Sofi's responses into the conversation buffer."""

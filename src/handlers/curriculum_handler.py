@@ -104,15 +104,18 @@ class CurriculumHandler:
         """Route to the correct phase handler."""
         session = self.active_curricula.get(user_id)
         if not session:
-            return
+            return None
 
         phase = session.get("phase")
         if phase == "clarify":
             self._handle_clarify(user_id, text, say)
+            return None
         elif phase == "approve":
             self._handle_approve(user_id, text, say)
+            return None
         elif phase == "active":
-            self._handle_active(user_id, text, say)
+            return self._handle_active(user_id, text, say)
+        return None
 
     def on_lesson_complete(self, user_id: str, completed_topic_slug: str, say):
         """
@@ -147,6 +150,7 @@ class CurriculumHandler:
             self.data_service.save_curriculum_plan(user_id, curriculum_id, plan)
             say(f"*You've completed the full curriculum!* 🎓 Every lesson is done. Say *show progress* to see your mastery.")
             self.data_service.clear_curriculum_state(user_id)
+            self.active_curricula.pop(user_id, None)
             return
 
         self.data_service.save_curriculum_plan(user_id, curriculum_id, plan)
@@ -395,8 +399,9 @@ class CurriculumHandler:
         """Curriculum is active — help the learner navigate to their current lesson."""
         curriculum_id = self.data_service.get_active_curriculum_id(user_id)
         if not curriculum_id:
-            del self.active_curricula[user_id]
-            return
+            self.active_curricula.pop(user_id, None)
+            say("Your active curriculum is no longer running. We can start a new one whenever you want.")
+            return None
 
         plan = self.data_service.load_curriculum_plan(user_id, curriculum_id)
         current_idx = plan.get("current_lesson", 0)
@@ -404,10 +409,21 @@ class CurriculumHandler:
 
         if current_idx < len(lessons):
             lesson = lessons[current_idx]
+            text_lower = text.strip().lower()
+            explain_words = {"explain", "explain it", "walk me through it", "teach me", "walk through it"}
+            quiz_words = {"quiz me", "test me", "questions", "start questions"}
+
+            if text_lower in explain_words:
+                return {"action": "explain", "topic": lesson["topic_slug"]}
+
+            if text_lower in quiz_words:
+                return {"action": "quiz", "topic": lesson["topic_slug"]}
+
             say(
                 f"You're on *Lesson {current_idx + 1} — {lesson['title']}*.\n"
                 f"Say *explain it* to walk through it, or *quiz me* to start questions."
             )
+        return None
 
     # ── Lesson building ───────────────────────────────────────────────────────
 

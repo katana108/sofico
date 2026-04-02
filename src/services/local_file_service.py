@@ -582,6 +582,10 @@ average_score: {avg_score:.2f}
             try:
                 content = md_file.read_text(encoding="utf-8")
                 notes = content.split("## Anki Questions")[0].strip() if "## Anki Questions" in content else content.strip()
+                if notes.startswith("---"):
+                    parts = notes.split("---", 2)
+                    if len(parts) >= 3:
+                        notes = parts[2].strip()
                 if notes:
                     parts.append(f"### {md_file.stem}\n{notes}")
             except Exception:

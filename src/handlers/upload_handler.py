@@ -34,12 +34,18 @@ class UploadHandler:
 
     def handle_pending(self, user_id: str, message: str, say):
         """Handle user's reply to a topic confirmation question."""
-        pending = self.pending_uploads.pop(user_id, None)
+        pending = self.pending_uploads.get(user_id)
         if not pending:
             return
 
         result = pending["result"]
         suggested = pending["suggested_topic"]
+        text = message.strip().lower()
+
+        if text in {"cancel", "never mind", "nevermind", "stop"}:
+            self.pending_uploads.pop(user_id, None)
+            say("Okay, I won't save that upload. We can come back to it later.")
+            return
 
         # LLM parses the free-form reply to extract intent + folder name
         if self.response_service:
@@ -49,6 +55,13 @@ class UploadHandler:
                 document_topic=result["topic"]
             )
             action = parsed["action"]
+            if action == "unclear":
+                say(
+                    f"I still need to know where to save it.\n"
+                    f"Reply *yes* to add it to *{suggested}*, *no* to create a new topic, "
+                    f"or tell me the folder name you want."
+                )
+                return
             if action == "use_suggested":
                 folder_topic = suggested
                 doc_name = result["topic"]
@@ -63,6 +76,7 @@ class UploadHandler:
             folder_topic = result["topic"]
             doc_name = folder_topic
 
+        self.pending_uploads.pop(user_id, None)
         self._finalize_save(user_id, result, folder_topic, doc_name, say)
 
     def handle(self, event, say):

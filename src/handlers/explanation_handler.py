@@ -52,8 +52,7 @@ class ExplanationHandler:
             say(f"The notes for *{resolved}* are too thin to explain. Try uploading more material first.")
             return
 
-        # Strip questions section — explanation uses notes only
-        notes_only = re.split(r'\n---\n|\n## Anki Questions', content)[0].strip() or content
+        notes_only = content.strip()
 
         profile = self.profile_service.load_profile(user_id)
 
@@ -93,13 +92,15 @@ class ExplanationHandler:
         action = result.get("action")
 
         if action == "end":
+            topic = session["topic"]
             self._save_notes(user_id, say)
             del self.active_explanations[user_id]
-            return None
+            return {"action": "end", "topic": topic}
 
         if action in ("quiz", "customize"):
+            topic = session["topic"]
             del self.active_explanations[user_id]
-            return action
+            return {"action": action, "topic": topic}
 
         return None
 

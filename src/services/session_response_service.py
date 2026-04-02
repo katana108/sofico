@@ -237,8 +237,9 @@ Never mention actions, commands, or system capabilities in your response. Never 
                     f'- If they agree to use the suggested folder: reply with exactly: use_suggested\n'
                     f'- If they want a new folder without specifying a name: reply with exactly: use_document_topic\n'
                     f'- If they named a specific folder: reply with exactly: use_custom:folder-name\n'
+                    f'- If they are not actually answering the save-location question, or the reply is ambiguous: reply with exactly: unclear\n'
                     f'  (lowercase-with-hyphens, no spaces)\n\n'
-                    f'Reply with ONLY one of the three formats above.'
+                    f'Reply with ONLY one of the four formats above.'
                 )}],
             )
             result = response.content[0].text.strip().lower()
@@ -246,15 +247,17 @@ Never mention actions, commands, or system capabilities in your response. Never 
                 return {"action": "use_suggested"}
             elif result == "use_document_topic":
                 return {"action": "use_document_topic"}
+            elif result == "unclear":
+                return {"action": "unclear"}
             elif result.startswith("use_custom:"):
                 folder = result[len("use_custom:"):].strip()
                 folder = re.sub(r"[^a-z0-9\-_]", "-", folder).strip("-")
                 if folder:
                     return {"action": "use_custom", "folder": folder}
-            return {"action": "use_document_topic"}
+            return {"action": "unclear"}
         except Exception as e:
             logger.warning(f"parse_upload_topic_reply failed: {e}")
-            return {"action": "use_document_topic"}
+            return {"action": "unclear"}
 
     # ── Session open / close (used by study_handler) ─────────────────────────
 

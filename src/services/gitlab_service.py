@@ -417,6 +417,10 @@ average_score: {avg_score:.2f}
                         content.split("## Anki Questions")[0].strip()
                         if "## Anki Questions" in content else content.strip()
                     )
+                    if notes.startswith("---"):
+                        parts_split = notes.split("---", 2)
+                        if len(parts_split) >= 3:
+                            notes = parts_split[2].strip()
                     stem = filename.replace(".md", "")
                     if notes:
                         parts.append(f"### {stem}\n{notes}")
