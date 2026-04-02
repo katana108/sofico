@@ -80,11 +80,9 @@ Never mention actions, commands, or system capabilities in your response. Never 
             response = self.client.messages.create(
                 model=self.model,
                 max_tokens=700,
-                tools=[{"type": "web_search_20250305", "name": "web_search", "max_uses": 2}],
                 system=full_system,
                 messages=messages,
             )
-            # Use the last text block — web search produces multiple blocks
             text_blocks = [b.text for b in response.content if hasattr(b, "text") and b.text]
             last_text = text_blocks[-1] if text_blocks else ""
             result = self._parse_sofi_response(last_text)

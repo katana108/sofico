@@ -75,16 +75,18 @@ class CurriculumHandler:
             return True
         return False
 
-    def start(self, user_id: str, subject: str, say):
-        """Begin clarification phase for a new curriculum request."""
-        profile = self.profile_service.load_profile(user_id)
-        name = profile.get("metadata", {}).get("learner_name", "")
+    def start(self, user_id: str, subject: str, say, opening: str = None):
+        """Begin clarification phase for a new curriculum request.
 
-        opening = (
-            f"A curriculum on *{subject}* — wonderful. "
-            f"Before I start researching, let me ask a couple of things so I can tailor this properly.\n\n"
-            f"What's your current level with {subject}? And what do you ultimately want to be able to do with it?"
-        )
+        If opening is provided (e.g. Sofi's acknowledgment from get_sofi_response),
+        use it directly to avoid sending two messages.
+        """
+        if not opening:
+            opening = (
+                f"A curriculum on *{subject}* — wonderful. "
+                f"Before I start researching, let me ask a couple of things so I can tailor this properly.\n\n"
+                f"What's your current level with {subject}? And what do you ultimately want to be able to do with it?"
+            )
 
         session = {
             "phase": "clarify",

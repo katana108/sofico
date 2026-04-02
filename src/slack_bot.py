@@ -224,7 +224,12 @@ class SofiSlackBot:
 
         logger.info(f"Sofi action: {action}")
 
-        if sofi_message:
+        # Actions that launch their own handler with an opening message:
+        # pass sofi_message to them as the opening so only ONE message is sent.
+        # For actions that don't generate their own opening (progress, upload),
+        # send sofi_message normally first.
+        HANDLER_OPENS = {"quiz", "explain", "customize", "curriculum"}
+        if sofi_message and action not in HANDLER_OPENS:
             memory_say(sofi_message)
 
         if action == "quiz":
@@ -239,11 +244,12 @@ class SofiSlackBot:
                 self.memory_service.end_session(user)
 
         elif action == "explain":
+            # explanation_handler generates its own substantive opening — skip sofi_message
             topic = params.get("topic")
             if topic:
                 self.explanation_handler.start(user, topic, memory_say)
             else:
-                memory_say("Which topic would you like me to walk you through?")
+                memory_say(sofi_message or "Which topic would you like me to walk you through?")
 
         elif action == "progress":
             if self.memory_service.is_weekly_report_due(user):
@@ -256,11 +262,13 @@ class SofiSlackBot:
             self.upload_handler.handle(event, memory_say)
 
         elif action == "customize":
-            self.onboarding_handler.start(user, memory_say, is_update=True)
+            # Pass sofi_message as the opening so the handler doesn't generate a second one
+            self.onboarding_handler.start(user, memory_say, is_update=True, opening=sofi_message)
 
         elif action == "curriculum":
             subject = params.get("subject") or text_stripped
-            self.curriculum_handler.start(user, subject, memory_say)
+            # Pass sofi_message as the opening so the handler doesn't generate a second one
+            self.curriculum_handler.start(user, subject, memory_say, opening=sofi_message)
 
     def _notify_curriculum_lesson_complete(self, user_id: str, say):
         """Tell the curriculum handler when a study session ends, in case it was a lesson."""

@@ -114,19 +114,24 @@ class OnboardingHandler:
             return True
         return False
 
-    def start(self, user_id: str, say, is_update: bool = False):
-        """Begin the onboarding conversation."""
-        learner_name = ""
-        if is_update:
-            existing_profile = self.profile_service.load_profile(user_id)
-            learner_name = existing_profile.get("metadata", {}).get("learner_name", "")
+    def start(self, user_id: str, say, is_update: bool = False, opening: str = None):
+        """Begin the onboarding conversation.
 
-        if self.response_service:
-            opening = self.response_service.generate_onboarding_opening(learner_name, is_update)
-        elif is_update:
-            opening = f"Let's update your learning preferences{', ' + learner_name if learner_name else ''}. What would you like to change?"
-        else:
-            opening = "Welcome! I'm Sofi, your learning companion. What's your name?"
+        If opening is provided (e.g. Sofi's acknowledgment from get_sofi_response),
+        use it directly instead of generating a new one — avoids sending two messages.
+        """
+        if not opening:
+            learner_name = ""
+            if is_update:
+                existing_profile = self.profile_service.load_profile(user_id)
+                learner_name = existing_profile.get("metadata", {}).get("learner_name", "")
+
+            if self.response_service:
+                opening = self.response_service.generate_onboarding_opening(learner_name, is_update)
+            elif is_update:
+                opening = f"Let's update your preferences{', ' + learner_name if learner_name else ''}. What would you like to change?"
+            else:
+                opening = "Welcome! I'm Sofi, your learning companion. What's your name?"
 
         session = {
             "history": [{"role": "assistant", "content": opening}],
