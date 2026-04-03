@@ -186,11 +186,20 @@ class OnboardingHandler:
 
         history.append({"role": "user", "content": text})
 
+        # Force-complete after 10 user turns — the LLM won't reliably self-terminate
+        user_turns = sum(1 for m in history if m.get("role") == "user")
+        if user_turns >= 10:
+            logger.info(f"Force-completing onboarding for {user_id} after {user_turns} turns")
+            fallback_profile = self._build_fallback_profile_data(session)
+            say("Got it — I have enough to work with. Let me save your profile now.")
+            self._save_and_confirm(user_id, fallback_profile, say)
+            return
+
         try:
             response = self.client.messages.create(
                 model=self.model,
                 max_tokens=400,
-                system=ONBOARDING_SYSTEM_PROMPT,
+                system=self._build_system_prompt(history),
                 messages=history,
             )
             reply = response.content[0].text.strip()
@@ -214,9 +223,9 @@ class OnboardingHandler:
                 self._save_state(user_id)
         else:
             history.append({"role": "assistant", "content": reply})
-            # Only keep last 20 messages to avoid huge stored state
-            if len(history) > 20:
-                session["history"] = history[-20:]
+            # Keep last 40 messages — enough to preserve early context (e.g. topic lists)
+            if len(history) > 40:
+                session["history"] = history[-40:]
             self._save_state(user_id)
             if self._is_stuck(session):
                 say(
@@ -228,6 +237,46 @@ class OnboardingHandler:
                 say(reply)
 
     # ── Internal helpers ──────────────────────────────────────────────────────
+
+    def _build_system_prompt(self, history: list) -> str:
+        """Build the system prompt, injecting any facts already established in history."""
+        known = []
+
+        # Extract name: look for Sofi addressing the user by name in assistant turns
+        for msg in history:
+            if msg.get("role") != "assistant":
+                continue
+            content = msg.get("content", "")
+            # Pattern: "Right, <Name>" / "Got it, <Name>" / "Sorry, <Name>" etc.
+            m = re.search(
+                r"(?:right|sorry|got it|okay|perfect|hi|hello|nice to meet you)[,!]?\s+([A-Z][a-z]{1,20})\b",
+                content, re.IGNORECASE
+            )
+            if m:
+                known.append(f"Learner's name is {m.group(1).strip()}")
+                break
+
+        # Extract name from user turns too ("my name is X", "call me X", "i'm X")
+        if not known:
+            for msg in history:
+                if msg.get("role") != "user":
+                    continue
+                m = re.search(
+                    r"\b(?:my name is|i(?:'m| am)|call me)\s+([A-Za-z][a-zA-Z'\-]{1,20})",
+                    msg.get("content", ""), re.IGNORECASE
+                )
+                if m:
+                    known.append(f"Learner's name is {m.group(1).strip().title()}")
+                    break
+
+        if not known:
+            return ONBOARDING_SYSTEM_PROMPT
+
+        facts_block = (
+            "\n\nALREADY ESTABLISHED — do NOT ask for these again:\n"
+            + "\n".join(f"- {f}" for f in known)
+        )
+        return ONBOARDING_SYSTEM_PROMPT + facts_block
 
     def _save_state(self, user_id: str):
         try:
