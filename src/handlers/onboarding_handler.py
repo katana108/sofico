@@ -190,9 +190,9 @@ class OnboardingHandler:
         user_turns = sum(1 for m in history if m.get("role") == "user")
         if user_turns >= 10:
             logger.info(f"Force-completing onboarding for {user_id} after {user_turns} turns")
-            fallback_profile = self._build_fallback_profile_data(session)
+            profile_data = self._extract_profile_from_history(history)
             say("Got it — I have enough to work with. Let me save your profile now.")
-            self._save_and_confirm(user_id, fallback_profile, say)
+            self._save_and_confirm(user_id, profile_data, say)
             return
 
         try:
@@ -308,6 +308,51 @@ class OnboardingHandler:
         """Return True when onboarding has gone on long enough to warrant an escape hatch."""
         user_turns = sum(1 for item in session.get("history", []) if item.get("role") == "user")
         return user_turns >= 6
+
+    def _extract_profile_from_history(self, history: list) -> dict:
+        """Use a dedicated LLM call to extract the full profile from the conversation.
+
+        Separates extraction from conversation so the LLM can read everything said
+        and produce accurate values rather than relying on the fallback defaults.
+        Falls back to _build_fallback_profile_data if the LLM call fails.
+        """
+        extraction_prompt = (
+            "You are a profile extractor. Read the onboarding conversation below and "
+            "return a single JSON object with EXACTLY these keys (use defaults if unclear):\n"
+            '{"name":"...","persona_description":"2-4 sentences describing ideal teaching voice",'
+            '"archetype":"sophia|sensei|grandmother|research-mentor",'
+            '"motivation":"curiosity|achievement|play|social",'
+            '"error_sensitivity":"low|medium|high",'
+            '"background":"what the learner already knows",'
+            '"explanation_style":"narrative|logical-steps|examples-first",'
+            '"metaphors":["natural-processes|ancient-wisdom|technology|human-experience|scientific"],'
+            '"verbosity":"concise|balanced|chatty",'
+            '"proactivity":"low|medium|high",'
+            '"theatricality":"subtle|expressive|vivid",'
+            '"humor_style":"none|light|playful",'
+            '"customization_mode":"quick|advanced"}\n\n'
+            "Defaults if not mentioned: archetype=sophia, motivation=curiosity, "
+            "error_sensitivity=medium, explanation_style=narrative, metaphors=[human-experience], "
+            "verbosity=concise, proactivity=medium, theatricality=subtle, humor_style=light, "
+            "customization_mode=quick.\n\n"
+            "Return ONLY the JSON object, nothing else."
+        )
+        try:
+            response = self.client.messages.create(
+                model=self.model,
+                max_tokens=600,
+                system=extraction_prompt,
+                messages=history,
+            )
+            raw = response.content[0].text.strip()
+            profile_data = self._extract_json_value(raw)
+            if profile_data and isinstance(profile_data, dict) and "name" in profile_data:
+                logger.info(f"Extracted profile via LLM for force-complete: {list(profile_data.keys())}")
+                return profile_data
+        except Exception as e:
+            logger.warning(f"Profile extraction LLM call failed: {e}")
+
+        return self._build_fallback_profile_data({"history": history})
 
     def _build_fallback_profile_data(self, session: Dict[str, Any]) -> dict:
         """Infer a minimal profile from the conversation so the learner can escape a loop."""
