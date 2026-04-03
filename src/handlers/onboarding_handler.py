@@ -239,16 +239,19 @@ class OnboardingHandler:
     # ── Internal helpers ──────────────────────────────────────────────────────
 
     def _build_system_prompt(self, history: list) -> str:
-        """Build system prompt, prepending known facts so the LLM can't re-ask for them."""
+        """Build system prompt, marking already-known goals as complete inside the goals list."""
         name = self._extract_name_from_history(history)
         if not name:
             return ONBOARDING_SYSTEM_PROMPT
 
-        facts_block = (
-            f"CRITICAL RULE: The learner's name is **{name}**. "
-            f"You already know this — do NOT ask for their name again under any circumstances.\n\n"
+        # Replace the name goal line with a completed marker so the LLM sees it as done
+        # and skips asking for it. Modifying inside the goals list is more reliable than
+        # a prefix rule, because the LLM follows the numbered list closely.
+        return ONBOARDING_SYSTEM_PROMPT.replace(
+            "1. Their **name**",
+            f"1. Their **name** — ✓ COMPLETE: the learner's name is {name}. Do NOT ask for it again.",
+            1
         )
-        return facts_block + ONBOARDING_SYSTEM_PROMPT
 
     def _extract_name_from_history(self, history: list) -> str:
         """Return the learner's name if it has been established in the conversation.
