@@ -82,6 +82,10 @@ class ConversationMemoryService:
             for m in self._buffers.get(user_id, [])
         ]
 
+    def add_system_note(self, user_id: str, content: str):
+        """Persist a short internal breadcrumb in the conversation buffer."""
+        self.add_message(user_id, "assistant", f"[system-note] {content}")
+
     def check_timeout(self, user_id: str) -> bool:
         """
         If last activity was >2 hours ago, end the session silently.

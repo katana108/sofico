@@ -6,6 +6,7 @@ Handles Slack connections and routes messages to handlers
 import os
 import logging
 import time
+from datetime import datetime, timedelta
 from slack_bolt import App
 from slack_bolt.adapter.socket_mode import SocketModeHandler
 
@@ -21,6 +22,8 @@ from services.profile_service import ProfileService
 from services.conversation_memory_service import ConversationMemoryService
 
 logger = logging.getLogger(__name__)
+
+RECENT_TASK_MAX_AGE_MINUTES = 30
 
 
 class SofiSlackBot:
@@ -171,23 +174,26 @@ class SofiSlackBot:
         # Check onboarding BEFORE timeout — timeout generates a 6-second API call
         # which causes a noticeable delay and makes users re-send messages.
         if self.onboarding_handler.is_active(user):
-            self.memory_service.add_message(user, "user", text_stripped)
-            if text_stripped in ["skip setup", "skip", "skip onboarding"]:
-                del self.onboarding_handler.active_onboardings[user]
-                self.data_service.clear_onboarding_state(user)
-                memory_say("No problem! Say *quiz me* whenever you're ready.")
+            if self._should_bypass_update_onboarding(user, text_stripped):
+                self.onboarding_handler.clear(user)
+            else:
+                self.memory_service.add_message(user, "user", text_stripped)
+                if text_stripped in ["skip setup", "skip", "skip onboarding"]:
+                    self.onboarding_handler.clear(user)
+                    memory_say("No problem! Say *quiz me* whenever you're ready.")
+                    return
+                self.onboarding_handler.handle(event, memory_say)
                 return
-            self.onboarding_handler.handle(event, memory_say)
-            return
 
         # ── Memory: check timeout, add to buffer ─────────────────────────────
         timed_out = self.memory_service.check_timeout(user)
         if timed_out:
             self._temporary_preference_overrides.pop(user, None)
+            self._clear_recent_task_state(user)
         self.memory_service.add_message(user, "user", text_stripped)
 
-        # ── AUTO-ONBOARD: Brand new user ──────────────────────────────────────
-        if self._is_new_user(user):
+        # ── AUTO-ONBOARD: Brand new user, but don't block explicit task requests ─────────
+        if self._should_auto_onboard(user, text_stripped):
             self.onboarding_handler.start(user, memory_say)
             return
 
@@ -240,6 +246,12 @@ class SofiSlackBot:
             self._start_preference_update(user, preference_signal, memory_say)
             return
 
+        # ── RECENT TASK CONTINUATION ─────────────────────────────────────────
+        recent_task = self._load_recent_task_state(user)
+        if self._should_resume_recent_task(text_stripped, recent_task):
+            if self._resume_recent_task(user, recent_task, event, memory_say):
+                return
+
         # ── FOURTH: Sofi is the brain ─────────────────────────────────────────
         history = self.memory_service.get_history(user)
         available_topics = self.data_service.get_available_topics(user)
@@ -264,12 +276,20 @@ class SofiSlackBot:
         # pass sofi_message to them as the opening so only ONE message is sent.
         # For actions that don't generate their own opening (progress, upload),
         # send sofi_message normally first.
-        HANDLER_OPENS = {"quiz", "explain", "customize", "curriculum"}
+        HANDLER_OPENS = {"quiz", "explain", "customize", "curriculum", "progress", "upload"}
         if sofi_message and action not in HANDLER_OPENS:
             memory_say(sofi_message)
 
         if action == "quiz":
             topic = params.get("topic")
+            self._save_recent_task_state(
+                user,
+                {
+                    "kind": "quiz",
+                    "topic": topic or "",
+                    "updated_at": datetime.now().isoformat(),
+                }
+            )
             if topic:
                 event_copy = dict(event)
                 event_copy["text"] = f"quiz me on {topic}"
@@ -290,12 +310,21 @@ class SofiSlackBot:
         elif action == "explain":
             # explanation_handler generates its own substantive opening — skip sofi_message
             topic = params.get("topic")
+            self._save_recent_task_state(
+                user,
+                {
+                    "kind": "explain",
+                    "topic": topic or "",
+                    "updated_at": datetime.now().isoformat(),
+                }
+            )
             if topic:
                 self.explanation_handler.start(
                     user,
                     topic,
                     memory_say,
                     preference_overrides=self._temporary_preference_overrides.get(user),
+                    from_curriculum=self.curriculum_handler.is_active(user),
                 )
             else:
                 memory_say(sofi_message or "Which topic would you like me to walk you through?")
@@ -312,12 +341,206 @@ class SofiSlackBot:
 
         elif action == "customize":
             # Pass sofi_message as the opening so the handler doesn't generate a second one
+            self._save_recent_task_state(
+                user,
+                {
+                    "kind": "customize",
+                    "updated_at": datetime.now().isoformat(),
+                }
+            )
             self.onboarding_handler.start(user, memory_say, is_update=True, opening=sofi_message)
 
         elif action == "curriculum":
-            subject = params.get("subject") or text_stripped
-            # Pass sofi_message as the opening so the handler doesn't generate a second one
-            self.curriculum_handler.start(user, subject, memory_say, opening=sofi_message)
+            subject = (params.get("subject") or "").strip()
+            if not subject:
+                memory_say(sofi_message or "What subject do you want to build a study plan for?")
+            else:
+                self._save_recent_task_state(
+                    user,
+                    {
+                        "kind": "curriculum",
+                        "subject": subject,
+                        "updated_at": datetime.now().isoformat(),
+                    }
+                )
+                # Pass sofi_message as the opening so the handler doesn't generate a second one
+                self.curriculum_handler.start(user, subject, memory_say, opening=sofi_message)
+
+        # Passively capture name from conversation if profile has none yet
+        self._capture_name_if_missing(user)
+
+    def _capture_name_if_missing(self, user_id: str):
+        """Save a minimal profile if no name is known yet — lets the brain address the user."""
+        try:
+            profile = self.profile_service.load_profile(user_id)
+            if profile.get("metadata", {}).get("learner_name"):
+                return  # already have a name
+            history = self.memory_service.get_history(user_id)
+            # Convert memory history format to the format _extract_name_from_history expects
+            msgs = [{"role": m.get("role", "user"), "content": m.get("content", "")} for m in history]
+            name = self.onboarding_handler._extract_name_from_history(msgs)
+            if not name:
+                return
+            from datetime import date
+            minimal_profile = {
+                "metadata": {
+                    "learner_name": name,
+                    "created": date.today().isoformat(),
+                    "last_updated": date.today().isoformat(),
+                },
+                "character": {"archetype": "sophia", "persona_description": None},
+                "learning_level": {"general": "intermediate"},
+                "motivations": {"primary": "curiosity"},
+                "sensitivity": {"error_sensitivity": "medium"},
+                "feedback_preferences": {
+                    "style": "analytical-encouraging", "criticism_directness": "medium",
+                    "tone": "formal-warm", "detail_level": "medium", "use_emojis": False,
+                },
+                "interests": {"background_knowledge": []},
+                "explanation_preferences": {"chunk_size": "medium", "style": "narrative"},
+                "communication": {
+                    "verbosity": "concise", "theatricality": "subtle", "humor_style": "light",
+                    "metaphor_preferences": {"preferred": ["human-experience"], "avoid": []},
+                    "explanation_depth": "moderate",
+                },
+                "interaction_preferences": {
+                    "proactivity": "medium", "customization_mode": "quick",
+                    "preference_update_style": "confirm-before-saving",
+                },
+                "session_preferences": {"preferred_session_size": 15, "interleaving_enabled": True},
+            }
+            self.data_service.save_profile(user_id, minimal_profile)
+            self.profile_service.invalidate_cache(user_id)
+            logger.info(f"Saved minimal profile for {user_id} with name={name}")
+        except Exception as e:
+            logger.warning(f"Could not save minimal profile for {user_id}: {e}")
+
+    def _save_recent_task_state(self, user_id: str, state: dict):
+        """Persist a small explicit record of the most recent high-level task."""
+        self.memory_service.add_system_note(
+            user_id,
+            " ".join(f"{key}={value}" for key, value in state.items() if value)
+        )
+        if hasattr(self.data_service, "save_recent_task_state"):
+            try:
+                self.data_service.save_recent_task_state(user_id, state)
+            except Exception as e:
+                logger.warning(f"Could not persist recent task state for {user_id}: {e}")
+
+    def _load_recent_task_state(self, user_id: str) -> dict:
+        """Load recent task state if present and still fresh enough to matter."""
+        if not hasattr(self.data_service, "load_recent_task_state"):
+            return {}
+        try:
+            state = self.data_service.load_recent_task_state(user_id) or {}
+        except Exception as e:
+            logger.warning(f"Could not load recent task state for {user_id}: {e}")
+            return {}
+
+        updated_at = state.get("updated_at")
+        if not updated_at:
+            return state
+        try:
+            ts = datetime.fromisoformat(updated_at)
+            if datetime.now() - ts > timedelta(minutes=RECENT_TASK_MAX_AGE_MINUTES):
+                self._clear_recent_task_state(user_id)
+                return {}
+        except ValueError:
+            logger.warning(f"Invalid recent task timestamp for {user_id}: {updated_at}")
+            self._clear_recent_task_state(user_id)
+            return {}
+        return state
+
+    def _clear_recent_task_state(self, user_id: str):
+        """Clear recent task state from persistence if supported."""
+        if hasattr(self.data_service, "clear_recent_task_state"):
+            try:
+                self.data_service.clear_recent_task_state(user_id)
+            except Exception as e:
+                logger.warning(f"Could not clear recent task state for {user_id}: {e}")
+
+    def _should_resume_recent_task(self, text: str, recent_task: dict) -> bool:
+        """Detect vague follow-ups that should resume a recent high-level task."""
+        if not recent_task:
+            return False
+        return text.lower().strip() in {"continue", "go on", "keep going", "carry on"}
+
+    def _resume_recent_task(self, user_id: str, recent_task: dict, event: dict, say) -> bool:
+        """Resume a recent high-level task deterministically."""
+        kind = recent_task.get("kind")
+        if kind == "curriculum":
+            subject = recent_task.get("subject", "").strip()
+            if subject and not self.curriculum_handler.is_active(user_id):
+                self.curriculum_handler.start(user_id, subject, say)
+                return True
+        if kind == "explain":
+            topic = recent_task.get("topic", "").strip()
+            if topic and not self.explanation_handler.is_active(user_id):
+                self.explanation_handler.start(
+                    user_id,
+                    topic,
+                    say,
+                    preference_overrides=self._temporary_preference_overrides.get(user_id),
+                )
+                return True
+        if kind == "quiz":
+            topic = recent_task.get("topic", "").strip()
+            event_copy = dict(event)
+            if topic:
+                event_copy["text"] = f"quiz me on {topic}"
+            self.study_handler.handle(
+                event_copy,
+                say,
+                preference_overrides=self._temporary_preference_overrides.get(user_id),
+            )
+            return True
+        return False
+
+    def _should_auto_onboard(self, user_id: str, text: str) -> bool:
+        """Only auto-start onboarding for new users when they are not already asking for a concrete task."""
+        if not self._is_new_user(user_id):
+            return False
+
+        normalized = text.lower().strip()
+        task_phrases = (
+            "quiz", "explain", "study", "lesson", "curriculum", "plan", "teach",
+            "process this", "upload", "review", "course", "flashcards", "anki",
+        )
+        greeting_phrases = {
+            "hi", "hello", "hey", "good morning", "good afternoon", "good evening",
+            "start", "help", "yo",
+        }
+
+        if any(phrase in normalized for phrase in task_phrases):
+            return False
+        return normalized in greeting_phrases or len(normalized.split()) <= 3
+
+    def _should_bypass_update_onboarding(self, user_id: str, text: str) -> bool:
+        """Let task requests escape a stale profile-update flow instead of being trapped inside it."""
+        session = self.onboarding_handler.active_onboardings.get(user_id, {})
+        if not session.get("is_update"):
+            return False
+
+        profile = self.profile_service.load_profile(user_id)
+        if not profile.get("metadata", {}).get("learner_name"):
+            return False
+
+        normalized = text.lower().strip()
+        task_phrases = (
+            "first lesson", "start lesson", "start creating lessons", "create lessons",
+            "course info", "study plan", "curriculum", "teach me", "teach this",
+            "give me the lesson", "continue lesson", "continue", "quiz me", "explain it",
+            "walk me through", "start learning", "let's learn",
+        )
+        customization_phrases = (
+            "customize", "change your style", "change how you teach", "update preferences",
+            "less wordy", "more concise", "more chatty", "less intense", "more playful",
+            "be gentler", "be more direct", "feedback style", "teaching style",
+        )
+
+        if any(phrase in normalized for phrase in customization_phrases):
+            return False
+        return any(phrase in normalized for phrase in task_phrases)
 
     def _notify_curriculum_lesson_complete(self, user_id: str, say):
         """Tell the curriculum handler when a study session ends, in case it was a lesson."""
@@ -463,6 +686,7 @@ class SofiSlackBot:
                     topic,
                     say,
                     preference_overrides=self._temporary_preference_overrides.get(user_id),
+                    from_curriculum=self.curriculum_handler.is_active(user_id),
                 )
             else:
                 say("Tell me what you'd like me to walk you through.")

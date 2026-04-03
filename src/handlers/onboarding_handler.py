@@ -11,12 +11,14 @@ import json
 import logging
 import os
 import re
-from datetime import date
+from datetime import date, datetime, timedelta
 from typing import Dict, Any
 
 import anthropic
 
 logger = logging.getLogger(__name__)
+
+ONBOARDING_STATE_MAX_AGE_HOURS = 2
 
 ONBOARDING_SYSTEM_PROMPT = """You are Sofi, a warm and curious learning companion. You are meeting a learner and want to understand how to teach them best.
 
@@ -125,10 +127,16 @@ class OnboardingHandler:
 
     def is_active(self, user_id: str) -> bool:
         if user_id in self.active_onboardings:
+            if self._is_state_stale(user_id, self.active_onboardings[user_id]):
+                self.clear(user_id)
+                return False
             return True
         # Recover state after bot restart
         state = self.data_service.load_onboarding_state(user_id)
         if state and state.get("history"):
+            if self._is_state_stale(user_id, state):
+                self.clear(user_id)
+                return False
             self.active_onboardings[user_id] = state
             return True
         return False
@@ -155,6 +163,8 @@ class OnboardingHandler:
         session = {
             "history": [{"role": "assistant", "content": opening}],
             "is_update": is_update,
+            "started_at": datetime.now().isoformat(),
+            "updated_at": datetime.now().isoformat(),
         }
         self.active_onboardings[user_id] = session
         self._save_state(user_id)
@@ -199,7 +209,11 @@ class OnboardingHandler:
             response = self.client.messages.create(
                 model=self.model,
                 max_tokens=400,
-                system=self._build_system_prompt(history),
+                system=self._build_system_prompt(
+                    history,
+                    user_id=user_id,
+                    is_update=session.get("is_update", False),
+                ),
                 messages=history,
             )
             reply = response.content[0].text.strip()
@@ -238,16 +252,28 @@ class OnboardingHandler:
 
     # ── Internal helpers ──────────────────────────────────────────────────────
 
-    def _build_system_prompt(self, history: list) -> str:
+    def _build_system_prompt(self, history: list, user_id: str = "", is_update: bool = False) -> str:
         """Build system prompt, marking already-known goals as complete inside the goals list."""
-        name = self._extract_name_from_history(history)
+        prompt = ONBOARDING_SYSTEM_PROMPT
+        existing_name = ""
+        if is_update and user_id:
+            profile = self.profile_service.load_profile(user_id)
+            existing_name = profile.get("metadata", {}).get("learner_name", "")
+            if existing_name:
+                prompt += (
+                    f"\n\nThis is an UPDATE to an existing learner profile, not a first meeting. "
+                    f"The learner is already known as {existing_name}. Do not ask for their name again unless "
+                    f"they explicitly say they want to change it. Focus on what they want to adjust."
+                )
+
+        name = self._extract_name_from_history(history) or existing_name
         if not name:
-            return ONBOARDING_SYSTEM_PROMPT
+            return prompt
 
         # Replace the name goal line with a completed marker so the LLM sees it as done
         # and skips asking for it. Modifying inside the goals list is more reliable than
         # a prefix rule, because the LLM follows the numbered list closely.
-        return ONBOARDING_SYSTEM_PROMPT.replace(
+        return prompt.replace(
             "1. Their **name**",
             f"1. Their **name** — ✓ COMPLETE: the learner's name is {name}. Do NOT ask for it again.",
             1
@@ -294,15 +320,41 @@ class OnboardingHandler:
 
     def _save_state(self, user_id: str):
         try:
+            if user_id in self.active_onboardings:
+                self.active_onboardings[user_id]["updated_at"] = datetime.now().isoformat()
             self.data_service.save_onboarding_state(user_id, self.active_onboardings[user_id])
         except Exception as e:
             logger.warning(f"Could not persist onboarding state for {user_id}: {e}")
 
     def _cancel_onboarding(self, user_id: str, say):
         """Exit onboarding cleanly if the learner wants out."""
+        self.clear(user_id)
+        say("Okay. I’ll leave setup here. We can come back to it whenever you want.")
+
+    def clear(self, user_id: str):
+        """Drop onboarding state from memory and persistence."""
         self.active_onboardings.pop(user_id, None)
         self.data_service.clear_onboarding_state(user_id)
-        say("Okay. I’ll leave setup here. We can come back to it whenever you want.")
+
+    def _is_state_stale(self, user_id: str, session: Dict[str, Any]) -> bool:
+        """Avoid resurrecting old onboarding/update sessions forever."""
+        updated_at = session.get("updated_at") or session.get("started_at")
+        if updated_at:
+            try:
+                ts = datetime.fromisoformat(updated_at)
+                if datetime.now() - ts > timedelta(hours=ONBOARDING_STATE_MAX_AGE_HOURS):
+                    logger.info(f"Onboarding state for {user_id} expired due to age")
+                    return True
+            except ValueError:
+                logger.warning(f"Invalid onboarding timestamp for {user_id}: {updated_at}")
+
+        # Backward-compatible cleanup for old saved update sessions with no timestamp.
+        if session.get("is_update"):
+            profile = self.profile_service.load_profile(user_id)
+            if profile.get("metadata", {}).get("learner_name") and not updated_at:
+                logger.info(f"Clearing legacy update-onboarding state for {user_id}")
+                return True
+        return False
 
     def _is_stuck(self, session: Dict[str, Any]) -> bool:
         """Return True when onboarding has gone on long enough to warrant an escape hatch."""
@@ -424,7 +476,12 @@ class OnboardingHandler:
 
     def _save_and_confirm(self, user_id: str, profile_data: dict, say):
         """Build and save the profile, then send confirmation in archetype voice."""
-        name = profile_data.get("name", "Learner")
+        session = self.active_onboardings.get(user_id, {})
+        is_update = session.get("is_update", False)
+        existing_profile = self.profile_service.load_profile(user_id) if is_update else {}
+        existing_name = existing_profile.get("metadata", {}).get("learner_name", "")
+
+        name = existing_name or profile_data.get("name", "Learner")
         archetype = profile_data.get("archetype", "sophia")
         persona_description = profile_data.get("persona_description") or None
         motivation = profile_data.get("motivation", "curiosity")
@@ -454,10 +511,17 @@ class OnboardingHandler:
 
         error_prefs = ERROR_STYLE_MAP.get(error_sensitivity, ERROR_STYLE_MAP["medium"])
 
+        created_date = existing_profile.get("metadata", {}).get("created", date.today().isoformat())
+        learning_level = existing_profile.get("learning_level", {}).get("general", "intermediate")
+        session_preferences = existing_profile.get("session_preferences", {
+            "preferred_session_size": 15,
+            "interleaving_enabled": True,
+        })
+
         profile = {
             "metadata": {
                 "learner_name": name,
-                "created": date.today().isoformat(),
+                "created": created_date,
                 "last_updated": date.today().isoformat(),
             },
             "character": {
@@ -465,7 +529,7 @@ class OnboardingHandler:
                 "persona_description": persona_description,
             },
             "learning_level": {
-                "general": "intermediate",
+                "general": learning_level,
             },
             "motivations": {
                 "primary": motivation,
@@ -503,8 +567,8 @@ class OnboardingHandler:
                 "preference_update_style": "confirm-before-saving",
             },
             "session_preferences": {
-                "preferred_session_size": 15,
-                "interleaving_enabled": True,
+                "preferred_session_size": session_preferences.get("preferred_session_size", 15),
+                "interleaving_enabled": session_preferences.get("interleaving_enabled", True),
             },
         }
 

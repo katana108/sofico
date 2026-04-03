@@ -44,6 +44,7 @@ class ExplanationHandler:
         topic: str,
         say,
         preference_overrides: Optional[Dict[str, Any]] = None,
+        from_curriculum: bool = False,
     ):
         """Start an explanation session for a topic."""
         available = self.data_service.get_available_topics(user_id)
@@ -69,6 +70,7 @@ class ExplanationHandler:
             "started_at": date.today().isoformat(),
             "profile": profile,
             "preference_overrides": preference_overrides or {},
+            "from_curriculum": from_curriculum,
         }
 
         opening = self._get_explanation_response(
@@ -108,7 +110,7 @@ class ExplanationHandler:
 
         if action == "end":
             topic = session["topic"]
-            self._save_notes(user_id, say)
+            self._save_notes(user_id, say, include_quiz_prompt=not session.get("from_curriculum", False))
             del self.active_explanations[user_id]
             return {"action": "end", "topic": topic}
 
@@ -277,7 +279,7 @@ action options:
         except json.JSONDecodeError:
             return {"message": display_text or text, "action": None}
 
-    def _save_notes(self, user_id: str, say):
+    def _save_notes(self, user_id: str, say, include_quiz_prompt: bool = True):
         """Generate and save a study guide from the explanation session."""
         session = self.active_explanations.get(user_id)
         if not session:
@@ -314,4 +316,5 @@ action options:
         except Exception as e:
             logger.error(f"Error generating explanation notes: {e}")
 
-        say(f"\n---\nWant to quiz yourself on *{topic}*? Say `quiz me on {topic}`.")
+        if include_quiz_prompt:
+            say(f"\n---\nWant to quiz yourself on *{topic}*? Say `quiz me on {topic}`.")

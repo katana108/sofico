@@ -520,6 +520,39 @@ average_score: {avg_score:.2f}
         except Exception:
             pass
 
+    def save_recent_task_state(self, user_id: str, state: dict):
+        """Save lightweight recent conversational task state to GitLab."""
+        try:
+            project = self.gl.projects.get(self.base_project)
+            learner_path = f"{self.learners_path}/{self._user_folder(user_id)}"
+            content = yaml.dump(state, default_flow_style=False, allow_unicode=True)
+            self._write_file(project, f"{learner_path}/recent_task_state.yaml", content)
+        except Exception as e:
+            logger.warning(f"Could not save recent task state for {user_id}: {e}")
+
+    def load_recent_task_state(self, user_id: str) -> dict:
+        """Load lightweight recent conversational task state from GitLab."""
+        try:
+            project = self.gl.projects.get(self.base_project)
+            learner_path = f"{self.learners_path}/{self._user_folder(user_id)}"
+            content = self._read_file(project, f"{learner_path}/recent_task_state.yaml")
+            return yaml.safe_load(content) or {}
+        except Exception:
+            return {}
+
+    def clear_recent_task_state(self, user_id: str):
+        """Delete recent conversational task state from GitLab."""
+        try:
+            project = self.gl.projects.get(self.base_project)
+            learner_path = f"{self.learners_path}/{self._user_folder(user_id)}"
+            project.files.delete(
+                file_path=f"{learner_path}/recent_task_state.yaml",
+                branch=self.branch,
+                commit_message="Clear recent task state"
+            )
+        except Exception:
+            pass
+
     def save_conversation(self, user_id: str, messages: list):
         """Persist conversation buffer to GitLab."""
         try:

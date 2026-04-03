@@ -72,7 +72,12 @@ The "action" field is a signal to the backend system. Set it only when the learn
 - "curriculum" — they want to build a full structured course on a new subject (params: {{"subject": "what they want to learn"}})
 {topics_block}For everything else — greetings, questions, chat, identity, opinions, feelings — action is null. Just respond as yourself.
 
-Never mention actions, commands, or system capabilities in your response. Never suggest what the learner should type. Respond as a person, not a service menu."""
+Never mention actions, commands, or system capabilities in your response. Never suggest what the learner should type. Respond as a person, not a service menu.
+
+You do have access to the recent conversation history supplied to you, plus any learner profile and memory context included in the system prompt.
+Never claim that you have no memory, that every conversation starts fresh, or that you cannot see earlier messages in this chat.
+If there is tension between older setup chatter and the learner's latest request, follow the latest request.
+If the recent history contains a line like [system-note] latest_intent=..., treat it as a reliable breadcrumb about what the learner was trying to do most recently."""
 
         full_system = system_prompt + "\n\n" + capabilities.strip()
 
@@ -90,6 +95,7 @@ Never mention actions, commands, or system capabilities in your response. Never 
             text_blocks = [b.text for b in response.content if hasattr(b, "text") and b.text]
             last_text = text_blocks[-1] if text_blocks else ""
             result = self._parse_sofi_response(last_text)
+            result = self._sanitize_action_result(result, message, available_topics or [])
             logger.info(f"Sofi response for '{message[:50]}': action={result.get('action')}")
             return result
 
@@ -132,6 +138,89 @@ Never mention actions, commands, or system capabilities in your response. Never 
 
         logger.warning(f"Could not parse Sofi JSON response. Raw: {text[:200]}")
         return {"message": text, "action": None, "params": {}}
+
+    def _sanitize_action_result(self, result: dict, message: str, available_topics: List[str]) -> dict:
+        """Keep high-impact actions tied to the learner's latest explicit request."""
+        explicit = self._infer_explicit_action(message, available_topics)
+        if explicit:
+            result["action"] = explicit["action"]
+            result["params"] = explicit.get("params", {})
+            return result
+
+        # If the latest message was not an explicit tool request, suppress risky mode switches.
+        if result.get("action") in {"customize", "curriculum", "upload", "progress"}:
+            logger.info(
+                "Suppressing inferred action '%s' for non-explicit message '%s'",
+                result.get("action"),
+                message[:80],
+            )
+            result["action"] = None
+            result["params"] = {}
+        return result
+
+    def _infer_explicit_action(self, message: str, available_topics: List[str]) -> Optional[dict]:
+        """Deterministically recognize clear action requests from the latest user message."""
+        text = message.strip()
+        normalized = text.lower()
+
+        progress_patterns = (
+            "show progress", "my progress", "how am i doing", "my stats", "show stats",
+            "progress report",
+        )
+        if any(pattern in normalized for pattern in progress_patterns):
+            return {"action": "progress", "params": {}}
+
+        upload_patterns = (
+            "process this", "create a study doc", "create study doc", "process my notes",
+            "upload file", "upload notes",
+        )
+        if any(pattern in normalized for pattern in upload_patterns):
+            return {"action": "upload", "params": {}}
+
+        customize_patterns = (
+            "customize", "update preferences", "change your style", "change how you teach",
+            "teaching style", "feedback style", "learning preferences",
+        )
+        if any(pattern in normalized for pattern in customize_patterns):
+            return {"action": "customize", "params": {}}
+
+        quiz_match = re.search(r"\b(?:quiz me|test me|ask me questions)(?:\s+on\s+(.+))?$", normalized)
+        if quiz_match:
+            topic = quiz_match.group(1).strip(" .?!,") if quiz_match.group(1) else None
+            return {"action": "quiz", "params": {"topic": topic} if topic else {}}
+
+        explain_match = re.search(
+            r"\b(?:explain|walk me through|teach me about|teach me)\b(?:\s+(.+))?$",
+            normalized,
+        )
+        if explain_match:
+            topic = explain_match.group(1).strip(" .?!,") if explain_match.group(1) else None
+            if topic in {"it", "this", "that"}:
+                topic = None
+            return {"action": "explain", "params": {"topic": topic} if topic else {}}
+
+        curriculum_match = re.search(
+            r"\b(?:build|create|make|design|plan)\b.*\b(?:curriculum|study plan|course plan|learning plan|course)\b(?:\s+(?:for|on)\s+(.+))?$",
+            normalized,
+        )
+        if curriculum_match:
+            subject = curriculum_match.group(1).strip(" .?!,") if curriculum_match.group(1) else ""
+            return {"action": "curriculum", "params": {"subject": subject} if subject else {}}
+
+        learn_match = re.search(
+            r"\b(?:i want to learn|help me learn|teach me to learn|study plan for|curriculum for)\s+(.+)$",
+            normalized,
+        )
+        if learn_match:
+            subject = learn_match.group(1).strip(" .?!,")
+            if subject:
+                return {"action": "curriculum", "params": {"subject": subject}}
+
+        # A naked "continue" should not launch a new mode from stale context.
+        if normalized in {"continue", "go on", "keep going"}:
+            return None
+
+        return None
 
     # ── Study session ─────────────────────────────────────────────────────────
 
