@@ -185,6 +185,15 @@ class CurriculumHandler:
     def _handle_clarify(self, user_id: str, text: str, say):
         session = self.active_curricula[user_id]
         history = session["history"]
+
+        text_lower = text.strip().lower()
+        if text_lower in {"cancel curriculum", "stop curriculum", "cancel plan", "stop plan"}:
+            self._cancel_curriculum(user_id, say)
+            return
+        if self._is_stuck(session) and text_lower in {"continue", "keep going"}:
+            say("All right. We’ll keep shaping the plan together.")
+            return
+
         history.append({"role": "user", "content": text})
 
         try:
@@ -200,20 +209,19 @@ class CurriculumHandler:
             say("Something went wrong — please try again.")
             return
 
-        if "CURRICULUM_CLARIFIED:" in reply:
-            parts = reply.split("CURRICULUM_CLARIFIED:", 1)
-            conversational = parts[0].strip()
+        parsed = self._extract_marker_json(reply, "CURRICULUM_CLARIFIED")
+        if parsed:
+            conversational, clarifications = parsed
             if conversational:
                 say(conversational)
             try:
-                clarifications = json.loads(parts[1].strip())
                 session["clarifications"] = clarifications
                 history.append({"role": "assistant", "content": conversational or reply})
                 if len(history) > 20:
                     session["history"] = history[-20:]
                 self._save_state(user_id)
                 self._research_and_propose_plan(user_id, say)
-            except (json.JSONDecodeError, KeyError) as e:
+            except KeyError as e:
                 logger.error(f"Failed to parse clarifications for {user_id}: {e}")
                 history.append({"role": "assistant", "content": reply})
                 self._save_state(user_id)
@@ -223,7 +231,13 @@ class CurriculumHandler:
             if len(history) > 20:
                 session["history"] = history[-20:]
             self._save_state(user_id)
-            say(reply)
+            if self._is_stuck(session):
+                say(
+                    f"{reply}\n\n"
+                    f"_If this planning chat is getting stuck, you can say `cancel curriculum` to exit for now._"
+                )
+            else:
+                say(reply)
 
     def _research_and_propose_plan(self, user_id: str, say):
         """Research the subject and propose a lesson outline."""
@@ -274,12 +288,17 @@ class CurriculumHandler:
         session = self.active_curricula[user_id]
         outline = session["plan"]
         history = session["history"]
+
+        text_lower = text.lower().strip()
+        if text_lower in {"cancel curriculum", "stop curriculum", "cancel plan", "stop plan"}:
+            self._cancel_curriculum(user_id, say)
+            return
+
         history.append({"role": "user", "content": text})
 
         # Simple approval detection — let LLM interpret
         approval_words = {"yes", "looks good", "good", "perfect", "great", "ok", "okay",
                           "start", "let's go", "go ahead", "sounds good", "approved", "build it"}
-        text_lower = text.lower().strip()
 
         is_approved = any(w in text_lower for w in approval_words)
 
@@ -319,22 +338,27 @@ class CurriculumHandler:
             say("I had trouble with that — could you rephrase?")
             return
 
-        if "OUTLINE_APPROVED" in reply:
+        if self._has_marker(reply, "OUTLINE_APPROVED"):
             say(reply.split("OUTLINE_APPROVED")[0].strip() or "Great, let's build it!")
             self._execute_approved_plan(user_id, outline, say)
-        elif "OUTLINE_UPDATED:" in reply:
-            parts = reply.split("OUTLINE_UPDATED:", 1)
-            say(parts[0].strip())
-            try:
-                new_outline = json.loads(parts[1].strip())
-                session["plan"] = new_outline
-                self._save_state(user_id)
-            except json.JSONDecodeError:
-                pass
         else:
-            say(reply)
-            session["history"].append({"role": "assistant", "content": reply})
-            self._save_state(user_id)
+            parsed = self._extract_marker_json(reply, "OUTLINE_UPDATED")
+            if parsed:
+                conversational, new_outline = parsed
+                if conversational:
+                    say(conversational)
+                else:
+                    say("I’ve updated the outline.")
+                try:
+                    session["plan"] = new_outline
+                    self._save_state(user_id)
+                except Exception as e:
+                    logger.error(f"Could not save updated outline for {user_id}: {e}")
+                    say("I revised it, but had trouble saving the new outline. Could you ask again?")
+            else:
+                say(reply)
+                session["history"].append({"role": "assistant", "content": reply})
+                self._save_state(user_id)
 
     def _execute_approved_plan(self, user_id: str, outline: list, say):
         """Learner approved — save plan, build first two lessons."""
@@ -589,3 +613,50 @@ class CurriculumHandler:
             self.data_service.save_curriculum_state(user_id, state_to_save)
         except Exception as e:
             logger.warning(f"Could not save curriculum state for {user_id}: {e}")
+
+    def _cancel_curriculum(self, user_id: str, say):
+        """Exit an in-progress curriculum conversation cleanly."""
+        self.active_curricula.pop(user_id, None)
+        self.data_service.clear_curriculum_state(user_id)
+        say("Okay. I’ve stopped the curriculum flow for now. We can start fresh whenever you want.")
+
+    def _is_stuck(self, session: Dict[str, Any]) -> bool:
+        """Return True when the clarification chat has gone on long enough to need an escape hatch."""
+        user_turns = sum(1 for item in session.get("history", []) if item.get("role") == "user")
+        return user_turns >= 5
+
+    def _has_marker(self, text: str, marker: str) -> bool:
+        """Detect marker names even if the model wraps them in punctuation or code fences."""
+        return bool(re.search(rf"{re.escape(marker)}\b", text))
+
+    def _extract_marker_json(self, text: str, marker: str):
+        """Find marker anywhere in the response and decode the JSON payload after it."""
+        match = re.search(rf"{re.escape(marker)}\s*:\s*", text)
+        if not match:
+            return None
+
+        conversational = text[:match.start()].strip()
+        payload = text[match.end():].strip()
+        parsed = self._extract_json_value(payload)
+        if parsed is None:
+            logger.warning(f"Could not parse {marker} payload. Raw: {payload[:200]}")
+            return None
+        return conversational, parsed
+
+    def _extract_json_value(self, text: str):
+        """Decode the first JSON object or array found in arbitrary text."""
+        cleaned = text.strip()
+        if cleaned.startswith("```"):
+            cleaned = re.sub(r"^```[a-zA-Z0-9_-]*\s*", "", cleaned)
+            cleaned = re.sub(r"\s*```$", "", cleaned)
+
+        decoder = json.JSONDecoder()
+        for idx, char in enumerate(cleaned):
+            if char not in "{[":
+                continue
+            try:
+                value, _ = decoder.raw_decode(cleaned[idx:])
+                return value
+            except json.JSONDecodeError:
+                continue
+        return None

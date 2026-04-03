@@ -80,6 +80,8 @@ class SofiSlackBot:
 
         # Deduplication: track recently processed (user_id, ts) pairs
         self._recent_events: dict = {}
+        self._pending_preference_updates: dict = {}
+        self._temporary_preference_overrides: dict = {}
 
         # Register event handlers
         self._register_handlers()
@@ -169,7 +171,9 @@ class SofiSlackBot:
             return
 
         # ── Memory: check timeout, add to buffer ─────────────────────────────
-        self.memory_service.check_timeout(user)
+        timed_out = self.memory_service.check_timeout(user)
+        if timed_out:
+            self._temporary_preference_overrides.pop(user, None)
         self.memory_service.add_message(user, "user", text_stripped)
 
         # ── AUTO-ONBOARD: Brand new user ──────────────────────────────────────
@@ -191,18 +195,39 @@ class SofiSlackBot:
 
         # ── ACTIVE EXPLANATION SESSION ────────────────────────────────────────
         if self.explanation_handler.is_active(user):
-            post_action = self.explanation_handler.handle(user, text_stripped, memory_say)
+            post_action = self.explanation_handler.handle(
+                user,
+                text_stripped,
+                memory_say,
+                preference_overrides=self._temporary_preference_overrides.get(user),
+            )
             if post_action:
                 self._handle_post_action(post_action, event, user, memory_say)
             return
 
         # ── ACTIVE STUDY SESSION ──────────────────────────────────────────────
         if user in self.study_handler.active_sessions:
-            self.study_handler.handle(event, memory_say)
+            self.study_handler.handle(
+                event,
+                memory_say,
+                preference_overrides=self._temporary_preference_overrides.get(user),
+            )
             if user not in self.study_handler.active_sessions:
                 self.memory_service.end_session(user)
                 # Notify curriculum handler in case this was a curriculum lesson
                 self._notify_curriculum_lesson_complete(user, memory_say)
+            return
+
+        # ── PENDING PREFERENCE UPDATE ────────────────────────────────────────
+        # Only runs when no active session — won't interrupt a quiz or explanation.
+        if self._has_pending_preference_update(user):
+            self._handle_pending_preference_update(user, text_stripped, memory_say)
+            return
+
+        # ── LIVE PREFERENCE FEEDBACK ─────────────────────────────────────────
+        preference_signal = self._detect_preference_feedback(text_stripped)
+        if preference_signal:
+            self._start_preference_update(user, preference_signal, memory_say)
             return
 
         # ── FOURTH: Sofi is the brain ─────────────────────────────────────────
@@ -216,6 +241,7 @@ class SofiSlackBot:
             history=history,
             available_topics=available_topics,
             memory_context=memory_context,
+            preference_overrides=self._temporary_preference_overrides.get(user),
         )
 
         sofi_message = result.get("message", "")
@@ -237,9 +263,17 @@ class SofiSlackBot:
             if topic:
                 event_copy = dict(event)
                 event_copy["text"] = f"quiz me on {topic}"
-                self.study_handler.handle(event_copy, memory_say)
+                self.study_handler.handle(
+                    event_copy,
+                    memory_say,
+                    preference_overrides=self._temporary_preference_overrides.get(user),
+                )
             else:
-                self.study_handler.handle(event, memory_say)
+                self.study_handler.handle(
+                    event,
+                    memory_say,
+                    preference_overrides=self._temporary_preference_overrides.get(user),
+                )
             if user not in self.study_handler.active_sessions:
                 self.memory_service.end_session(user)
 
@@ -247,7 +281,12 @@ class SofiSlackBot:
             # explanation_handler generates its own substantive opening — skip sofi_message
             topic = params.get("topic")
             if topic:
-                self.explanation_handler.start(user, topic, memory_say)
+                self.explanation_handler.start(
+                    user,
+                    topic,
+                    memory_say,
+                    preference_overrides=self._temporary_preference_overrides.get(user),
+                )
             else:
                 memory_say(sofi_message or "Which topic would you like me to walk you through?")
 
@@ -279,6 +318,111 @@ class SofiSlackBot:
         except Exception as e:
             logger.warning(f"Curriculum lesson complete notification failed: {e}")
 
+    def _has_pending_preference_update(self, user_id: str) -> bool:
+        return user_id in self._pending_preference_updates
+
+    def _detect_preference_feedback(self, text: str):
+        """Detect simple live-tuning feedback from natural conversation."""
+        normalized = text.lower().strip()
+        signals = [
+            (("too wordy", "talking too much", "too long", "be shorter", "less wordy", "more concise", "be more concise"), "communication.verbosity", "concise", "be more concise"),
+            (("be more detailed", "be more chatty", "be chattier", "talk more like this"), "communication.verbosity", "chatty", "be more chatty"),
+            (("too intense", "less intense", "dial it down", "more calm", "be calmer"), "communication.theatricality", "subtle", "be less intense"),
+            (("more dramatic", "more theatrical", "lean into the persona", "more vivid"), "communication.theatricality", "vivid", "be more theatrical"),
+            (("less proactive", "stop suggesting things", "stop pushing", "don't suggest so much"), "interaction_preferences.proactivity", "low", "be less proactive"),
+            (("more proactive", "suggest more", "take more initiative"), "interaction_preferences.proactivity", "high", "be more proactive"),
+            (("less funny", "less humor", "stop joking", "too jokey"), "communication.humor_style", "none", "use less humor"),
+            (("more playful", "be more playful", "be funnier", "more humor"), "communication.humor_style", "playful", "be more playful"),
+        ]
+
+        for phrases, path, value, label in signals:
+            if any(phrase in normalized for phrase in phrases):
+                return {"path": path, "value": value, "label": label}
+        return None
+
+    def _start_preference_update(self, user_id: str, update: dict, say):
+        """Ask whether a detected preference change should be temporary or permanent."""
+        self._pending_preference_updates[user_id] = update
+        say(
+            f"I can do that and {update['label']}.\n\n"
+            f"Do you want that *just for now* or *from now on*?\n"
+            f"If you want, you can also just say *yes* and I'll save it as a lasting preference."
+        )
+
+    def _handle_pending_preference_update(self, user_id: str, text: str, say):
+        """Resolve temporary vs permanent preference updates."""
+        update = self._pending_preference_updates.get(user_id)
+        if not update:
+            return
+
+        normalized = text.lower().strip()
+        temporary_words = {"for now", "just for now", "temporarily", "temporary", "this session", "today only"}
+        permanent_words = {"from now on", "permanently", "permanent", "save it", "yes", "yeah", "yep", "please do"}
+        cancel_words = {"no", "cancel", "never mind", "nevermind", "don't change it", "leave it"}
+
+        if normalized in temporary_words:
+            self._apply_temporary_preference_update(user_id, update)
+            self._pending_preference_updates.pop(user_id, None)
+            say("Okay. I'll treat that as a temporary adjustment for this conversation.")
+            return
+
+        if normalized in permanent_words:
+            self._save_preference_update(user_id, update)
+            self._pending_preference_updates.pop(user_id, None)
+            say("Okay. I've saved that as part of how I should teach you going forward.")
+            return
+
+        if normalized in cancel_words:
+            self._pending_preference_updates.pop(user_id, None)
+            say("No problem. I won't change that preference.")
+            return
+
+        say("I still need to know whether you want that *just for now* or *from now on*.")
+
+    def _apply_temporary_preference_update(self, user_id: str, update: dict):
+        """Store a temporary preference override for this conversation."""
+        overrides = self._temporary_preference_overrides.setdefault(user_id, {})
+        self._set_nested_value(overrides, update["path"], update["value"])
+
+    def _save_preference_update(self, user_id: str, update: dict):
+        """Persist a preference update into the learner profile."""
+        profile = self.profile_service.load_profile(user_id)
+        if "metadata" not in profile:
+            profile["metadata"] = {}
+        profile["metadata"]["last_updated"] = time.strftime("%Y-%m-%d")
+        self._set_nested_value(profile, update["path"], update["value"])
+        self.data_service.save_profile(user_id, profile)
+        self.profile_service.invalidate_cache(user_id)
+
+        temp_overrides = self._temporary_preference_overrides.get(user_id)
+        if temp_overrides:
+            self._remove_nested_value(temp_overrides, update["path"])
+            if not temp_overrides:
+                self._temporary_preference_overrides.pop(user_id, None)
+
+    def _set_nested_value(self, data: dict, path: str, value):
+        """Set a dotted-path value inside a nested dict."""
+        parts = path.split(".")
+        target = data
+        for part in parts[:-1]:
+            target = target.setdefault(part, {})
+        target[parts[-1]] = value
+
+    def _remove_nested_value(self, data: dict, path: str):
+        """Remove a dotted-path value from a nested dict if present."""
+        parts = path.split(".")
+        target = data
+        parents = []
+        for part in parts[:-1]:
+            if part not in target or not isinstance(target[part], dict):
+                return
+            parents.append((target, part))
+            target = target[part]
+        target.pop(parts[-1], None)
+        for parent, key in reversed(parents):
+            if isinstance(parent.get(key), dict) and not parent[key]:
+                parent.pop(key, None)
+
     def _handle_post_action(self, post_action, event, user_id: str, say):
         """Handle action hand-offs returned from active handlers."""
         if isinstance(post_action, str):
@@ -295,12 +439,21 @@ class SofiSlackBot:
             event_copy = dict(event)
             if topic:
                 event_copy["text"] = f"quiz me on {topic}"
-            self.study_handler.handle(event_copy, say)
+            self.study_handler.handle(
+                event_copy,
+                say,
+                preference_overrides=self._temporary_preference_overrides.get(user_id),
+            )
             return
 
         if action == "explain":
             if topic:
-                self.explanation_handler.start(user_id, topic, say)
+                self.explanation_handler.start(
+                    user_id,
+                    topic,
+                    say,
+                    preference_overrides=self._temporary_preference_overrides.get(user_id),
+                )
             else:
                 say("Tell me what you'd like me to walk you through.")
             return

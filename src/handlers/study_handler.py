@@ -7,7 +7,7 @@ import json
 import logging
 from datetime import date
 from pathlib import Path
-from typing import List, Dict, Any
+from typing import List, Dict, Any, Optional
 import random
 
 
@@ -35,16 +35,16 @@ class StudyHandler:
             logger.warning(f"Could not load personality: {e}")
             return {"responses": {}}
 
-    def handle(self, event, say):
+    def handle(self, event, say, preference_overrides: Optional[Dict[str, Any]] = None):
         """Handle study request"""
         user = event.get("user")
         text = event.get("text", "").lower()
 
         # Check if user has an active session
         if user in self.active_sessions:
-            self._handle_message(user, text, say)
+            self._handle_message(user, text, say, preference_overrides=preference_overrides)
         else:
-            self._start_session(user, text, say)
+            self._start_session(user, text, say, preference_overrides=preference_overrides)
 
     def _extract_topic_filter(self, text: str) -> str:
         """Extract topic filter from user request like 'quiz me on portuguese'"""
@@ -84,7 +84,13 @@ class StudyHandler:
 
         return None
 
-    def _start_session(self, user: str, text: str, say):
+    def _start_session(
+        self,
+        user: str,
+        text: str,
+        say,
+        preference_overrides: Optional[Dict[str, Any]] = None,
+    ):
         """Start a new study session"""
         # Check for topic filter
         topic_filter = self._extract_topic_filter(text)
@@ -136,9 +142,18 @@ class StudyHandler:
                 profile = self.response_service.profile_service.load_profile(user)
                 archetype = profile.get("character", {}).get("archetype", "sophia")
                 persona_description = profile.get("character", {}).get("persona_description")
+                communication_style = self.response_service.profile_service.get_communication_style(user)
             except Exception:
                 archetype = "sophia"
                 persona_description = None
+                communication_style = {}
+
+            if preference_overrides:
+                communication_style = {
+                    **communication_style,
+                    **preference_overrides.get("communication", {}),
+                    **preference_overrides.get("interaction_preferences", {}),
+                }
 
             # Store session state
             self.active_sessions[user] = {
@@ -147,10 +162,15 @@ class StudyHandler:
                 "results": [],
                 "started_at": date.today().isoformat(),
                 "archetype": archetype,
+                "preference_overrides": preference_overrides or {},
+                "communication_style": communication_style,
             }
 
             start_msg = self.response_service.generate_session_opening(
-                topics_str, archetype, persona_description=persona_description
+                topics_str,
+                archetype,
+                persona_description=persona_description,
+                communication_style=communication_style,
             )
 
             say(
@@ -197,11 +217,19 @@ class StudyHandler:
         total = len(questions)
         say(f"_{idx + 1}/{total}_ — *{q['topic']}*\n\n{q['text']}")
 
-    def _handle_message(self, user: str, message: str, say):
+    def _handle_message(
+        self,
+        user: str,
+        message: str,
+        say,
+        preference_overrides: Optional[Dict[str, Any]] = None,
+    ):
         """Handle any user message during a session using unified LLM service"""
         session = self.active_sessions.get(user)
         if not session:
             return
+
+        session["preference_overrides"] = preference_overrides or {}
 
         # Check for self-assessment (user rating their own answer 0-5)
         message_stripped = message.strip().lower()
@@ -229,7 +257,8 @@ class StudyHandler:
             category=q.get("category", "Recall"),
             topic=q.get("topic", "general"),
             user_id=user,
-            notes_context=notes_context
+            notes_context=notes_context,
+            preference_overrides=session.get("preference_overrides"),
         )
 
         # Handle API error - fall back to self-assessment
@@ -369,13 +398,25 @@ class StudyHandler:
             # Get LLM-generated closing message
             topics_in_session = ', '.join(set(q['topic'] for q in session["questions"]))
             close_archetype = session.get("archetype", "sophia")
+            communication_style = session.get("communication_style", {})
+            preference_overrides = session.get("preference_overrides") or {}
+            if preference_overrides:
+                communication_style = {
+                    **communication_style,
+                    **preference_overrides.get("communication", {}),
+                    **preference_overrides.get("interaction_preferences", {}),
+                }
             try:
                 close_profile = self.response_service.profile_service.load_profile(user)
                 close_persona = close_profile.get("character", {}).get("persona_description")
             except Exception:
                 close_persona = None
             end_msg = self.response_service.generate_session_closing(
-                avg_score, topics_in_session, close_archetype, persona_description=close_persona
+                avg_score,
+                topics_in_session,
+                close_archetype,
+                persona_description=close_persona,
+                communication_style=communication_style,
             )
 
             # Performance indicator

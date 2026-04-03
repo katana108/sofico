@@ -108,6 +108,20 @@ class ProfileService:
             "avoid": metaphors.get("avoid", [])
         }
 
+    def get_communication_style(self, user_id: str) -> Dict[str, str]:
+        """Get communication tuning preferences for this learner."""
+        profile = self.load_profile(user_id)
+        comm = profile.get("communication", {})
+        interaction = profile.get("interaction_preferences", {})
+
+        return {
+            "verbosity": comm.get("verbosity", "concise"),
+            "theatricality": comm.get("theatricality", "subtle"),
+            "humor_style": comm.get("humor_style", "light"),
+            "proactivity": interaction.get("proactivity", "medium"),
+            "customization_mode": interaction.get("customization_mode", "quick"),
+        }
+
     def get_learning_level(self, user_id: str, topic: Optional[str] = None) -> str:
         """
         Get learning level for user, optionally for specific topic.
@@ -126,7 +140,13 @@ class ProfileService:
         # Return general level
         return level_config.get("general", "intermediate")
 
-    def build_personalized_system_prompt(self, user_id: str, context: str = "feedback", memory_context: str = "") -> str:
+    def build_personalized_system_prompt(
+        self,
+        user_id: str,
+        context: str = "feedback",
+        memory_context: str = "",
+        preference_overrides: Optional[Dict[str, Any]] = None
+    ) -> str:
         """
         Build a personalized system prompt based on learner profile.
 
@@ -157,7 +177,35 @@ class ProfileService:
         feedback = self.get_feedback_style(user_id)
         sensitivity = self.get_sensitivity_level(user_id)
         metaphors = self.get_metaphor_preferences(user_id)
+        communication_style = self.get_communication_style(user_id)
+        if preference_overrides:
+            communication_style = {
+                **communication_style,
+                **preference_overrides.get("communication", {}),
+                **preference_overrides.get("interaction_preferences", {}),
+            }
         motivation = profile.get("motivations", {}).get("primary", "curiosity")
+
+        verbosity_instructions = {
+            "concise": "Keep replies compact by default — usually 2-4 sentences unless the learner asks for more depth.",
+            "balanced": "Keep replies moderately detailed — enough to feel helpful without drifting into long monologues.",
+            "chatty": "It is acceptable to be more expansive and conversational, but still stay coherent and useful.",
+        }
+        theatricality_instructions = {
+            "subtle": "Keep the tone grounded and natural. Persona should color the voice lightly, not dominate it.",
+            "expressive": "Let the persona show more clearly through word choice and rhythm, while staying readable and sincere.",
+            "vivid": "Lean into a stylized persona voice more boldly, but stay clear, useful, and emotionally believable.",
+        }
+        humor_instructions = {
+            "none": "Avoid jokes unless the learner explicitly invites them.",
+            "light": "Use occasional light wit when it feels natural, but never let it crowd out clarity.",
+            "playful": "A playful tone is welcome when appropriate, as long as the teaching stays sharp.",
+        }
+        proactivity_instructions = {
+            "low": "Be restrained. Wait for explicit requests before suggesting new tasks or transitions.",
+            "medium": "Offer collaborative suggestions when genuinely useful, but do not push or over-direct.",
+            "high": "Be proactively helpful. Suggest next steps and useful structures more often, while still sounding collaborative.",
+        }
 
         # Motivation-specific instructions
         motivation_instructions = {
@@ -213,6 +261,14 @@ class ProfileService:
   {"→ Provide reassurance about competence when appropriate." if sensitivity['imposter_syndrome'] == 'high' else ""}
 
 **Communication Preferences:**
+- Verbosity: {communication_style['verbosity']}
+  {verbosity_instructions.get(communication_style['verbosity'], verbosity_instructions['concise'])}
+- Theatricality: {communication_style['theatricality']}
+  {theatricality_instructions.get(communication_style['theatricality'], theatricality_instructions['subtle'])}
+- Humor style: {communication_style['humor_style']}
+  {humor_instructions.get(communication_style['humor_style'], humor_instructions['light'])}
+- Proactivity: {communication_style['proactivity']}
+  {proactivity_instructions.get(communication_style['proactivity'], proactivity_instructions['medium'])}
 - Preferred metaphors: {', '.join(metaphors['preferred'])}
   Use these types of metaphors when explaining concepts.
 - Avoid metaphors: {', '.join(metaphors['avoid']) if metaphors['avoid'] else 'none'}
@@ -276,11 +332,19 @@ class ProfileService:
                 "perfectionism": "medium"
             },
             "communication": {
+                "verbosity": "concise",
+                "theatricality": "subtle",
+                "humor_style": "light",
                 "metaphor_preferences": {
                     "preferred": ["natural-processes", "ancient-wisdom"],
                     "avoid": []
                 },
                 "explanation_depth": "moderate"
+            },
+            "interaction_preferences": {
+                "proactivity": "medium",
+                "customization_mode": "quick",
+                "preference_update_style": "confirm-before-saving"
             },
             "explanation_preferences": {
                 "chunk_size": "medium",

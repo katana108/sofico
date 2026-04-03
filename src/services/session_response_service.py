@@ -34,6 +34,7 @@ class SessionResponseService:
         history: list,
         available_topics: List[str] = None,
         memory_context: str = "",
+        preference_overrides: Optional[Dict[str, Any]] = None,
     ) -> dict:
         """
         Primary Sofi response. She reads the message, responds in character,
@@ -43,7 +44,10 @@ class SessionResponseService:
         Actions: "quiz" | "explain" | "progress" | "upload" | "customize" | None
         """
         system_prompt = self.profile_service.build_personalized_system_prompt(
-            user_id=user_id, context="chat", memory_context=memory_context
+            user_id=user_id,
+            context="chat",
+            memory_context=memory_context,
+            preference_overrides=preference_overrides,
         )
 
         topics_block = ""
@@ -140,12 +144,14 @@ Never mention actions, commands, or system capabilities in your response. Never 
         topic: str,
         user_id: str = None,
         notes_context: str = "",
+        preference_overrides: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
         """Grade a quiz answer. Returns {intent, score, response, error}."""
         try:
             prompt = self._build_prompt(
                 user_message, question_text, expected_answer, category, topic, user_id,
                 notes_context=notes_context,
+                preference_overrides=preference_overrides,
             )
             response = self.client.messages.create(
                 model=self.model,
@@ -261,9 +267,16 @@ Never mention actions, commands, or system capabilities in your response. Never 
 
     # ── Session open / close (used by study_handler) ─────────────────────────
 
-    def generate_session_opening(self, topics_str: str, archetype: str = "sophia", persona_description: str = "") -> str:
+    def generate_session_opening(
+        self,
+        topics_str: str,
+        archetype: str = "sophia",
+        persona_description: str = "",
+        communication_style: Optional[Dict[str, Any]] = None,
+    ) -> str:
         """Generate a fresh, LLM-written session opening."""
         voice = persona_description if persona_description else self._archetype_short_voice(archetype)
+        style_guidance = self._build_communication_guidance(communication_style)
         try:
             response = self.client.messages.create(
                 model=self.model,
@@ -272,6 +285,7 @@ Never mention actions, commands, or system capabilities in your response. Never 
                     f"You are Sofi, {voice}. "
                     f"The learner is about to study: {topics_str}. "
                     f"Write a vivid, original one or two sentence session opening in your voice. "
+                    f"{style_guidance} "
                     f"No stage directions. No asterisks."
                 )}],
             )
@@ -280,9 +294,17 @@ Never mention actions, commands, or system capabilities in your response. Never 
             logger.warning(f"generate_session_opening failed: {e}")
             return "Let us begin."
 
-    def generate_session_closing(self, avg_score: float, topics_str: str, archetype: str = "sophia", persona_description: str = "") -> str:
+    def generate_session_closing(
+        self,
+        avg_score: float,
+        topics_str: str,
+        archetype: str = "sophia",
+        persona_description: str = "",
+        communication_style: Optional[Dict[str, Any]] = None,
+    ) -> str:
         """Generate a fresh, LLM-written session closing."""
         voice = persona_description if persona_description else self._archetype_short_voice(archetype)
+        style_guidance = self._build_communication_guidance(communication_style)
         if avg_score >= 4:
             perf = "The learner performed excellently."
         elif avg_score >= 3:
@@ -297,6 +319,7 @@ Never mention actions, commands, or system capabilities in your response. Never 
                     f"You are Sofi, {voice}. "
                     f"A study session just ended. Topics: {topics_str}. {perf} "
                     f"Write a brief, genuine closing — one or two sentences in your voice. "
+                    f"{style_guidance} "
                     f"No stage directions. No asterisks."
                 )}],
             )
@@ -367,6 +390,7 @@ Never mention actions, commands, or system capabilities in your response. Never 
         topic: str,
         user_id: str = None,
         notes_context: str = "",
+        preference_overrides: Optional[Dict[str, Any]] = None,
     ) -> str:
         """Build the quiz grading prompt."""
         category_hints = {
@@ -383,7 +407,10 @@ Never mention actions, commands, or system capabilities in your response. Never 
                 if self.memory_service else ""
             )
             sophia_prompt = self.profile_service.build_personalized_system_prompt(
-                user_id=user_id, context="feedback", memory_context=memory_context
+                user_id=user_id,
+                context="feedback",
+                memory_context=memory_context,
+                preference_overrides=preference_overrides,
             )
         else:
             sophia_prompt = get_system_prompt()
@@ -421,6 +448,33 @@ Classify and respond:
 
 JSON only:
 {{"intent": "answer|skip|end|followup|aside", "score": null or 0-5, "response": "your text"}}"""
+
+    def _build_communication_guidance(self, communication_style: Optional[Dict[str, Any]] = None) -> str:
+        """Lightweight style instructions for small one-off prompts."""
+        if not communication_style:
+            return ""
+
+        guidance = []
+        verbosity = communication_style.get("verbosity", "concise")
+        theatricality = communication_style.get("theatricality", "subtle")
+        humor_style = communication_style.get("humor_style", "light")
+
+        if verbosity == "concise":
+            guidance.append("Keep it compact and direct.")
+        elif verbosity == "chatty":
+            guidance.append("A slightly more expansive conversational tone is welcome.")
+
+        if theatricality == "subtle":
+            guidance.append("Keep the persona grounded rather than dramatic.")
+        elif theatricality == "vivid":
+            guidance.append("Let the persona show more boldly while staying clear.")
+
+        if humor_style == "none":
+            guidance.append("Do not joke.")
+        elif humor_style == "playful":
+            guidance.append("A light playful touch is welcome if it fits naturally.")
+
+        return " ".join(guidance).strip()
 
     def _parse_response(self, text: str) -> Dict[str, Any]:
         """Parse quiz grading JSON response."""

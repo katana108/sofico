@@ -30,6 +30,10 @@ class UploadHandler:
         self.pending_uploads: Dict[str, Any] = {}
 
     def has_pending(self, user_id: str) -> bool:
+        if user_id not in self.pending_uploads:
+            persisted = self._load_pending_state(user_id)
+            if persisted:
+                self.pending_uploads[user_id] = persisted
         return user_id in self.pending_uploads
 
     def handle_pending(self, user_id: str, message: str, say):
@@ -43,7 +47,7 @@ class UploadHandler:
         text = message.strip().lower()
 
         if text in {"cancel", "never mind", "nevermind", "stop"}:
-            self.pending_uploads.pop(user_id, None)
+            self._clear_pending_state(user_id)
             say("Okay, I won't save that upload. We can come back to it later.")
             return
 
@@ -76,7 +80,7 @@ class UploadHandler:
             folder_topic = result["topic"]
             doc_name = folder_topic
 
-        self.pending_uploads.pop(user_id, None)
+        self._clear_pending_state(user_id)
         self._finalize_save(user_id, result, folder_topic, doc_name, say)
 
     def handle(self, event, say):
@@ -205,6 +209,7 @@ class UploadHandler:
                 "result": result,
                 "suggested_topic": match["folder"],
             }
+            self._save_pending_state(user)
             say(
                 f"I already have notes on *{match['folder']}* — should I add these there?\n"
                 f"Say *yes* to merge, *no* to create a new topic, or just tell me what to call it."
@@ -244,6 +249,35 @@ class UploadHandler:
         except Exception as e:
             logger.error(f"Error saving study document: {e}")
             say(f"I had trouble saving the document: {str(e)}\nPlease try again.")
+
+    def _save_pending_state(self, user_id: str):
+        """Persist pending upload confirmation state if the data service supports it."""
+        pending = self.pending_uploads.get(user_id)
+        if not pending:
+            return
+        if hasattr(self.data_service, "save_pending_upload_state"):
+            try:
+                self.data_service.save_pending_upload_state(user_id, pending)
+            except Exception as e:
+                logger.warning(f"Could not persist pending upload state for {user_id}: {e}")
+
+    def _load_pending_state(self, user_id: str) -> Dict[str, Any]:
+        """Recover pending upload confirmation state after a restart."""
+        if hasattr(self.data_service, "load_pending_upload_state"):
+            try:
+                return self.data_service.load_pending_upload_state(user_id) or {}
+            except Exception as e:
+                logger.warning(f"Could not recover pending upload state for {user_id}: {e}")
+        return {}
+
+    def _clear_pending_state(self, user_id: str):
+        """Remove pending upload state from memory and persistent storage."""
+        self.pending_uploads.pop(user_id, None)
+        if hasattr(self.data_service, "clear_pending_upload_state"):
+            try:
+                self.data_service.clear_pending_upload_state(user_id)
+            except Exception as e:
+                logger.warning(f"Could not clear pending upload state for {user_id}: {e}")
 
     def _update_index_via_service(self, user: str, topic: str, questions: list, tags: list):
         """Load, update, and save the topic index via data service."""

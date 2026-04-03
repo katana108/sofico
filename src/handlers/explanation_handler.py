@@ -38,7 +38,13 @@ class ExplanationHandler:
     def is_active(self, user_id: str) -> bool:
         return user_id in self.active_explanations
 
-    def start(self, user_id: str, topic: str, say):
+    def start(
+        self,
+        user_id: str,
+        topic: str,
+        say,
+        preference_overrides: Optional[Dict[str, Any]] = None,
+    ):
         """Start an explanation session for a topic."""
         available = self.data_service.get_available_topics(user_id)
         resolved = self.response_service.resolve_topic(topic, available)
@@ -62,6 +68,7 @@ class ExplanationHandler:
             "history": [],
             "started_at": date.today().isoformat(),
             "profile": profile,
+            "preference_overrides": preference_overrides or {},
         }
 
         opening = self._get_explanation_response(
@@ -74,7 +81,13 @@ class ExplanationHandler:
             {"role": "assistant", "content": opening["message"]}
         )
 
-    def handle(self, user_id: str, message: str, say) -> Optional[str]:
+    def handle(
+        self,
+        user_id: str,
+        message: str,
+        say,
+        preference_overrides: Optional[Dict[str, Any]] = None,
+    ) -> Optional[str]:
         """
         Handle a user message during an explanation session.
         Returns action string ("quiz"|"customize"|None) when session ends, else None.
@@ -82,6 +95,8 @@ class ExplanationHandler:
         session = self.active_explanations.get(user_id)
         if not session:
             return None
+
+        session["preference_overrides"] = preference_overrides or {}
 
         session["history"].append({"role": "user", "content": message})
 
@@ -120,13 +135,26 @@ class ExplanationHandler:
         topic = session["topic"]
         full_content = session["full_content"]
         history = session["history"]
+        preference_overrides = session.get("preference_overrides") or {}
 
         archetype = profile.get("character", {}).get("archetype", "sophia")
         persona_description = profile.get("character", {}).get("persona_description")
         name = profile.get("metadata", {}).get("learner_name", "")
         motivation = profile.get("motivations", {}).get("primary", "curiosity")
         style = profile.get("explanation_preferences", {}).get("style", "narrative")
-        metaphors = profile.get("communication", {}).get("metaphor_preferences", {}).get("preferred", [])
+        communication = {
+            **profile.get("communication", {}),
+            **preference_overrides.get("communication", {}),
+        }
+        interaction_preferences = {
+            **profile.get("interaction_preferences", {}),
+            **preference_overrides.get("interaction_preferences", {}),
+        }
+        metaphors = communication.get("metaphor_preferences", {}).get("preferred", [])
+        verbosity = communication.get("verbosity", "concise")
+        theatricality = communication.get("theatricality", "subtle")
+        humor_style = communication.get("humor_style", "light")
+        proactivity = interaction_preferences.get("proactivity", "medium")
 
         if persona_description:
             voice_block = persona_description
@@ -150,6 +178,26 @@ class ExplanationHandler:
         metaphor_hint = (
             f"When helpful, use metaphors drawn from: {', '.join(metaphors)}." if metaphors else ""
         )
+        verbosity_hint = {
+            "concise": "Keep replies tight — usually 2-4 sentences unless the learner asks for more.",
+            "balanced": "Keep replies moderately detailed and focused.",
+            "chatty": "You may be more expansive and conversational when it helps.",
+        }.get(verbosity, "Keep replies tight — usually 2-4 sentences unless the learner asks for more.")
+        theatricality_hint = {
+            "subtle": "Keep the persona grounded and natural rather than dramatic.",
+            "expressive": "Let the persona color the response clearly, but keep it sincere and readable.",
+            "vivid": "A more stylized persona voice is welcome, but clarity still comes first.",
+        }.get(theatricality, "Keep the persona grounded and natural rather than dramatic.")
+        humor_hint = {
+            "none": "Do not joke unless the learner strongly invites it.",
+            "light": "Light wit is fine when natural, but never at the expense of clarity.",
+            "playful": "A playful touch is welcome when it supports learning.",
+        }.get(humor_style, "Light wit is fine when natural, but never at the expense of clarity.")
+        proactivity_hint = {
+            "low": "Be restrained. Follow the learner's lead closely and avoid steering unless asked.",
+            "medium": "Offer gentle next-step suggestions when useful, but keep the learner in the lead.",
+            "high": "Be proactively helpful about where to go next, while still sounding collaborative.",
+        }.get(proactivity, "Offer gentle next-step suggestions when useful, but keep the learner in the lead.")
 
         opening_note = (
             "This is the opening message — introduce the topic naturally and begin explaining. "
@@ -169,6 +217,10 @@ The learner can ask questions, go deeper, change direction, or wrap up whenever 
 
 {style_hints.get(style, '')}
 {metaphor_hint}
+{verbosity_hint}
+{theatricality_hint}
+{humor_hint}
+{proactivity_hint}
 {motivation_hints.get(motivation, '')}
 {opening_note}
 
@@ -177,7 +229,7 @@ Guidelines:
 - If the learner asks something not in the notes, answer from your knowledge
 - When the learner seems done, has asked to finish, or you've covered everything naturally, signal end
 - Never use theatrical stage directions (*settles*, *pauses*, *leans forward*, etc.)
-- Keep each response to 3-5 sentences unless the learner asks for more depth
+- Keep each response aligned with the learner's preferred verbosity unless they ask for more depth
 
 ## Study Notes
 {full_content[:4000]}

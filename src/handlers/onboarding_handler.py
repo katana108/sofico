@@ -10,6 +10,7 @@ Also auto-triggered for new users with no profile on first greeting.
 import json
 import logging
 import os
+import re
 from datetime import date
 from typing import Dict, Any
 
@@ -48,6 +49,11 @@ Your goal is to naturally discover these things through friendly conversation:
    - *technology*: systems, code, machines, networks
    - *human-experience*: everyday life, relationships, work
    - *scientific*: physics, biology, chemistry analogies
+8. Optional **advanced tuning** — only ask if they want finer control, or if they mention these preferences on their own:
+   - *verbosity*: concise, balanced, chatty
+   - *proactivity*: low, medium, high
+   - *theatricality*: subtle, expressive, vivid
+   - *humor_style*: none, light, playful
 
 Guidelines:
 - Be genuinely warm and curious, not clinical or formal
@@ -55,18 +61,31 @@ Guidelines:
 - If they give a vague or unexpected answer, explore it with a follow-up question
 - Keep your responses short: 2-4 sentences
 - It's fine if the conversation takes several turns — that's natural
+- Default to a **quick setup** first. Once you understand the core teaching preferences, you may ask if they want to fine-tune anything further. If they do not care, use sensible defaults for advanced tuning.
 - **Name is optional**: if the learner declines to share their name, prefers to stay anonymous, or clearly doesn't want to give it, accept that warmly and use "friend" as the name. Never push for a name more than once.
-- **After 8 exchanges**: if you still don't have all fields, make reasonable inferences from what you do know and complete the profile. Don't leave the learner stuck forever.
+- **After 10 exchanges**: if you still don't have all fields, make reasonable inferences from what you do know and complete the profile. Don't leave the learner stuck forever.
 
 When you are confident you have clear answers for all fields (or have made reasonable inferences), end your message with this exact line (on its own line at the very end, no extra text after it):
-PROFILE_COMPLETE:{"name":"...","persona_description":"...","archetype":"...","motivation":"...","error_sensitivity":"...","background":"...","explanation_style":"...","metaphors":["..."]}
+PROFILE_COMPLETE:{"name":"...","persona_description":"...","archetype":"...","motivation":"...","error_sensitivity":"...","background":"...","explanation_style":"...","metaphors":["..."],"verbosity":"...","proactivity":"...","theatricality":"...","humor_style":"...","customization_mode":"..."}
 
 - "persona_description": 2-4 sentences describing the ideal teaching voice you crafted with the learner
 - "archetype": closest preset match — sophia, sensei, grandmother, or research-mentor (used as fallback)
 - Valid motivation values: curiosity, achievement, play, social
 - Valid error_sensitivity values: low, medium, high
 - Valid explanation_style values: narrative, logical-steps, examples-first
-- Valid metaphors values (list, pick 1-2): natural-processes, ancient-wisdom, technology, human-experience, scientific"""
+- Valid metaphors values (list, pick 1-2): natural-processes, ancient-wisdom, technology, human-experience, scientific
+- Valid verbosity values: concise, balanced, chatty
+- Valid proactivity values: low, medium, high
+- Valid theatricality values: subtle, expressive, vivid
+- Valid humor_style values: none, light, playful
+- Valid customization_mode values: quick, advanced
+
+If advanced tuning was not discussed, use defaults:
+- verbosity: concise
+- proactivity: medium
+- theatricality: subtle
+- humor_style: light
+- customization_mode: quick"""
 
 ERROR_STYLE_MAP = {
     "low": {
@@ -152,6 +171,19 @@ class OnboardingHandler:
         session = self.active_onboardings[user_id]
         history = session["history"]
 
+        if text.lower() in {"cancel setup", "cancel onboarding", "stop setup", "stop onboarding"}:
+            self._cancel_onboarding(user_id, say)
+            return
+
+        if self._is_stuck(session) and text.lower() in {"save defaults", "save profile"}:
+            fallback_profile = self._build_fallback_profile_data(session)
+            self._save_and_confirm(user_id, fallback_profile, say)
+            return
+
+        if self._is_stuck(session) and text.lower() in {"continue", "keep going"}:
+            say("All right. We'll keep refining it together.")
+            return
+
         history.append({"role": "user", "content": text})
 
         try:
@@ -167,20 +199,16 @@ class OnboardingHandler:
             say("I'm having a little trouble right now — please try again in a moment.")
             return
 
-        if "PROFILE_COMPLETE:" in reply:
-            # Split conversational part from the JSON
-            parts = reply.split("PROFILE_COMPLETE:", 1)
-            conversational_part = parts[0].strip()
-            json_str = parts[1].strip()
-
+        parsed = self._extract_marker_json(reply, "PROFILE_COMPLETE")
+        if parsed:
+            conversational_part, profile_data = parsed
             if conversational_part:
                 say(conversational_part)
 
             try:
-                profile_data = json.loads(json_str)
                 self._save_and_confirm(user_id, profile_data, say)
-            except (json.JSONDecodeError, KeyError) as e:
-                logger.error(f"Failed to parse profile JSON for {user_id}: {e} | raw: {json_str}")
+            except KeyError as e:
+                logger.error(f"Failed to save parsed profile for {user_id}: {e} | raw: {reply}")
                 # Keep conversation going rather than crashing
                 history.append({"role": "assistant", "content": conversational_part or reply})
                 self._save_state(user_id)
@@ -190,7 +218,14 @@ class OnboardingHandler:
             if len(history) > 20:
                 session["history"] = history[-20:]
             self._save_state(user_id)
-            say(reply)
+            if self._is_stuck(session):
+                say(
+                    f"{reply}\n\n"
+                    f"_If this setup feels stuck, you can say `save defaults` to finish with sensible defaults, "
+                    f"`continue` to keep refining, or `cancel setup` to leave for now._"
+                )
+            else:
+                say(reply)
 
     # ── Internal helpers ──────────────────────────────────────────────────────
 
@@ -200,6 +235,85 @@ class OnboardingHandler:
         except Exception as e:
             logger.warning(f"Could not persist onboarding state for {user_id}: {e}")
 
+    def _cancel_onboarding(self, user_id: str, say):
+        """Exit onboarding cleanly if the learner wants out."""
+        self.active_onboardings.pop(user_id, None)
+        self.data_service.clear_onboarding_state(user_id)
+        say("Okay. I’ll leave setup here. We can come back to it whenever you want.")
+
+    def _is_stuck(self, session: Dict[str, Any]) -> bool:
+        """Return True when onboarding has gone on long enough to warrant an escape hatch."""
+        user_turns = sum(1 for item in session.get("history", []) if item.get("role") == "user")
+        return user_turns >= 6
+
+    def _build_fallback_profile_data(self, session: Dict[str, Any]) -> dict:
+        """Infer a minimal profile from the conversation so the learner can escape a loop."""
+        history = session.get("history", [])
+        user_messages = [
+            item.get("content", "").strip()
+            for item in history
+            if item.get("role") == "user" and item.get("content")
+        ]
+        combined = " ".join(user_messages)
+        recent_text = " ".join(user_messages[-3:]) if user_messages else ""
+
+        name = "friend"
+        name_match = re.search(r"\b(?:i(?:'m| am)|my name is|call me)\s+([A-Za-z][A-Za-z'\-]{1,30})", combined, re.IGNORECASE)
+        if name_match:
+            name = name_match.group(1).strip().title()
+
+        customization_mode = "advanced" if any(
+            word in combined.lower() for word in ("verbosity", "proactive", "theatrical", "humor", "chatty", "concise")
+        ) else "quick"
+
+        return {
+            "name": name,
+            "persona_description": recent_text or "A calm, intelligent, concise tutor who adapts to the learner.",
+            "archetype": "sophia",
+            "motivation": "curiosity",
+            "error_sensitivity": "medium",
+            "background": recent_text or "Background not fully specified yet.",
+            "explanation_style": "narrative",
+            "metaphors": ["human-experience"],
+            "verbosity": "concise",
+            "proactivity": "medium",
+            "theatricality": "subtle",
+            "humor_style": "light",
+            "customization_mode": customization_mode,
+        }
+
+    def _extract_marker_json(self, text: str, marker: str):
+        """Find marker anywhere in the response and decode the JSON payload after it."""
+        match = re.search(rf"{re.escape(marker)}\s*:\s*", text)
+        if not match:
+            return None
+
+        conversational_part = text[:match.start()].strip()
+        payload = text[match.end():].strip()
+        parsed = self._extract_json_value(payload)
+        if parsed is None:
+            logger.warning(f"Could not parse {marker} payload. Raw: {payload[:200]}")
+            return None
+        return conversational_part, parsed
+
+    def _extract_json_value(self, text: str):
+        """Decode the first JSON object or array found in arbitrary text."""
+        cleaned = text.strip()
+        if cleaned.startswith("```"):
+            cleaned = re.sub(r"^```[a-zA-Z0-9_-]*\s*", "", cleaned)
+            cleaned = re.sub(r"\s*```$", "", cleaned)
+
+        decoder = json.JSONDecoder()
+        for idx, char in enumerate(cleaned):
+            if char not in "{[":
+                continue
+            try:
+                value, _ = decoder.raw_decode(cleaned[idx:])
+                return value
+            except json.JSONDecodeError:
+                continue
+        return None
+
     def _save_and_confirm(self, user_id: str, profile_data: dict, say):
         """Build and save the profile, then send confirmation in archetype voice."""
         name = profile_data.get("name", "Learner")
@@ -208,11 +322,27 @@ class OnboardingHandler:
         motivation = profile_data.get("motivation", "curiosity")
         error_sensitivity = profile_data.get("error_sensitivity", "medium")
         background = profile_data.get("background", "")
+        verbosity = profile_data.get("verbosity", "concise")
+        proactivity = profile_data.get("proactivity", "medium")
+        theatricality = profile_data.get("theatricality", "subtle")
+        humor_style = profile_data.get("humor_style", "light")
+        customization_mode = profile_data.get("customization_mode", "quick")
 
         # Normalise archetype in case LLM output slightly off
         valid_archetypes = {"sophia", "sensei", "grandmother", "research-mentor"}
         if archetype not in valid_archetypes:
             archetype = "sophia"
+
+        if verbosity not in {"concise", "balanced", "chatty"}:
+            verbosity = "concise"
+        if proactivity not in {"low", "medium", "high"}:
+            proactivity = "medium"
+        if theatricality not in {"subtle", "expressive", "vivid"}:
+            theatricality = "subtle"
+        if humor_style not in {"none", "light", "playful"}:
+            humor_style = "light"
+        if customization_mode not in {"quick", "advanced"}:
+            customization_mode = "quick"
 
         error_prefs = ERROR_STYLE_MAP.get(error_sensitivity, ERROR_STYLE_MAP["medium"])
 
@@ -250,11 +380,19 @@ class OnboardingHandler:
                 "style": profile_data.get("explanation_style", "narrative"),
             },
             "communication": {
+                "verbosity": verbosity,
+                "theatricality": theatricality,
+                "humor_style": humor_style,
                 "metaphor_preferences": {
                     "preferred": profile_data.get("metaphors", ["natural-processes"]),
                     "avoid": []
                 },
                 "explanation_depth": "moderate"
+            },
+            "interaction_preferences": {
+                "proactivity": proactivity,
+                "customization_mode": customization_mode,
+                "preference_update_style": "confirm-before-saving",
             },
             "session_preferences": {
                 "preferred_session_size": 15,

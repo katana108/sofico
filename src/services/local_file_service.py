@@ -439,6 +439,32 @@ average_score: {avg_score:.2f}
         except Exception as e:
             logger.warning(f"Could not clear onboarding state for {user_id}: {e}")
 
+    def save_pending_upload_state(self, user_id: str, state: dict):
+        """Persist pending upload confirmation state so it survives restarts."""
+        learner_path = self.base_path / self._user_folder(user_id)
+        learner_path.mkdir(parents=True, exist_ok=True)
+        with open(learner_path / "pending_upload.yaml", 'w') as f:
+            yaml.dump(state, f, default_flow_style=False, allow_unicode=True)
+
+    def load_pending_upload_state(self, user_id: str) -> dict:
+        """Load pending upload confirmation state, or empty dict if none."""
+        try:
+            path = self.base_path / self._user_folder(user_id) / "pending_upload.yaml"
+            if path.exists():
+                with open(path, 'r') as f:
+                    return yaml.safe_load(f) or {}
+        except Exception as e:
+            logger.warning(f"Could not load pending upload state for {user_id}: {e}")
+        return {}
+
+    def clear_pending_upload_state(self, user_id: str):
+        """Delete persisted pending upload state after completion or cancellation."""
+        try:
+            path = self.base_path / self._user_folder(user_id) / "pending_upload.yaml"
+            path.unlink(missing_ok=True)
+        except Exception as e:
+            logger.warning(f"Could not clear pending upload state for {user_id}: {e}")
+
     # ── Curriculum ────────────────────────────────────────────────────────────
 
     def save_curriculum_state(self, user_id: str, state: dict):
