@@ -239,44 +239,50 @@ class OnboardingHandler:
     # ── Internal helpers ──────────────────────────────────────────────────────
 
     def _build_system_prompt(self, history: list) -> str:
-        """Build the system prompt, injecting any facts already established in history."""
-        known = []
-
-        # Extract name: look for Sofi addressing the user by name in assistant turns
-        for msg in history:
-            if msg.get("role") != "assistant":
-                continue
-            content = msg.get("content", "")
-            # Pattern: "Right, <Name>" / "Got it, <Name>" / "Sorry, <Name>" etc.
-            m = re.search(
-                r"(?:right|sorry|got it|okay|perfect|hi|hello|nice to meet you)[,!]?\s+([A-Z][a-z]{1,20})\b",
-                content, re.IGNORECASE
-            )
-            if m:
-                known.append(f"Learner's name is {m.group(1).strip()}")
-                break
-
-        # Extract name from user turns too ("my name is X", "call me X", "i'm X")
-        if not known:
-            for msg in history:
-                if msg.get("role") != "user":
-                    continue
-                m = re.search(
-                    r"\b(?:my name is|i(?:'m| am)|call me)\s+([A-Za-z][a-zA-Z'\-]{1,20})",
-                    msg.get("content", ""), re.IGNORECASE
-                )
-                if m:
-                    known.append(f"Learner's name is {m.group(1).strip().title()}")
-                    break
-
-        if not known:
+        """Build system prompt, prepending known facts so the LLM can't re-ask for them."""
+        name = self._extract_name_from_history(history)
+        if not name:
             return ONBOARDING_SYSTEM_PROMPT
 
         facts_block = (
-            "\n\nALREADY ESTABLISHED — do NOT ask for these again:\n"
-            + "\n".join(f"- {f}" for f in known)
+            f"CRITICAL RULE: The learner's name is **{name}**. "
+            f"You already know this — do NOT ask for their name again under any circumstances.\n\n"
         )
-        return ONBOARDING_SYSTEM_PROMPT + facts_block
+        return facts_block + ONBOARDING_SYSTEM_PROMPT
+
+    def _extract_name_from_history(self, history: list) -> str:
+        """Return the learner's name if it has been established in the conversation."""
+        # 1. Look for Sofi addressing the user by name in assistant turns
+        address_pattern = re.compile(
+            r"(?:right|sorry|got it|okay|perfect|hi|hey|hello|nice to meet you|great|thanks|thank you)"
+            r"[,!]?\s+([A-Z][a-z]{1,20})\b",
+            re.IGNORECASE
+        )
+        for msg in history:
+            if msg.get("role") != "assistant":
+                continue
+            m = address_pattern.search(msg.get("content", ""))
+            if m:
+                candidate = m.group(1).strip()
+                # Skip common false positives that aren't names
+                if candidate.lower() not in {"that", "this", "so", "it", "i", "we", "you", "the", "a"}:
+                    return candidate.title()
+
+        # 2. Explicit self-introduction from user ("my name is X", "call me X", "i'm X")
+        intro_pattern = re.compile(
+            r"\b(?:my name is|call me|i(?:'m| am))\s+([A-Za-z][a-zA-Z'\-]{1,20})",
+            re.IGNORECASE
+        )
+        for msg in history:
+            if msg.get("role") != "user":
+                continue
+            m = intro_pattern.search(msg.get("content", ""))
+            if m:
+                candidate = m.group(1).strip()
+                if candidate.lower() not in {"a", "an", "the", "not"}:
+                    return candidate.title()
+
+        return ""
 
     def _save_state(self, user_id: str):
         try:
