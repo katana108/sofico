@@ -105,9 +105,19 @@ class SofiSlackBot:
             if event.get("channel_type") == "im" and event.get("subtype") is None:
                 self._route_message(event, say)
 
-        # Handle file uploads
+        # Handle file uploads — DMs only, deduplicate by file_id
         @self.app.event("file_shared")
         def handle_file(event, say):
+            # Only process files shared in DMs (channel IDs starting with "D")
+            channel_id = event.get("channel_id", "")
+            if not channel_id.startswith("D"):
+                return
+            # Deduplicate: Slack retries if processing takes >3s; file_id is stable
+            file_id = event.get("file_id", "")
+            user_id = event.get("user_id") or event.get("user", "")
+            if file_id and self._is_duplicate(user_id, f"file:{file_id}"):
+                logger.info(f"Skipping duplicate file_shared for file_id={file_id}")
+                return
             self.upload_handler.handle_file_upload(event, say)
 
     def _route_message(self, event, say):
