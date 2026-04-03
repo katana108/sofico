@@ -251,36 +251,41 @@ class OnboardingHandler:
         return facts_block + ONBOARDING_SYSTEM_PROMPT
 
     def _extract_name_from_history(self, history: list) -> str:
-        """Return the learner's name if it has been established in the conversation."""
-        # 1. Look for Sofi addressing the user by name in assistant turns
-        address_pattern = re.compile(
-            r"(?:right|sorry|got it|okay|perfect|hi|hey|hello|nice to meet you|great|thanks|thank you)"
-            r"[,!]?\s+([A-Z][a-z]{1,20})\b",
-            re.IGNORECASE
-        )
-        for msg in history:
-            if msg.get("role") != "assistant":
-                continue
-            m = address_pattern.search(msg.get("content", ""))
-            if m:
-                candidate = m.group(1).strip()
-                # Skip common false positives that aren't names
-                if candidate.lower() not in {"that", "this", "so", "it", "i", "we", "you", "the", "a"}:
-                    return candidate.title()
+        """Return the learner's name if it has been established in the conversation.
 
-        # 2. Explicit self-introduction from user ("my name is X", "call me X", "i'm X")
-        intro_pattern = re.compile(
-            r"\b(?:my name is|call me|i(?:'m| am))\s+([A-Za-z][a-zA-Z'\-]{1,20})",
-            re.IGNORECASE
-        )
+        Only uses user messages (reliable) — not assistant messages, which are noisy
+        and cause false positives when regex with IGNORECASE matches common words.
+        """
+        NOT_NAMES = {
+            "a", "an", "the", "not", "it", "i", "ok", "okay", "yes", "no",
+            "hi", "hey", "hello", "just", "but", "and", "or", "so", "then",
+        }
+
         for msg in history:
             if msg.get("role") != "user":
                 continue
-            m = intro_pattern.search(msg.get("content", ""))
+            content = msg.get("content", "")
+
+            # "my name is X" / "call me X" / "i'm X" / "i am X"
+            m = re.search(
+                r"\b(?:my name is|call me|i(?:'m| am))\s+([A-Z][a-zA-Z'\-]{1,20})",
+                content
+            )
             if m:
                 candidate = m.group(1).strip()
-                if candidate.lower() not in {"a", "an", "the", "not"}:
-                    return candidate.title()
+                if candidate.lower() not in NOT_NAMES:
+                    return candidate
+
+            # "Name but ..." or "Name, ..." — a capitalised word at the start
+            # followed by "but", "but before", punctuation, or "and"
+            m = re.match(
+                r"^([A-Z][a-z]{1,20})\s*(?:but\b|,\b|and\b)",
+                content.strip()
+            )
+            if m:
+                candidate = m.group(1).strip()
+                if candidate.lower() not in NOT_NAMES:
+                    return candidate
 
         return ""
 
