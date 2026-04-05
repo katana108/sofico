@@ -196,11 +196,26 @@ class CurriculumHandler:
 
         history.append({"role": "user", "content": text})
 
+        # Inject known context so the LLM never asks for info it already has
+        subject = session.get("subject", "")
+        learner_name = ""
+        try:
+            profile = self.profile_service.load_profile(user_id)
+            learner_name = profile.get("metadata", {}).get("learner_name", "")
+        except Exception:
+            pass
+        context_block = ""
+        if subject:
+            context_block += f"\n\nThe learner's subject is already known: **{subject}**. Do NOT ask what they want to learn — you already know."
+        if learner_name:
+            context_block += f"\nThe learner's name is **{learner_name}**. Do NOT ask for their name."
+        clarify_system = CLARIFY_SYSTEM_PROMPT + context_block
+
         try:
             response = self.client.messages.create(
                 model=self.model,
                 max_tokens=400,
-                system=CLARIFY_SYSTEM_PROMPT,
+                system=clarify_system,
                 messages=history,
             )
             reply = response.content[0].text.strip()
