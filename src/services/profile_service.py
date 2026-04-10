@@ -6,10 +6,21 @@ Loads and interprets learner profiles for personalized interactions
 import os
 import logging
 import yaml
+import copy
+import re
 from pathlib import Path
 from typing import Dict, Any, Optional
 
 logger = logging.getLogger(__name__)
+
+
+VALID_ARCHETYPES = {"sophia", "sensei", "grandmother", "research-mentor"}
+VALID_MOTIVATIONS = {"curiosity", "achievement", "play", "social"}
+VALID_VERBOSITY = {"concise", "balanced", "chatty"}
+VALID_THEATRICALITY = {"subtle", "expressive", "vivid"}
+VALID_HUMOR = {"none", "light", "playful"}
+VALID_PROACTIVITY = {"low", "medium", "high"}
+VALID_EXPLANATION_STYLES = {"narrative", "logical-steps", "examples-first"}
 
 
 class ProfileService:
@@ -44,7 +55,8 @@ class ProfileService:
         try:
             loaded = self.data_service.load_profile(user_id)
             if loaded:
-                profile.update(loaded)
+                profile = self._deep_merge_dicts(profile, loaded)
+                profile = self._sanitize_profile(profile, user_id)
                 logger.info(f"Loaded profile for user {user_id}")
             else:
                 logger.warning(f"No profile found for user {user_id}, using defaults")
@@ -311,9 +323,105 @@ class ProfileService:
 
         return base_prompt + "\n" + personalization
 
+    def _deep_merge_dicts(self, base: Dict[str, Any], updates: Dict[str, Any]) -> Dict[str, Any]:
+        """Merge nested profile data without dropping default branches."""
+        merged = copy.deepcopy(base)
+        for key, value in (updates or {}).items():
+            if isinstance(value, dict) and isinstance(merged.get(key), dict):
+                merged[key] = self._deep_merge_dicts(merged[key], value)
+            else:
+                merged[key] = value
+        return merged
+
+    def _sanitize_profile(self, profile: Dict[str, Any], user_id: str) -> Dict[str, Any]:
+        """Guard malformed profile fields so they do not poison runtime prompts."""
+        profile = copy.deepcopy(profile)
+
+        metadata = profile.setdefault("metadata", {})
+        learner_name = metadata.get("learner_name")
+        if learner_name and not self._is_valid_name(learner_name):
+            logger.warning(f"Ignoring malformed learner_name for {user_id}: {learner_name!r}")
+            metadata.pop("learner_name", None)
+
+        character = profile.setdefault("character", {})
+        archetype = character.get("archetype", "sophia")
+        if archetype not in VALID_ARCHETYPES:
+            logger.warning(f"Falling back from invalid archetype for {user_id}: {archetype!r}")
+            character["archetype"] = "sophia"
+
+        persona_description = character.get("persona_description")
+        if persona_description and not self._is_sane_persona_description(persona_description):
+            logger.warning(f"Ignoring suspicious persona_description for {user_id}")
+            character["persona_description"] = None
+
+        motivations = profile.setdefault("motivations", {})
+        primary_motivation = motivations.get("primary")
+        if primary_motivation not in VALID_MOTIVATIONS:
+            if primary_motivation not in (None, ""):
+                logger.warning(f"Falling back from invalid primary motivation for {user_id}: {primary_motivation!r}")
+            motivations["primary"] = "curiosity"
+
+        communication = profile.setdefault("communication", {})
+        if communication.get("verbosity") not in VALID_VERBOSITY:
+            communication["verbosity"] = "concise"
+        if communication.get("theatricality") not in VALID_THEATRICALITY:
+            communication["theatricality"] = "subtle"
+        if communication.get("humor_style") not in VALID_HUMOR:
+            communication["humor_style"] = "light"
+
+        interaction = profile.setdefault("interaction_preferences", {})
+        if interaction.get("proactivity") not in VALID_PROACTIVITY:
+            interaction["proactivity"] = "medium"
+
+        explanation = profile.setdefault("explanation_preferences", {})
+        if explanation.get("style") not in VALID_EXPLANATION_STYLES:
+            explanation["style"] = "narrative"
+
+        return profile
+
+    def _is_valid_name(self, value: Any) -> bool:
+        if not isinstance(value, str):
+            return False
+        name = value.strip()
+        if len(name) < 2 or len(name) > 40:
+            return False
+        if any(char.isdigit() for char in name):
+            return False
+        lowered = name.lower()
+        if lowered in {"friend", "learner", "user", "someone"}:
+            return False
+        return bool(re.fullmatch(r"[A-Za-z][A-Za-z'\-\s]{1,39}", name))
+
+    def _is_sane_persona_description(self, value: Any) -> bool:
+        if not isinstance(value, str):
+            return False
+        text = value.strip()
+        if len(text) < 40 or len(text.split()) < 8 or len(text) > 600:
+            return False
+        if any(token in text for token in ["{", "}", "```"]):
+            return False
+
+        lowered = text.lower()
+        noisy_fragments = [
+            "start creating lessons",
+            "quiz me",
+            "explain it",
+            "show progress",
+            "save defaults",
+            "looks good",
+            "beginner yes",
+            "course info",
+        ]
+        if any(fragment in lowered for fragment in noisy_fragments):
+            return False
+        if lowered.count("?") > 1:
+            return False
+        return True
+
     def _get_default_profile(self) -> Dict[str, Any]:
         """Default profile for learners without a profile.yaml"""
         return {
+            "metadata": {},
             "character": {
                 "archetype": "sophia",
                 "persona_description": None,
@@ -358,5 +466,8 @@ class ProfileService:
             "session_preferences": {
                 "preferred_session_size": 15,
                 "interleaving_enabled": True
+            },
+            "motivations": {
+                "primary": "curiosity"
             }
         }

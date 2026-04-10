@@ -122,12 +122,16 @@ class OnboardingHandler:
         self.profile_service = profile_service
         self.response_service = session_response_service
         self.active_onboardings: Dict[str, Dict[str, Any]] = {}
+        self._state_notices: Dict[str, str] = {}
         self.client = anthropic.Anthropic(api_key=os.getenv("ANTHROPIC_API_KEY"))
         self.model = "claude-sonnet-4-6"
 
     def is_active(self, user_id: str) -> bool:
         if user_id in self.active_onboardings:
             if self._is_state_stale(user_id, self.active_onboardings[user_id]):
+                self._state_notices[user_id] = (
+                    "That earlier setup flow expired, so I cleared it. We can continue with what you want now."
+                )
                 self.clear(user_id)
                 return False
             return True
@@ -135,6 +139,9 @@ class OnboardingHandler:
         state = self.data_service.load_onboarding_state(user_id)
         if state and state.get("history"):
             if self._is_state_stale(user_id, state):
+                self._state_notices[user_id] = (
+                    "That earlier setup flow expired, so I cleared it. We can continue with what you want now."
+                )
                 self.clear(user_id)
                 return False
             self.active_onboardings[user_id] = state
@@ -180,17 +187,18 @@ class OnboardingHandler:
 
         session = self.active_onboardings[user_id]
         history = session["history"]
+        text_lower = text.lower()
 
-        if text.lower() in {"cancel setup", "cancel onboarding", "stop setup", "stop onboarding"}:
+        if any(phrase in text_lower for phrase in {"cancel setup", "cancel onboarding", "stop setup", "stop onboarding"}):
             self._cancel_onboarding(user_id, say)
             return
 
-        if self._is_stuck(session) and text.lower() in {"save defaults", "save profile"}:
+        if self._is_stuck(session) and any(phrase in text_lower for phrase in {"save defaults", "save profile"}):
             fallback_profile = self._build_fallback_profile_data(session)
             self._save_and_confirm(user_id, fallback_profile, say)
             return
 
-        if self._is_stuck(session) and text.lower() in {"continue", "keep going"}:
+        if self._is_stuck(session) and any(phrase in text_lower for phrase in {"continue", "keep going"}):
             say("All right. We'll keep refining it together.")
             return
 
@@ -294,6 +302,7 @@ class OnboardingHandler:
             if msg.get("role") != "user":
                 continue
             content = msg.get("content", "")
+            stripped = content.strip()
 
             # "my name is X" / "call me X" / "i'm X" / "i am X"
             m = re.search(
@@ -304,6 +313,12 @@ class OnboardingHandler:
                 candidate = m.group(1).strip()
                 if candidate.lower() not in NOT_NAMES:
                     return candidate
+
+            # A bare name on its own line, optionally followed by another answer below it.
+            first_line = stripped.splitlines()[0].strip() if stripped else ""
+            if re.fullmatch(r"[A-Z][a-zA-Z'\-]{1,20}", first_line):
+                if first_line.lower() not in NOT_NAMES:
+                    return first_line
 
             # "Name but ..." or "Name, ..." — a capitalised word at the start
             # followed by "but", "but before", punctuation, or "and"
@@ -335,6 +350,10 @@ class OnboardingHandler:
         """Drop onboarding state from memory and persistence."""
         self.active_onboardings.pop(user_id, None)
         self.data_service.clear_onboarding_state(user_id)
+
+    def take_state_notice(self, user_id: str) -> str:
+        """Return and clear any stale-state notice for the router."""
+        return self._state_notices.pop(user_id, "")
 
     def _is_state_stale(self, user_id: str, session: Dict[str, Any]) -> bool:
         """Avoid resurrecting old onboarding/update sessions forever."""
@@ -594,3 +613,13 @@ class OnboardingHandler:
 
         del self.active_onboardings[user_id]
         self.data_service.clear_onboarding_state(user_id)
+
+    def persist_partial_profile(self, user_id: str):
+        """Save a best-effort profile silently before leaving onboarding."""
+        session = self.active_onboardings.get(user_id)
+        if not session:
+            return
+        if not any(item.get("role") == "user" for item in session.get("history", [])):
+            return
+        fallback_profile = self._build_fallback_profile_data(session)
+        self._save_and_confirm(user_id, fallback_profile, lambda *_args, **_kwargs: None)

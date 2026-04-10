@@ -38,6 +38,10 @@ class ExplanationHandler:
     def is_active(self, user_id: str) -> bool:
         return user_id in self.active_explanations
 
+    def cancel(self, user_id: str):
+        """Drop an explanation session without saving notes."""
+        self.active_explanations.pop(user_id, None)
+
     def start(
         self,
         user_id: str,

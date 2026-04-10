@@ -14,13 +14,15 @@ import logging
 import os
 import re
 import threading
-from datetime import date
+from datetime import date, datetime, timedelta
 from typing import Dict, Any, Optional
 
 import anthropic
 import yaml
 
 logger = logging.getLogger(__name__)
+
+CURRICULUM_STATE_MAX_AGE_HOURS = 2
 
 
 CLARIFY_SYSTEM_PROMPT = """You are Sofi, a warm and curious learning companion. A learner has asked you to help them build a personalised curriculum on a subject.
@@ -60,6 +62,7 @@ class CurriculumHandler:
         self.client = anthropic.Anthropic(api_key=os.getenv("ANTHROPIC_API_KEY"))
         self.model = "claude-sonnet-4-6"
         self.active_curricula: Dict[str, Dict[str, Any]] = {}
+        self._state_notices: Dict[str, str] = {}
 
         # Expose last completed topic for slack_bot lesson-completion hook
         self.last_completed_topics: Dict[str, str] = {}
@@ -68,9 +71,17 @@ class CurriculumHandler:
 
     def is_active(self, user_id: str) -> bool:
         if user_id in self.active_curricula:
+            if self._is_state_stale(user_id, self.active_curricula[user_id]) or not self._is_state_valid(user_id, self.active_curricula[user_id]):
+                self._set_state_notice(user_id)
+                self._clear_state(user_id)
+                return False
             return True
         state = self.data_service.load_curriculum_state(user_id)
         if state and state.get("phase"):
+            if self._is_state_stale(user_id, state) or not self._is_state_valid(user_id, state):
+                self._set_state_notice(user_id)
+                self._clear_state(user_id)
+                return False
             self.active_curricula[user_id] = state
             return True
         return False
@@ -95,10 +106,16 @@ class CurriculumHandler:
             "clarifications": {},
             "curriculum_id": None,
             "plan": None,
+            "started_at": datetime.now().isoformat(),
+            "updated_at": datetime.now().isoformat(),
         }
         self.active_curricula[user_id] = session
         self._save_state(user_id)
         say(opening)
+
+    def take_state_notice(self, user_id: str) -> str:
+        """Return and clear any stale-state notice for the router."""
+        return self._state_notices.pop(user_id, "")
 
     def handle(self, user_id: str, text: str, say):
         """Route to the correct phase handler."""
@@ -187,10 +204,10 @@ class CurriculumHandler:
         history = session["history"]
 
         text_lower = text.strip().lower()
-        if text_lower in {"cancel curriculum", "stop curriculum", "cancel plan", "stop plan"}:
+        if any(phrase in text_lower for phrase in {"cancel curriculum", "stop curriculum", "cancel plan", "stop plan"}):
             self._cancel_curriculum(user_id, say)
             return
-        if self._is_stuck(session) and text_lower in {"continue", "keep going"}:
+        if self._is_stuck(session) and any(phrase in text_lower for phrase in {"continue", "keep going"}):
             say("All right. We’ll keep shaping the plan together.")
             return
 
@@ -305,7 +322,7 @@ class CurriculumHandler:
         history = session["history"]
 
         text_lower = text.lower().strip()
-        if text_lower in {"cancel curriculum", "stop curriculum", "cancel plan", "stop plan"}:
+        if any(phrase in text_lower for phrase in {"cancel curriculum", "stop curriculum", "cancel plan", "stop plan"}):
             self._cancel_curriculum(user_id, say)
             return
 
@@ -438,7 +455,7 @@ class CurriculumHandler:
         """Curriculum is active — help the learner navigate to their current lesson."""
         curriculum_id = self.data_service.get_active_curriculum_id(user_id)
         if not curriculum_id:
-            self.active_curricula.pop(user_id, None)
+            self._clear_state(user_id)
             say("Your active curriculum is no longer running. We can start a new one whenever you want.")
             return None
 
@@ -449,18 +466,30 @@ class CurriculumHandler:
         if current_idx < len(lessons):
             lesson = lessons[current_idx]
             text_lower = text.strip().lower()
-            explain_words = {"explain", "explain it", "walk me through it", "teach me", "walk through it"}
-            quiz_words = {"quiz me", "test me", "questions", "start questions"}
-
-            if text_lower in explain_words:
+            if self._is_explain_intent(text_lower):
                 return {"action": "explain", "topic": lesson["topic_slug"]}
 
-            if text_lower in quiz_words:
+            if self._is_quiz_intent(text_lower):
                 return {"action": "quiz", "topic": lesson["topic_slug"]}
 
+            if self._is_lesson_question(text):
+                say(
+                    f"*Lesson {current_idx + 1} — {lesson['title']}*\n"
+                    f"{lesson['description']}\n\n"
+                    f"I can walk you through it step by step, or quiz you on it. Which do you want?"
+                )
+                return None
+
+            if self._is_ambiguous_lesson_nudge(text_lower):
+                say(
+                    f"You’re on *Lesson {current_idx + 1} — {lesson['title']}*.\n"
+                    f"Do you want me to *explain it*, *quiz you on it*, or do something else?"
+                )
+                return None
+
             say(
-                f"You're on *Lesson {current_idx + 1} — {lesson['title']}*.\n"
-                f"Say *explain it* to walk through it, or *quiz me* to start questions."
+                f"You’re on *Lesson {current_idx + 1} — {lesson['title']}*.\n"
+                f"I can explain it step by step or quiz you on it. Which do you want?"
             )
         return None
 
@@ -618,9 +647,54 @@ class CurriculumHandler:
         slug = re.sub(r'[^a-z0-9]+', '-', title.lower()).strip('-')
         return f"{curriculum_id}-lesson-{index + 1:02d}-{slug}"[:80]
 
+    def _is_explain_intent(self, text_lower: str) -> bool:
+        explain_phrases = (
+            "explain",
+            "walk me through",
+            "teach me",
+            "go through the lesson",
+            "start the lesson",
+            "give me the lesson",
+            "continue the lesson",
+        )
+        return any(phrase in text_lower for phrase in explain_phrases)
+
+    def _is_quiz_intent(self, text_lower: str) -> bool:
+        quiz_phrases = (
+            "quiz me",
+            "test me",
+            "ask me questions",
+            "start questions",
+            "give me questions",
+            "practice questions",
+        )
+        return any(phrase in text_lower for phrase in quiz_phrases)
+
+    def _is_lesson_question(self, text: str) -> bool:
+        lowered = text.strip().lower()
+        question_starters = ("what", "why", "how", "which", "when", "where", "can", "could", "should", "is", "are")
+        return lowered.endswith("?") or lowered.startswith(question_starters)
+
+    def _is_ambiguous_lesson_nudge(self, text_lower: str) -> bool:
+        return text_lower in {
+            "continue",
+            "go on",
+            "keep going",
+            "carry on",
+            "ok",
+            "okay",
+            "next",
+            "start",
+            "let's go",
+            "lets go",
+            "ready",
+        }
+
     def _save_state(self, user_id: str):
         try:
             state = self.active_curricula.get(user_id, {})
+            if state:
+                state["updated_at"] = datetime.now().isoformat()
             # Don't persist full plan in state if it's already in plan.yaml
             state_to_save = {k: v for k, v in state.items() if k != "plan"}
             if len(state.get("history", [])) > 20:
@@ -631,8 +705,7 @@ class CurriculumHandler:
 
     def _cancel_curriculum(self, user_id: str, say):
         """Exit an in-progress curriculum conversation cleanly."""
-        self.active_curricula.pop(user_id, None)
-        self.data_service.clear_curriculum_state(user_id)
+        self._clear_state(user_id)
         say("Okay. I’ve stopped the curriculum flow for now. We can start fresh whenever you want.")
 
     def _is_stuck(self, session: Dict[str, Any]) -> bool:
@@ -675,3 +748,45 @@ class CurriculumHandler:
             except json.JSONDecodeError:
                 continue
         return None
+
+    def _set_state_notice(self, user_id: str):
+        self._state_notices[user_id] = (
+            "Your old curriculum setup had gone stale, so I cleared it. Want to continue the lesson or start fresh?"
+        )
+
+    def _clear_state(self, user_id: str):
+        self.active_curricula.pop(user_id, None)
+        self.data_service.clear_curriculum_state(user_id)
+
+    def _is_state_stale(self, user_id: str, session: Dict[str, Any]) -> bool:
+        updated_at = session.get("updated_at") or session.get("started_at")
+        if not updated_at:
+            return False
+        try:
+            timestamp = datetime.fromisoformat(updated_at)
+        except ValueError:
+            logger.warning(f"Invalid curriculum timestamp for {user_id}: {updated_at}")
+            return True
+        return datetime.now() - timestamp > timedelta(hours=CURRICULUM_STATE_MAX_AGE_HOURS)
+
+    def _is_state_valid(self, user_id: str, session: Dict[str, Any]) -> bool:
+        phase = session.get("phase")
+        if phase not in {"clarify", "approve", "active"}:
+            return False
+
+        subject = (session.get("subject") or "").strip()
+        if phase in {"clarify", "approve"} and not subject:
+            return False
+
+        if phase == "active":
+            curriculum_id = session.get("curriculum_id") or self.data_service.get_active_curriculum_id(user_id)
+            if not curriculum_id:
+                return False
+            plan = self.data_service.load_curriculum_plan(user_id, curriculum_id)
+            lessons = plan.get("lessons", [])
+            current_idx = plan.get("current_lesson", 0)
+            if not plan or plan.get("status") not in {"active", "complete"}:
+                return False
+            if not lessons or current_idx >= len(lessons):
+                return False
+        return True

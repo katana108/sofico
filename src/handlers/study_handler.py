@@ -38,7 +38,7 @@ class StudyHandler:
     def handle(self, event, say, preference_overrides: Optional[Dict[str, Any]] = None):
         """Handle study request"""
         user = event.get("user")
-        text = event.get("text", "").lower()
+        text = event.get("text", "")
 
         # Check if user has an active session
         if user in self.active_sessions:
@@ -199,6 +199,16 @@ class StudyHandler:
         q = questions[idx]
         total = len(questions)
         say(f"_Back to your quiz —_ _{idx + 1}/{total}_ — *{q['topic']}*\n\n{q['text']}")
+
+    def cancel_session(self, user: str):
+        """Drop an active quiz session without sending the normal closing flow."""
+        session = self.active_sessions.get(user)
+        if not session:
+            return
+        session.pop("awaiting_self_grade", None)
+        session.pop("pending_question", None)
+        session.pop("pending_answer", None)
+        del self.active_sessions[user]
 
     def _ask_next_question(self, user: str, say):
         """Ask the next question in the session"""

@@ -159,13 +159,14 @@ class SofiSlackBot:
             logger.info(f"Skipping duplicate event for {user} ts={ts}")
             return
 
-        text = event.get("text", "").lower()
+        raw_text = event.get("text", "")
 
-        # Remove bot mention if present
-        text = self._clean_message(text)
-        text_stripped = text.strip()
+        # Remove bot mention if present, but preserve the learner's original casing.
+        raw_text = self._clean_message(raw_text)
+        raw_text_stripped = raw_text.strip()
+        normalized_text = raw_text_stripped.lower()
 
-        logger.info(f"Received message from {user}: {text}")
+        logger.info(f"Received message from {user}: {raw_text_stripped}")
 
         # Wrap say() to capture Sofi's responses into the buffer
         memory_say = self._make_memory_say(user, say)
@@ -173,12 +174,24 @@ class SofiSlackBot:
         # ── FIRST: Active onboarding takes priority ───────────────────────────
         # Check onboarding BEFORE timeout — timeout generates a 6-second API call
         # which causes a noticeable delay and makes users re-send messages.
-        if self.onboarding_handler.is_active(user):
-            if self._should_bypass_update_onboarding(user, text_stripped):
-                self.onboarding_handler.clear(user)
+        onboarding_active = self.onboarding_handler.is_active(user)
+        onboarding_notice = self.onboarding_handler.take_state_notice(user)
+        if onboarding_active:
+            mode_request = self._classify_active_mode_shift(user, raw_text_stripped, normalized_text, "onboarding")
+            if mode_request and mode_request["kind"] == "explicit":
+                self.onboarding_handler.persist_partial_profile(user)
+                self._dispatch_direct_action(mode_request["action"], mode_request.get("params", {}), event, user, memory_say)
+                return
+            if mode_request and mode_request["kind"] == "ambiguous":
+                self.memory_service.add_message(user, "user", raw_text_stripped)
+                memory_say("Do you want to keep shaping your setup, or switch to something like a lesson, quiz, or study plan?")
+                return
+
+            if self._should_bypass_update_onboarding(user, normalized_text):
+                self.onboarding_handler.persist_partial_profile(user)
             else:
-                self.memory_service.add_message(user, "user", text_stripped)
-                if text_stripped in ["skip setup", "skip", "skip onboarding"]:
+                self.memory_service.add_message(user, "user", raw_text_stripped)
+                if normalized_text in ["skip setup", "skip", "skip onboarding"]:
                     self.onboarding_handler.clear(user)
                     memory_say("No problem! Say *quiz me* whenever you're ready.")
                     return
@@ -190,30 +203,54 @@ class SofiSlackBot:
         if timed_out:
             self._temporary_preference_overrides.pop(user, None)
             self._clear_recent_task_state(user)
-        self.memory_service.add_message(user, "user", text_stripped)
+        self.memory_service.add_message(user, "user", raw_text_stripped)
+
+        if onboarding_notice and self._should_surface_state_notice(normalized_text, "onboarding"):
+            memory_say(onboarding_notice)
 
         # ── AUTO-ONBOARD: Brand new user, but don't block explicit task requests ─────────
-        if self._should_auto_onboard(user, text_stripped):
+        if self._should_auto_onboard(user, normalized_text):
             self.onboarding_handler.start(user, memory_say)
             return
 
         # ── PENDING UPLOAD: Topic confirmation waiting ────────────────────────
         if self.upload_handler.has_pending(user):
-            self.upload_handler.handle_pending(user, text_stripped, memory_say)
+            self.upload_handler.handle_pending(user, raw_text_stripped, memory_say)
             return
 
         # ── ACTIVE CURRICULUM SESSION ─────────────────────────────────────────
-        if self.curriculum_handler.is_active(user):
-            post_action = self.curriculum_handler.handle(user, text_stripped, memory_say)
+        curriculum_active = self.curriculum_handler.is_active(user)
+        curriculum_notice = self.curriculum_handler.take_state_notice(user)
+        if curriculum_active:
+            mode_request = self._classify_active_mode_shift(user, raw_text_stripped, normalized_text, "curriculum")
+            if mode_request and mode_request["kind"] == "explicit":
+                self._dispatch_direct_action(mode_request["action"], mode_request.get("params", {}), event, user, memory_say)
+                return
+            if mode_request and mode_request["kind"] == "ambiguous":
+                memory_say("Do you want to keep going with this lesson, switch tasks, or pause here?")
+                return
+
+            post_action = self.curriculum_handler.handle(user, raw_text_stripped, memory_say)
             if post_action:
                 self._handle_post_action(post_action, event, user, memory_say)
             return
+        if curriculum_notice and self._should_surface_state_notice(normalized_text, "curriculum"):
+            memory_say(curriculum_notice)
 
         # ── ACTIVE EXPLANATION SESSION ────────────────────────────────────────
         if self.explanation_handler.is_active(user):
+            mode_request = self._classify_active_mode_shift(user, raw_text_stripped, normalized_text, "explanation")
+            if mode_request and mode_request["kind"] == "explicit":
+                self.explanation_handler.cancel(user)
+                self._dispatch_direct_action(mode_request["action"], mode_request.get("params", {}), event, user, memory_say)
+                return
+            if mode_request and mode_request["kind"] == "ambiguous":
+                memory_say("Do you want me to keep explaining, wrap up, or switch to something else?")
+                return
+
             post_action = self.explanation_handler.handle(
                 user,
-                text_stripped,
+                raw_text_stripped,
                 memory_say,
                 preference_overrides=self._temporary_preference_overrides.get(user),
             )
@@ -223,6 +260,15 @@ class SofiSlackBot:
 
         # ── ACTIVE STUDY SESSION ──────────────────────────────────────────────
         if user in self.study_handler.active_sessions:
+            mode_request = self._classify_active_mode_shift(user, raw_text_stripped, normalized_text, "study")
+            if mode_request and mode_request["kind"] == "explicit":
+                self.study_handler.cancel_session(user)
+                self._dispatch_direct_action(mode_request["action"], mode_request.get("params", {}), event, user, memory_say)
+                return
+            if mode_request and mode_request["kind"] == "ambiguous":
+                memory_say("Do you want to answer this question, skip it, end the quiz, or switch to something else?")
+                return
+
             self.study_handler.handle(
                 event,
                 memory_say,
@@ -237,18 +283,18 @@ class SofiSlackBot:
         # ── PENDING PREFERENCE UPDATE ────────────────────────────────────────
         # Only runs when no active session — won't interrupt a quiz or explanation.
         if self._has_pending_preference_update(user):
-            self._handle_pending_preference_update(user, text_stripped, memory_say)
+            self._handle_pending_preference_update(user, normalized_text, memory_say)
             return
 
         # ── LIVE PREFERENCE FEEDBACK ─────────────────────────────────────────
-        preference_signal = self._detect_preference_feedback(text_stripped)
+        preference_signal = self._detect_preference_feedback(normalized_text)
         if preference_signal:
             self._start_preference_update(user, preference_signal, memory_say)
             return
 
         # ── RECENT TASK CONTINUATION ─────────────────────────────────────────
         recent_task = self._load_recent_task_state(user)
-        if self._should_resume_recent_task(text_stripped, recent_task):
+        if self._should_resume_recent_task(normalized_text, recent_task):
             if self._resume_recent_task(user, recent_task, event, memory_say):
                 return
 
@@ -258,7 +304,7 @@ class SofiSlackBot:
         memory_context = self.memory_service.get_memory_context(user)
 
         result = self.session_response_service.get_sofi_response(
-            message=text_stripped,
+            message=raw_text_stripped,
             user_id=user,
             history=history,
             available_topics=available_topics,
@@ -272,13 +318,16 @@ class SofiSlackBot:
 
         logger.info(f"Sofi action: {action}")
 
-        # Actions that launch their own handler with an opening message:
-        # pass sofi_message to them as the opening so only ONE message is sent.
-        # For actions that don't generate their own opening (progress, upload),
-        # send sofi_message normally first.
-        HANDLER_OPENS = {"quiz", "explain", "customize", "curriculum", "progress", "upload"}
-        if sofi_message and action not in HANDLER_OPENS:
-            memory_say(sofi_message)
+        self._execute_action(action, params, event, user, memory_say, sofi_message=sofi_message)
+
+        # Passively capture name from conversation if profile has none yet
+        self._capture_name_if_missing(user)
+
+    def _execute_action(self, action, params, event, user, say, sofi_message: str = ""):
+        """Execute a routed action, optionally reusing Sofi's opening message."""
+        handler_opens = {"quiz", "explain", "customize", "curriculum", "progress", "upload"}
+        if sofi_message and action not in handler_opens:
+            say(sofi_message)
 
         if action == "quiz":
             topic = params.get("topic")
@@ -295,20 +344,20 @@ class SofiSlackBot:
                 event_copy["text"] = f"quiz me on {topic}"
                 self.study_handler.handle(
                     event_copy,
-                    memory_say,
+                    say,
                     preference_overrides=self._temporary_preference_overrides.get(user),
                 )
             else:
                 self.study_handler.handle(
                     event,
-                    memory_say,
+                    say,
                     preference_overrides=self._temporary_preference_overrides.get(user),
                 )
             if user not in self.study_handler.active_sessions:
                 self.memory_service.end_session(user)
+            return
 
-        elif action == "explain":
-            # explanation_handler generates its own substantive opening — skip sofi_message
+        if action == "explain":
             topic = params.get("topic")
             self._save_recent_task_state(
                 user,
@@ -322,25 +371,27 @@ class SofiSlackBot:
                 self.explanation_handler.start(
                     user,
                     topic,
-                    memory_say,
+                    say,
                     preference_overrides=self._temporary_preference_overrides.get(user),
                     from_curriculum=self.curriculum_handler.is_active(user),
                 )
             else:
-                memory_say(sofi_message or "Which topic would you like me to walk you through?")
+                say(sofi_message or "Which topic would you like me to walk you through?")
+            return
 
-        elif action == "progress":
+        if action == "progress":
             if self.memory_service.is_weekly_report_due(user):
                 report = self.memory_service.generate_and_save_weekly_report(user)
                 if report:
-                    memory_say(report)
-            self.progress_handler.handle(event, memory_say)
+                    say(report)
+            self.progress_handler.handle(event, say)
+            return
 
-        elif action == "upload":
-            self.upload_handler.handle(event, memory_say)
+        if action == "upload":
+            self.upload_handler.handle(event, say)
+            return
 
-        elif action == "customize":
-            # Pass sofi_message as the opening so the handler doesn't generate a second one
+        if action == "customize":
             self._save_recent_task_state(
                 user,
                 {
@@ -348,26 +399,27 @@ class SofiSlackBot:
                     "updated_at": datetime.now().isoformat(),
                 }
             )
-            self.onboarding_handler.start(user, memory_say, is_update=True, opening=sofi_message)
+            self.onboarding_handler.start(user, say, is_update=True, opening=sofi_message or None)
+            return
 
-        elif action == "curriculum":
+        if action == "curriculum":
             subject = (params.get("subject") or "").strip()
             if not subject:
-                memory_say(sofi_message or "What subject do you want to build a study plan for?")
-            else:
-                self._save_recent_task_state(
-                    user,
-                    {
-                        "kind": "curriculum",
-                        "subject": subject,
-                        "updated_at": datetime.now().isoformat(),
-                    }
-                )
-                # Pass sofi_message as the opening so the handler doesn't generate a second one
-                self.curriculum_handler.start(user, subject, memory_say, opening=sofi_message)
+                say(sofi_message or "What subject do you want to build a study plan for?")
+                return
+            self._save_recent_task_state(
+                user,
+                {
+                    "kind": "curriculum",
+                    "subject": subject,
+                    "updated_at": datetime.now().isoformat(),
+                }
+            )
+            self.curriculum_handler.start(user, subject, say, opening=sofi_message or None)
 
-        # Passively capture name from conversation if profile has none yet
-        self._capture_name_if_missing(user)
+    def _dispatch_direct_action(self, action, params, event, user, say):
+        """Execute an explicit mode switch without asking the general chat brain first."""
+        self._execute_action(action, params, event, user, say, sofi_message="")
 
     def _capture_name_if_missing(self, user_id: str):
         """Save a minimal profile if no name is known yet — lets the brain address the user."""
@@ -414,6 +466,61 @@ class SofiSlackBot:
             logger.info(f"Saved minimal profile for {user_id} with name={name}")
         except Exception as e:
             logger.warning(f"Could not save minimal profile for {user_id}: {e}")
+
+    def _classify_active_mode_shift(self, user_id: str, raw_text: str, normalized_text: str, mode: str):
+        """Decide whether an active-mode message is an explicit switch, an ambiguous nudge, or normal in-mode input."""
+        ambiguous_words = {
+            "continue", "go on", "keep going", "carry on", "ok", "okay",
+            "next", "start", "wait", "hold on", "let's go", "lets go",
+        }
+        if normalized_text in ambiguous_words:
+            if mode in {"onboarding", "explanation", "study"}:
+                return {"kind": "ambiguous"}
+            return None
+
+        explicit = self.session_response_service._infer_explicit_action(
+            raw_text,
+            self.data_service.get_available_topics(user_id),
+        )
+        if not explicit:
+            return None
+
+        action = explicit.get("action")
+        if not action:
+            return None
+
+        if mode == "onboarding":
+            if action != "customize":
+                return {"kind": "explicit", "action": action, "params": explicit.get("params", {})}
+            return None
+
+        if mode == "curriculum":
+            if action in {"customize", "progress", "upload", "curriculum"}:
+                return {"kind": "explicit", "action": action, "params": explicit.get("params", {})}
+            return None
+
+        if mode == "explanation":
+            if action in {"quiz", "customize", "progress", "upload", "curriculum"}:
+                return {"kind": "explicit", "action": action, "params": explicit.get("params", {})}
+            return None
+
+        if mode == "study":
+            if action in {"explain", "customize", "progress", "upload", "curriculum"}:
+                return {"kind": "explicit", "action": action, "params": explicit.get("params", {})}
+            return None
+
+        return None
+
+    def _should_surface_state_notice(self, normalized_text: str, mode: str) -> bool:
+        """Only surface stale-state notices when the learner seems to still be engaging with that mode."""
+        if normalized_text in {"continue", "go on", "keep going", "carry on", "next", "start", "let's go", "lets go"}:
+            return True
+
+        if mode == "onboarding":
+            relevant_words = ("setup", "preferences", "customize", "style", "teach")
+        else:
+            relevant_words = ("curriculum", "plan", "lesson", "course", "study plan", "continue")
+        return any(word in normalized_text for word in relevant_words)
 
     def _save_recent_task_state(self, user_id: str, state: dict):
         """Persist a small explicit record of the most recent high-level task."""
@@ -593,19 +700,19 @@ class SofiSlackBot:
         permanent_words = {"from now on", "permanently", "permanent", "save it", "yes", "yeah", "yep", "please do"}
         cancel_words = {"no", "cancel", "never mind", "nevermind", "don't change it", "leave it"}
 
-        if normalized in temporary_words:
+        if any(word in normalized for word in temporary_words):
             self._apply_temporary_preference_update(user_id, update)
             self._pending_preference_updates.pop(user_id, None)
             say("Okay. I'll treat that as a temporary adjustment for this conversation.")
             return
 
-        if normalized in permanent_words:
+        if any(word in normalized for word in permanent_words):
             self._save_preference_update(user_id, update)
             self._pending_preference_updates.pop(user_id, None)
             say("Okay. I've saved that as part of how I should teach you going forward.")
             return
 
-        if normalized in cancel_words:
+        if any(word in normalized for word in cancel_words):
             self._pending_preference_updates.pop(user_id, None)
             say("No problem. I won't change that preference.")
             return

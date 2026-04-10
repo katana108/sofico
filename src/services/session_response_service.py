@@ -199,6 +199,17 @@ If the recent history contains a line like [system-note] latest_intent=..., trea
                 topic = None
             return {"action": "explain", "params": {"topic": topic} if topic else {}}
 
+        lesson_phrases = (
+            "give me the lesson",
+            "start lesson",
+            "start the lesson",
+            "continue lesson",
+            "continue the lesson",
+            "walk through the lesson",
+        )
+        if any(phrase in normalized for phrase in lesson_phrases):
+            return {"action": "explain", "params": {}}
+
         curriculum_match = re.search(
             r"\b(?:build|create|make|design|plan)\b.*\b(?:curriculum|study plan|course plan|learning plan|course)\b(?:\s+(?:for|on)\s+(.+))?$",
             normalized,
