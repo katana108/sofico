@@ -111,6 +111,10 @@ Agreed direction now:
 - keep milestone 1 practical and shippable
 - move richer dreaming, compaction, and advanced retrieval depth into later milestones unless a smaller version is required for the first working brain
 - include a simple reflection pass and structured student-memory updates in milestone 1 because they are part of Sofi feeling temporally coherent
+- split V2 bootstrap/personality layers into:
+  - `SOUL.md` for core self
+  - `IDENTITY.md` for presentation/persona
+  - `TEACHING.md` for instructional method
 
 ### V2 milestone checkpoint
 
@@ -143,6 +147,102 @@ Milestone 1B completed:
 - verified `ADD / UPDATE / NOOP` semantics in smoke testing, with `UPDATE` preserving history by marking the prior belief as `superseded`
 
 This is the first working slice of V2 memory identity. It still is not wired into live tutoring behavior yet.
+
+Bootstrap identity/teaching files now also exist:
+
+- `src/orchestrator/bootstrap/SOUL.md`
+- `src/orchestrator/bootstrap/IDENTITY.md`
+- `src/orchestrator/bootstrap/TEACHING.md`
+
+These are still static bootstrap files for now. They are not yet loaded into the live Slack tutoring flow.
+
+Student profile documents now also exist:
+
+- `src/orchestrator/student_profile/STUDENT_MODEL.md`
+- `src/orchestrator/student_profile/student_model.yaml`
+
+These define the readable and structured student-model views separately from the teacher bootstrap files.
+
+Bootstrap loader checkpoint:
+
+- `src/orchestrator/bootstrap_loader.py` now loads:
+  - `SOUL.md`
+  - `IDENTITY.md`
+  - `TEACHING.md`
+  - the per-learner student model
+- identity and teaching files now have lightweight structured-default parsing
+- orchestrator bootstrap context now exposes all four layers for milestone testing
+
+Capability registry checkpoint:
+
+- added `src/orchestrator/capability_registry.py`
+- defined 8 first-pass capabilities:
+  - `converse`
+  - `explain`
+  - `ingest_material`
+  - `create_study_artifacts`
+  - `plan_study`
+  - `review`
+  - `show_progress`
+  - `research`
+- each capability now has:
+  - purpose
+  - user intents
+  - inputs
+  - reads/writes
+  - code-path mapping
+  - artifact/research flags
+- orchestrator now exposes the registry instead of a placeholder capability summary
+
+Teacher model + artifact checkpoint:
+
+- added `src/orchestrator/bootstrap/teacher_model.yaml` as the structured teacher system view
+- bootstrap loader now loads:
+  - `SOUL.md`
+  - `teacher_model.yaml`
+  - `IDENTITY.md`
+  - `TEACHING.md`
+  - the per-learner student model
+- added `src/orchestrator/artifact_store.py`
+- `StudyArtifactType` now reflects the cleaner domain set:
+  - `uploaded_source`
+  - `notes`
+  - `question_set`
+  - `course_plan`
+  - `lesson_material`
+- artifact store can now persist and query learner artifacts by type and topic
+
+Milestone 1 completion checkpoint:
+
+- upload pipeline now registers artifacts:
+  - uploaded source
+  - notes
+  - question set
+- curriculum pipeline now registers artifacts:
+  - course plan
+  - lesson material
+  - linked question set
+- added `src/orchestrator/reflection_engine.py`
+- reflection V1 can now turn structured session evidence into student-model updates
+- orchestrator now has a first decision loop that selects a capability instead of always returning a pure scaffold result
+- added `src/orchestrator/context_view.py`
+- stored history is now explicitly separated from the reduced LLM-facing context view
+
+Milestone 1 is now practically complete:
+
+- teacher model exists in readable + structured form
+- student model exists in readable + structured form
+- domain knowledge now has a first artifact registry
+- capability registry exists
+- reflection V1 exists
+- context-view separation exists
+- first decision loop exists
+
+What is still intentionally rough:
+
+- the decision loop is heuristic, not a full classifier
+- reflection is lightweight, not yet dreaming/deep synthesis
+- live Slack traffic is not yet routed through the new orchestrator
 
 ### Customization direction agreed in chat
 

@@ -183,3 +183,23 @@ Use this section to record each milestone outcome briefly:
   Tested: `python3 -m compileall /Users/amikeda/Smithy/sofi/src` and `PYTHONPATH=/Users/amikeda/Smithy/sofi/src /Users/amikeda/Smithy/sofi/venv/bin/python` smoke test for teacher-soul load plus student-model `ADD` and `UPDATE`
   Result: passed; old learner beliefs can now be marked `superseded` while the new belief becomes active
   Next move: define the first capability registry and connect the orchestrator to teacher model + student model + artifact awareness, still without live Slack routing
+- 2026-04-15
+  Built: full bootstrap stack loading for `SOUL.md`, `IDENTITY.md`, `TEACHING.md`, and the student model
+  Tested: `python3 -m compileall /Users/amikeda/Smithy/sofi/src` and `PYTHONPATH=/Users/amikeda/Smithy/sofi/src /Users/amikeda/Smithy/sofi/venv/bin/python` smoke test validating structured default extraction from identity and teaching bootstrap files
+  Result: passed; orchestrator can now load the teacher stack as runtime context rather than only the soul file
+  Next move: replace the capability summary sketch with a real capability registry contract
+- 2026-04-15
+  Built: first real capability registry with product-level capabilities mapped to existing handlers/services
+  Tested: `python3 -m compileall /Users/amikeda/Smithy/sofi/src` and `PYTHONPATH=/Users/amikeda/Smithy/sofi/src /Users/amikeda/Smithy/sofi/venv/bin/python` smoke test validating capability names and orchestrator exposure
+  Result: passed; orchestrator now exposes 8 named capabilities instead of a placeholder summary
+  Next move: make StudyArtifact real as a stored/indexed domain object and begin wiring capabilities to artifact awareness
+- 2026-04-15
+  Built: structured `teacher_model.yaml` plus the first artifact store/registry
+  Tested: `python3 -m compileall /Users/amikeda/Smithy/sofi/src` and `PYTHONPATH=/Users/amikeda/Smithy/sofi/src /Users/amikeda/Smithy/sofi/venv/bin/python` smoke test validating teacher-model load and artifact creation/retrieval
+  Result: passed; teacher model now has a true system view and artifacts can now be stored and queried by type/topic
+  Next move: connect existing upload/curriculum outputs into the artifact store and start using artifacts in current-focus resolution
+- 2026-04-15
+  Built: artifact wiring for upload/curriculum outputs, reflection engine V1, first orchestrator decision loop, and stored-history vs context-view split
+  Tested: `python3 -m compileall /Users/amikeda/Smithy/sofi/src` plus smoke tests for artifact registration, capability selection, reflection update generation, and context-view reduction (12 stored messages -> 8-context view)
+  Result: passed; Milestone 1 is now functionally complete as the first working V2 brain foundation
+  Next move: Milestone 2 should deepen memory and begin integrating the new orchestrator path into real tutoring flows

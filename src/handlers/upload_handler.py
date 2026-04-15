@@ -10,6 +10,8 @@ from pathlib import Path
 from datetime import date
 from typing import Dict, Any, Optional
 
+from orchestrator.artifact_store import ArtifactStore
+from orchestrator.models import StudyArtifactType
 from services.document_parser_service import DocumentParserService
 from services.file_extraction_service import FileExtractionService
 
@@ -19,12 +21,13 @@ logger = logging.getLogger(__name__)
 class UploadHandler:
     """Handles document uploads and processing"""
 
-    def __init__(self, gitlab_service, slack_app=None, session_response_service=None):
+    def __init__(self, gitlab_service, slack_app=None, session_response_service=None, artifact_store=None):
         self.data_service = gitlab_service
         self.slack_app = slack_app
         self.response_service = session_response_service
         self.parser = DocumentParserService()
         self.extractor = FileExtractionService(slack_client=slack_app)
+        self.artifact_store = artifact_store or ArtifactStore()
         # Pending uploads waiting for user topic confirmation
         # user_id → {"result": ..., "suggested_topic": ...}
         self.pending_uploads: Dict[str, Any] = {}
@@ -232,6 +235,13 @@ class UploadHandler:
 
             # Update index
             self._update_index_via_service(user, folder_topic, questions, tags)
+            self._register_saved_artifacts(
+                user=user,
+                folder_topic=folder_topic,
+                doc_name=doc_name,
+                result=result,
+                is_new_folder=is_new_folder,
+            )
 
             if is_new_folder:
                 say(
@@ -249,6 +259,56 @@ class UploadHandler:
         except Exception as e:
             logger.error(f"Error saving study document: {e}")
             say(f"I had trouble saving the document: {str(e)}\nPlease try again.")
+
+    def _register_saved_artifacts(
+        self,
+        user: str,
+        folder_topic: str,
+        doc_name: str,
+        result: Dict[str, Any],
+        is_new_folder: bool,
+    ):
+        """Register notes and question outputs in the artifact store."""
+        source_label = result.get("source") or "uploaded material"
+        source_path = f"{folder_topic}/{doc_name}.md"
+
+        self.artifact_store.add_artifact(
+            user_id=user,
+            artifact_type=StudyArtifactType.UPLOADED_SOURCE,
+            title=source_label,
+            topic=folder_topic,
+            source_path=source_path if is_new_folder else "",
+            metadata={
+                "source_label": source_label,
+                "source_kind": "ingested_material",
+                "doc_name": doc_name,
+            },
+        )
+
+        notes_artifact = self.artifact_store.add_artifact(
+            user_id=user,
+            artifact_type=StudyArtifactType.NOTES,
+            title=doc_name,
+            topic=folder_topic,
+            source_path=source_path,
+            metadata={
+                "tags": result.get("tags", []),
+                "question_count": len(result.get("questions", [])),
+            },
+        )
+
+        self.artifact_store.add_artifact(
+            user_id=user,
+            artifact_type=StudyArtifactType.QUESTION_SET,
+            title=f"{doc_name} questions",
+            topic=folder_topic,
+            source_path=source_path,
+            source_artifact_id=notes_artifact.artifact_id,
+            metadata={
+                "question_count": len(result.get("questions", [])),
+                "tags": result.get("tags", []),
+            },
+        )
 
     def _save_pending_state(self, user_id: str):
         """Persist pending upload confirmation state if the data service supports it."""

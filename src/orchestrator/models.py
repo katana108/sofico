@@ -23,13 +23,11 @@ class FocusKind(str, Enum):
 class StudyArtifactType(str, Enum):
     """First-class learning objects Sofi can create or use."""
 
-    SOURCE_FILE = "source_file"
-    PARSED_DOCUMENT = "parsed_document"
+    UPLOADED_SOURCE = "uploaded_source"
     NOTES = "notes"
-    FLASHCARDS = "flashcards"
-    QUIZ_SET = "quiz_set"
-    LESSON = "lesson"
-    STUDY_GUIDE = "study_guide"
+    QUESTION_SET = "question_set"
+    COURSE_PLAN = "course_plan"
+    LESSON_MATERIAL = "lesson_material"
 
 
 @dataclass

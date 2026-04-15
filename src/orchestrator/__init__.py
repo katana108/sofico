@@ -6,6 +6,9 @@ models and the orchestrator contract before wiring live Slack traffic through it
 """
 
 from .bootstrap_loader import BootstrapLoader, OrchestratorBootstrapContext
+from .artifact_store import ArtifactStore
+from .capability_registry import CapabilityRegistry, CapabilitySpec
+from .context_view import ContextView, ContextViewBuilder
 from .models import (
     ConversationState,
     CurrentFocus,
@@ -16,6 +19,7 @@ from .models import (
     TurnContext,
 )
 from .orchestrator import SofiOrchestrator
+from .reflection_engine import ReflectionEngine, SessionReflectionInput
 from .student_model import (
     StudentMemoryDecision,
     StudentMemoryEntry,
@@ -25,12 +29,19 @@ from .student_model import (
 )
 
 __all__ = [
+    "ArtifactStore",
     "BootstrapLoader",
+    "CapabilityRegistry",
+    "CapabilitySpec",
+    "ContextView",
+    "ContextViewBuilder",
     "ConversationState",
     "CurrentFocus",
     "FocusKind",
     "OrchestratorBootstrapContext",
     "OrchestratorResult",
+    "ReflectionEngine",
+    "SessionReflectionInput",
     "StudyArtifact",
     "StudyArtifactType",
     "StudentMemoryDecision",
