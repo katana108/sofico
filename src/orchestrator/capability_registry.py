@@ -49,6 +49,31 @@ class CapabilityRegistry:
         """Define the first real V2 capability set."""
         capabilities = [
             CapabilitySpec(
+                name="onboard_user",
+                category="setup",
+                purpose="Collect the minimum learner setup needed for Sofico to personalize teaching and persist it in the student model.",
+                user_intents=[
+                    "first-time setup",
+                    "new learner introduction",
+                    "quick tutor configuration",
+                ],
+                inputs_needed=["learner answers", "student model shell", "teacher bootstrap defaults"],
+                reads_from=[
+                    "student model",
+                    "teacher bootstrap stack",
+                ],
+                writes_to=[
+                    "student model",
+                    "later: readable learner profile view",
+                ],
+                existing_code_paths=[
+                    "src/orchestrator/onboarding_flow.py",
+                ],
+                can_use_research=False,
+                creates_artifacts=False,
+                notes="This is the first live Sofico onboarding slice. It replaces the old onboarding path for new users.",
+            ),
+            CapabilitySpec(
                 name="converse",
                 category="conversation",
                 purpose="Handle natural tutoring conversation, clarification, and lightweight chat without forcing a workflow.",

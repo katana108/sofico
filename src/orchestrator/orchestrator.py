@@ -57,7 +57,7 @@ class SofiOrchestrator:
         state = conversation_state or ConversationState()
         focus = state.current_focus if state.current_focus else CurrentFocus()
         bootstrap = self.bootstrap_loader.load_context(turn.user_id)
-        capability_name = self._select_capability(turn)
+        capability_name = self._select_capability(turn, bootstrap.student_model)
         action = capability_name if capability_name != "converse" else None
         stored_messages = state.metadata.get("stored_messages", [])
         context_view = self.context_view_builder.build(
@@ -119,9 +119,11 @@ class SofiOrchestrator:
             "capabilities": self.capability_registry.list_capabilities(),
         }
 
-    def _select_capability(self, turn: TurnContext) -> str:
+    def _select_capability(self, turn: TurnContext, student_model: Any) -> str:
         """Choose a first-pass capability using simple intent heuristics."""
         text = turn.normalized_message.strip()
+        if self._needs_onboarding(student_model):
+            return "onboard_user"
         if not text:
             return "converse"
 
@@ -140,6 +142,18 @@ class SofiOrchestrator:
         if self._matches_any(text, ["explain", "teach me", "walk me through", "i don't understand", "help me understand"]):
             return "explain"
         return "converse"
+
+    def _needs_onboarding(self, student_model: Any) -> bool:
+        """Return True when the learner model lacks the minimum live-slice setup."""
+        identity = getattr(student_model, "identity", {}) or {}
+        goals = getattr(student_model, "goals_and_constraints", {}) or {}
+        preferences = getattr(student_model, "stated_preferences_about_self", {}) or {}
+
+        name = str(identity.get("learner_name", "")).strip()
+        goal_list = list(goals.get("study_goals", []) or [])
+        subject_list = list(goals.get("preferred_subjects", []) or [])
+        learning_preferences = list(preferences.get("learning_preferences", []) or [])
+        return not (name and (goal_list or subject_list) and learning_preferences)
 
     def _matches_any(self, text: str, patterns: list[str]) -> bool:
         """Return True when any simple pattern appears in the turn."""

@@ -96,6 +96,7 @@ Current approved build focus:
 - Improve customization without overwhelming the learner
 - Keep the existing architecture where possible instead of rebuilding from scratch
 - While discussing architecture/design in this project, explain ideas more fully and label recommendations clearly as suggestions.
+- Use proper software terms during Sofi architecture work, but explain each term at least once when introducing it so the user can learn the standard language.
 - During long design or implementation sessions, add short summary checkpoints at meaningful milestones so project context stays usable.
 
 ### V2 restructure direction
@@ -115,6 +116,7 @@ Agreed direction now:
   - `SOUL.md` for core self
   - `IDENTITY.md` for presentation/persona
   - `TEACHING.md` for instructional method
+- V2 product name: `Sofico`
 
 ### V2 milestone checkpoint
 
@@ -123,6 +125,35 @@ Milestone 1 completed:
 - created `src/orchestrator/`
 - added core models:
   - `TurnContext`
+
+### Sofico live-slice direction
+
+Current product direction has shifted from foundation-first milestones to agile working slices.
+
+Agreed rule:
+
+- do not build on the old onboarding handler for the new user path
+- use the new `Sofico` path for first-time setup
+- prefer a small end-to-end working slice over another abstract architecture milestone
+
+Current first live slice:
+
+- new user arrives
+- orchestrator selects `onboard_user`
+- new `SoficoOnboardingFlow` asks 4 structured questions
+- answers persist into `learners/<user>/student_model.yaml`
+- after onboarding, learner can upload material and get notes + study questions
+
+Implementation status:
+
+- `onboard_user` capability added to capability registry
+- `SoficoOnboardingFlow` added under `src/orchestrator/`
+- `slack_bot.py` now routes new/unconfigured users into the new onboarding flow before old onboarding logic
+- file uploads are blocked until the quick Sofico onboarding is complete
+- runtime smoke test passed for:
+  - orchestrator selecting `onboard_user`
+  - onboarding completion persisting student model fields
+  - orchestrator switching from `onboard_user` to `converse` after setup
   - `CurrentFocus`
   - `StudyArtifact`
   - `ConversationState`

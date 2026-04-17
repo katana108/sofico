@@ -18,6 +18,7 @@ from .models import (
     StudyArtifactType,
     TurnContext,
 )
+from .onboarding_flow import OnboardingSession, SoficoOnboardingFlow
 from .orchestrator import SofiOrchestrator
 from .reflection_engine import ReflectionEngine, SessionReflectionInput
 from .student_model import (
@@ -38,12 +39,14 @@ __all__ = [
     "ConversationState",
     "CurrentFocus",
     "FocusKind",
+    "OnboardingSession",
     "OrchestratorBootstrapContext",
     "OrchestratorResult",
     "ReflectionEngine",
     "SessionReflectionInput",
     "StudyArtifact",
     "StudyArtifactType",
+    "SoficoOnboardingFlow",
     "StudentMemoryDecision",
     "StudentMemoryEntry",
     "StudentMemoryUpdate",

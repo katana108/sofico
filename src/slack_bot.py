@@ -20,6 +20,7 @@ from services.sm2_service import SM2Service
 from services.session_response_service import SessionResponseService
 from services.profile_service import ProfileService
 from services.conversation_memory_service import ConversationMemoryService
+from orchestrator import ConversationState, SofiOrchestrator, SoficoOnboardingFlow, TurnContext
 
 logger = logging.getLogger(__name__)
 
@@ -49,6 +50,15 @@ class SofiSlackBot:
         self.session_response_service = SessionResponseService(
             data_service=self.data_service,
             memory_service=self.memory_service
+        )
+        self.sofico_orchestrator = SofiOrchestrator(
+            profile_service=self.profile_service,
+            memory_service=self.memory_service,
+            data_service=self.data_service,
+            session_response_service=self.session_response_service,
+        )
+        self.sofico_onboarding = SoficoOnboardingFlow(
+            student_model_store=self.sofico_orchestrator.bootstrap_loader.student_model_store
         )
 
         # Initialize handlers
@@ -121,6 +131,13 @@ class SofiSlackBot:
             if file_id and self._is_duplicate(user_id, f"file:{file_id}"):
                 logger.info(f"Skipping duplicate file_shared for file_id={file_id}")
                 return
+            student_model = self.sofico_orchestrator.bootstrap_loader.load_student_model(user_id)
+            if self.sofico_onboarding.is_active(user_id) or self.sofico_onboarding.needs_onboarding(student_model):
+                if self.sofico_onboarding.is_active(user_id):
+                    say("Finish the quick Sofico setup first, then upload the file.")
+                else:
+                    say(self.sofico_onboarding.start(user_id))
+                return
             self.upload_handler.handle_file_upload(event, say)
 
     def _route_message(self, event, say):
@@ -170,6 +187,30 @@ class SofiSlackBot:
 
         # Wrap say() to capture Sofi's responses into the buffer
         memory_say = self._make_memory_say(user, say)
+
+        stored_messages = self.memory_service.get_history(user)
+        orchestrator_turn = TurnContext(
+            user_id=user,
+            message=raw_text_stripped,
+            normalized_message=normalized_text,
+            channel_id=event.get("channel", ""),
+            message_ts=ts,
+            source="slack",
+        )
+        orchestrator_state = ConversationState(metadata={"stored_messages": stored_messages})
+        orchestrator_result = self.sofico_orchestrator.handle_turn(orchestrator_turn, orchestrator_state)
+        selected_capability = (orchestrator_result.params or {}).get("capability")
+
+        if self.sofico_onboarding.is_active(user):
+            self.memory_service.add_message(user, "user", raw_text_stripped)
+            onboarding_result = self.sofico_onboarding.handle(user, raw_text_stripped)
+            memory_say(onboarding_result["reply"])
+            return
+
+        if selected_capability == "onboard_user":
+            self.memory_service.add_message(user, "user", raw_text_stripped)
+            memory_say(self.sofico_onboarding.start(user))
+            return
 
         # ── FIRST: Active onboarding takes priority ───────────────────────────
         # Check onboarding BEFORE timeout — timeout generates a 6-second API call
