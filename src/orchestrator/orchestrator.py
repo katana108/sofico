@@ -1,0 +1,163 @@
+"""Primary control surface for Sofi's future routing layer.
+
+This first version is intentionally small. It does not replace the live Slack
+flow yet. Its job is to establish the contract and the responsibilities of the
+orchestrator before we wire existing capabilities through it.
+"""
+
+from pathlib import Path
+from typing import Any, Dict, Optional
+
+from .bootstrap_loader import BootstrapLoader
+from .capability_registry import CapabilityRegistry
+from .context_view import ContextViewBuilder
+from .models import ConversationState, CurrentFocus, OrchestratorResult, TurnContext
+
+
+class SofiOrchestrator:
+    """Coordinates intent, focus, capability selection, and response composition."""
+
+    def __init__(
+        self,
+        profile_service: Any = None,
+        memory_service: Any = None,
+        data_service: Any = None,
+        session_response_service: Any = None,
+        bootstrap_loader: Optional[BootstrapLoader] = None,
+        capability_registry: Optional[CapabilityRegistry] = None,
+        project_root: Optional[Path] = None,
+    ):
+        self.profile_service = profile_service
+        self.memory_service = memory_service
+        self.data_service = data_service
+        self.session_response_service = session_response_service
+        self.project_root = project_root or Path(__file__).resolve().parents[2]
+        self.bootstrap_loader = bootstrap_loader or BootstrapLoader(self.project_root)
+        self.capability_registry = capability_registry or CapabilityRegistry()
+        self.context_view_builder = ContextViewBuilder()
+
+    def handle_turn(
+        self,
+        turn: TurnContext,
+        conversation_state: Optional[ConversationState] = None,
+    ) -> OrchestratorResult:
+        """Main orchestration entry point.
+
+        Current milestone behavior:
+        - returns a structured placeholder result
+        - echoes the state/focus contract the future router will rely on
+
+        Later milestones will add:
+        - intent resolution
+        - current focus resolution
+        - capability selection
+        - state updates
+        - final response composition
+        """
+        state = conversation_state or ConversationState()
+        focus = state.current_focus if state.current_focus else CurrentFocus()
+        bootstrap = self.bootstrap_loader.load_context(turn.user_id)
+        capability_name = self._select_capability(turn, bootstrap.student_model)
+        action = capability_name if capability_name != "converse" else None
+        stored_messages = state.metadata.get("stored_messages", [])
+        context_view = self.context_view_builder.build(
+            stored_messages=stored_messages,
+            current_focus=focus,
+            artifact_summaries=state.metadata.get("artifact_summaries", []),
+        )
+
+        return OrchestratorResult(
+            reply="",
+            action=action,
+            params={"capability": capability_name},
+            should_clarify=False,
+            clarification_question="",
+            updated_focus=focus,
+            updated_state=state,
+            metadata={
+                "status": "decision_loop_v1",
+                "message": "Bootstrap context loads and a first capability decision loop is active.",
+                "source": turn.source,
+                "teacher_soul_loaded": bool(bootstrap.teacher_soul),
+                "teacher_model_loaded": bool(bootstrap.teacher_model),
+                "teacher_model_sections": sorted(bootstrap.teacher_model.keys()),
+                "identity_loaded": bool(bootstrap.identity_text),
+                "teaching_loaded": bool(bootstrap.teaching_text),
+                "identity_fields": sorted(bootstrap.identity_defaults.keys()),
+                "teaching_fields": sorted(bootstrap.teaching_defaults.keys()),
+                "capability_names": sorted(self.capability_registry.summarize().keys()),
+                "selected_capability": capability_name,
+                "context_view_message_count": len(context_view.recent_messages),
+                "stored_message_count": context_view.notes.get("stored_message_count", 0),
+                "student_model_sections": [
+                    "identity",
+                    "goals_and_constraints",
+                    "stated_preferences_about_self",
+                    "inferred_profile",
+                    "progress_patterns",
+                    "relationship_memory",
+                ],
+                "student_model_path": str(self.bootstrap_loader.student_model_store.get_path(turn.user_id)),
+            },
+        )
+
+    def summarize_capabilities(self) -> Dict[str, str]:
+        """Describe the capability areas this orchestrator is expected to manage."""
+        return self.capability_registry.summarize()
+
+    def load_bootstrap_context(self, user_id: str) -> Dict[str, Any]:
+        """Expose the loaded teacher + learner context for milestone testing."""
+        context = self.bootstrap_loader.load_context(user_id)
+        return {
+            "teacher_soul": context.teacher_soul,
+            "teacher_model": context.teacher_model,
+            "identity_text": context.identity_text,
+            "identity_defaults": context.identity_defaults,
+            "teaching_text": context.teaching_text,
+            "teaching_defaults": context.teaching_defaults,
+            "student_model": context.student_model,
+            "capabilities": self.capability_registry.list_capabilities(),
+        }
+
+    def _select_capability(self, turn: TurnContext, student_model: Any) -> str:
+        """Choose a first-pass capability using simple intent heuristics."""
+        text = turn.normalized_message.strip()
+        raw_text = (turn.message or "").strip()
+        if self._needs_onboarding(student_model):
+            return "onboard_user"
+        if not text:
+            return "converse"
+        if len(raw_text) >= 400 or ("\n" in raw_text and len(raw_text) >= 180):
+            return "ingest_material"
+
+        if self._matches_any(text, ["show progress", "my progress", "how am i doing", "what should i review"]):
+            return "show_progress"
+        if self._matches_any(text, ["quiz me", "test me", "review", "practice this topic"]):
+            return "review"
+        if self._matches_any(text, ["study plan", "curriculum", "plan my study", "plan two weeks", "make me a plan"]):
+            return "plan_study"
+        if self._matches_any(text, ["process this", "upload", "make notes from", "turn this into study materials", "create a study doc"]):
+            return "ingest_material"
+        if self._matches_any(text, ["make cards", "create notes", "generate review material", "prepare lesson materials"]):
+            return "create_study_artifacts"
+        if self._matches_any(text, ["latest", "find resources", "research", "look up", "search the web"]):
+            return "research"
+        if self._matches_any(text, ["explain", "teach me", "walk me through", "i don't understand", "help me understand"]):
+            return "explain"
+        return "converse"
+
+    def _needs_onboarding(self, student_model: Any) -> bool:
+        """Return True when the learner model lacks the minimum live-slice setup."""
+        identity = getattr(student_model, "identity", {}) or {}
+        goals = getattr(student_model, "goals_and_constraints", {}) or {}
+        preferences = getattr(student_model, "stated_preferences_about_self", {}) or {}
+
+        name = str(identity.get("learner_name", "")).strip()
+        goal_list = list(goals.get("study_goals", []) or [])
+        subject_list = list(goals.get("preferred_subjects", []) or [])
+        learning_preferences = list(preferences.get("learning_preferences", []) or [])
+        return not (name and (goal_list or subject_list) and learning_preferences)
+
+    def _matches_any(self, text: str, patterns: list[str]) -> bool:
+        """Return True when any simple pattern appears in the turn."""
+        return any(pattern in text for pattern in patterns)

@@ -1,0 +1,57 @@
+"""Sofi orchestration layer.
+
+This package introduces a clean control surface above the existing handlers
+and services. It is intentionally lightweight at first: define the shared
+models and the orchestrator contract before wiring live Slack traffic through it.
+"""
+
+from .bootstrap_loader import BootstrapLoader, OrchestratorBootstrapContext
+from .artifact_store import ArtifactStore
+from .capability_registry import CapabilityRegistry, CapabilitySpec
+from .context_view import ContextView, ContextViewBuilder
+from .models import (
+    ConversationState,
+    CurrentFocus,
+    FocusKind,
+    OrchestratorResult,
+    StudyArtifact,
+    StudyArtifactType,
+    TurnContext,
+)
+from .onboarding_flow import OnboardingSession, SoficoOnboardingFlow
+from .orchestrator import SofiOrchestrator
+from .reflection_engine import ReflectionEngine, SessionReflectionInput
+from .student_model import (
+    StudentMemoryDecision,
+    StudentMemoryEntry,
+    StudentMemoryUpdate,
+    StudentModel,
+    StudentModelStore,
+)
+
+__all__ = [
+    "ArtifactStore",
+    "BootstrapLoader",
+    "CapabilityRegistry",
+    "CapabilitySpec",
+    "ContextView",
+    "ContextViewBuilder",
+    "ConversationState",
+    "CurrentFocus",
+    "FocusKind",
+    "OnboardingSession",
+    "OrchestratorBootstrapContext",
+    "OrchestratorResult",
+    "ReflectionEngine",
+    "SessionReflectionInput",
+    "StudyArtifact",
+    "StudyArtifactType",
+    "SoficoOnboardingFlow",
+    "StudentMemoryDecision",
+    "StudentMemoryEntry",
+    "StudentMemoryUpdate",
+    "StudentModel",
+    "StudentModelStore",
+    "TurnContext",
+    "SofiOrchestrator",
+]

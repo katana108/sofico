@@ -1,0 +1,121 @@
+"""Artifact persistence and indexing for Sofi V2.
+
+Artifacts are the domain-knowledge objects Sofi creates or uses over time.
+"""
+
+from __future__ import annotations
+
+from dataclasses import asdict
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Dict, List, Optional
+from uuid import uuid4
+
+import yaml
+
+from .models import StudyArtifact, StudyArtifactType
+
+
+def utc_now_iso() -> str:
+    """Return a stable UTC timestamp."""
+    return datetime.now(timezone.utc).replace(microsecond=0).isoformat()
+
+
+class ArtifactStore:
+    """Persist and retrieve first-class study artifacts."""
+
+    def __init__(self, project_root: Optional[Path] = None):
+        self.project_root = project_root or Path(__file__).resolve().parents[2]
+        self.learners_root = self.project_root / "learners"
+
+    def get_registry_path(self, user_id: str) -> Path:
+        """Return the artifact registry path for one learner."""
+        return self.learners_root / user_id / "artifacts.yaml"
+
+    def list_artifacts(self, user_id: str) -> List[StudyArtifact]:
+        """Load all artifacts for a learner."""
+        path = self.get_registry_path(user_id)
+        if not path.exists():
+            return []
+        with path.open("r", encoding="utf-8") as handle:
+            data = yaml.safe_load(handle) or {}
+        raw_items = data.get("artifacts", [])
+        return [self._from_dict(item) for item in raw_items if isinstance(item, dict)]
+
+    def save_artifacts(self, user_id: str, artifacts: List[StudyArtifact]) -> Path:
+        """Persist a learner artifact registry."""
+        path = self.get_registry_path(user_id)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        payload = {
+            "metadata": {
+                "schema_version": 1,
+                "updated_at": utc_now_iso(),
+            },
+            "artifacts": [self._to_dict(artifact) for artifact in artifacts],
+        }
+        with path.open("w", encoding="utf-8") as handle:
+            yaml.safe_dump(payload, handle, sort_keys=False, allow_unicode=False)
+        return path
+
+    def add_artifact(
+        self,
+        user_id: str,
+        artifact_type: StudyArtifactType,
+        title: str,
+        topic: str = "",
+        source_path: str = "",
+        source_artifact_id: str = "",
+        linked_plan_id: str = "",
+        metadata: Optional[Dict[str, Any]] = None,
+    ) -> StudyArtifact:
+        """Append one artifact and persist the registry."""
+        artifacts = self.list_artifacts(user_id)
+        artifact = StudyArtifact(
+            artifact_id=uuid4().hex,
+            artifact_type=artifact_type,
+            title=title,
+            user_id=user_id,
+            topic=topic,
+            source_path=source_path,
+            source_artifact_id=source_artifact_id,
+            linked_plan_id=linked_plan_id,
+            created_at=utc_now_iso(),
+            metadata=metadata or {},
+        )
+        artifacts.append(artifact)
+        self.save_artifacts(user_id, artifacts)
+        return artifact
+
+    def find_by_type(self, user_id: str, artifact_type: StudyArtifactType) -> List[StudyArtifact]:
+        """Filter learner artifacts by type."""
+        return [artifact for artifact in self.list_artifacts(user_id) if artifact.artifact_type == artifact_type]
+
+    def find_by_topic(self, user_id: str, topic: str) -> List[StudyArtifact]:
+        """Filter learner artifacts by topic slug/name."""
+        topic_lower = topic.lower().strip()
+        return [
+            artifact
+            for artifact in self.list_artifacts(user_id)
+            if artifact.topic.lower().strip() == topic_lower
+        ]
+
+    def _to_dict(self, artifact: StudyArtifact) -> Dict[str, Any]:
+        """Serialize an artifact."""
+        payload = asdict(artifact)
+        payload["artifact_type"] = artifact.artifact_type.value
+        return payload
+
+    def _from_dict(self, item: Dict[str, Any]) -> StudyArtifact:
+        """Deserialize an artifact."""
+        return StudyArtifact(
+            artifact_id=item.get("artifact_id", ""),
+            artifact_type=StudyArtifactType(item.get("artifact_type", StudyArtifactType.NOTES.value)),
+            title=item.get("title", ""),
+            user_id=item.get("user_id", ""),
+            topic=item.get("topic", ""),
+            source_path=item.get("source_path", ""),
+            source_artifact_id=item.get("source_artifact_id", ""),
+            linked_plan_id=item.get("linked_plan_id", ""),
+            created_at=item.get("created_at", ""),
+            metadata=item.get("metadata", {}) or {},
+        )

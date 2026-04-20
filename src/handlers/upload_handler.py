@@ -10,6 +10,8 @@ from pathlib import Path
 from datetime import date
 from typing import Dict, Any, Optional
 
+from orchestrator.artifact_store import ArtifactStore
+from orchestrator.models import StudyArtifactType
 from services.document_parser_service import DocumentParserService
 from services.file_extraction_service import FileExtractionService
 
@@ -19,12 +21,13 @@ logger = logging.getLogger(__name__)
 class UploadHandler:
     """Handles document uploads and processing"""
 
-    def __init__(self, gitlab_service, slack_app=None, session_response_service=None):
+    def __init__(self, gitlab_service, slack_app=None, session_response_service=None, artifact_store=None):
         self.data_service = gitlab_service
         self.slack_app = slack_app
         self.response_service = session_response_service
         self.parser = DocumentParserService()
         self.extractor = FileExtractionService(slack_client=slack_app)
+        self.artifact_store = artifact_store or ArtifactStore()
         # Pending uploads waiting for user topic confirmation
         # user_id → {"result": ..., "suggested_topic": ...}
         self.pending_uploads: Dict[str, Any] = {}
@@ -164,13 +167,13 @@ class UploadHandler:
         say,
         topic_hint: Optional[str] = None,
         user_instructions: Optional[str] = None
-    ):
+    ) -> Optional[Dict[str, Any]]:
         """Process pasted text into a study document"""
         try:
             if len(text.strip()) < 50:
                 say("That text seems too short to create a meaningful study document. "
                     "Please provide more content (at least a paragraph or two).")
-                return
+                return None
 
             say(f"Processing your text ({len(text)} characters)... 🧠")
 
@@ -184,14 +187,15 @@ class UploadHandler:
             )
 
             # Save the study document
-            self._save_study_document(user, result, say)
+            return self._save_study_document(user, result, say)
 
         except Exception as e:
             logger.error(f"Error processing text: {e}")
             say(f"Sorry, I encountered an error:\n{str(e)}\n\n"
                 f"Please try again or contact support if this persists.")
+            return None
 
-    def _save_study_document(self, user: str, result: Dict[str, Any], say):
+    def _save_study_document(self, user: str, result: Dict[str, Any], say) -> Dict[str, Any]:
         """Check topic match, ask user if unsure, then save."""
         topic = result["topic"]
         tags = result["tags"]
@@ -201,7 +205,7 @@ class UploadHandler:
 
         if match["type"] == "match":
             # Confident match — merge silently
-            self._finalize_save(user, result, match["folder"], topic, say)
+            return self._finalize_save(user, result, match["folder"], topic, say)
 
         elif match["type"] == "possible":
             # Unsure — ask the user
@@ -214,12 +218,18 @@ class UploadHandler:
                 f"I already have notes on *{match['folder']}* — should I add these there?\n"
                 f"Say *yes* to merge, *no* to create a new topic, or just tell me what to call it."
             )
+            return {
+                "status": "pending_confirmation",
+                "topic": topic,
+                "suggested_topic": match["folder"],
+                "question_count": len(result.get("questions", [])),
+            }
 
         else:
             # New topic
-            self._finalize_save(user, result, topic, topic, say)
+            return self._finalize_save(user, result, topic, topic, say)
 
-    def _finalize_save(self, user: str, result: Dict[str, Any], folder_topic: str, doc_name: str, say):
+    def _finalize_save(self, user: str, result: Dict[str, Any], folder_topic: str, doc_name: str, say) -> Dict[str, Any]:
         """Save study document and update index using data service."""
         try:
             study_doc = result["study_document"]
@@ -232,6 +242,13 @@ class UploadHandler:
 
             # Update index
             self._update_index_via_service(user, folder_topic, questions, tags)
+            self._register_saved_artifacts(
+                user=user,
+                folder_topic=folder_topic,
+                doc_name=doc_name,
+                result=result,
+                is_new_folder=is_new_folder,
+            )
 
             if is_new_folder:
                 say(
@@ -245,10 +262,73 @@ class UploadHandler:
                 )
 
             logger.info(f"Saved study doc for {user}: folder={folder_topic}, doc={doc_name}")
+            return {
+                "status": "saved",
+                "topic": folder_topic,
+                "doc_name": doc_name,
+                "question_count": len(questions),
+                "is_new_folder": is_new_folder,
+            }
 
         except Exception as e:
             logger.error(f"Error saving study document: {e}")
             say(f"I had trouble saving the document: {str(e)}\nPlease try again.")
+            return {
+                "status": "error",
+                "topic": folder_topic,
+                "doc_name": doc_name,
+                "question_count": 0,
+            }
+
+    def _register_saved_artifacts(
+        self,
+        user: str,
+        folder_topic: str,
+        doc_name: str,
+        result: Dict[str, Any],
+        is_new_folder: bool,
+    ):
+        """Register notes and question outputs in the artifact store."""
+        source_label = result.get("source") or "uploaded material"
+        source_path = f"{folder_topic}/{doc_name}.md"
+
+        self.artifact_store.add_artifact(
+            user_id=user,
+            artifact_type=StudyArtifactType.UPLOADED_SOURCE,
+            title=source_label,
+            topic=folder_topic,
+            source_path=source_path if is_new_folder else "",
+            metadata={
+                "source_label": source_label,
+                "source_kind": "ingested_material",
+                "doc_name": doc_name,
+            },
+        )
+
+        notes_artifact = self.artifact_store.add_artifact(
+            user_id=user,
+            artifact_type=StudyArtifactType.NOTES,
+            title=doc_name,
+            topic=folder_topic,
+            source_path=source_path,
+            metadata={
+                "tags": result.get("tags", []),
+                "question_count": len(result.get("questions", [])),
+            },
+        )
+
+        self.artifact_store.add_artifact(
+            user_id=user,
+            artifact_type=StudyArtifactType.QUESTION_SET,
+            title=f"{doc_name} questions",
+            topic=folder_topic,
+            source_path=source_path,
+            source_artifact_id=notes_artifact.artifact_id,
+            metadata={
+                "question_count": len(result.get("questions", [])),
+                "tags": result.get("tags", []),
+            },
+        )
 
     def _save_pending_state(self, user_id: str):
         """Persist pending upload confirmation state if the data service supports it."""

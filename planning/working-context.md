@@ -1,0 +1,459 @@
+# Sofi Working Context
+
+Last updated: 2026-04-14
+
+## Purpose
+
+This document is the running memory for Sofi work in this chat/project.
+It should help future sessions answer:
+
+- What are we trying to build?
+- What feels broken right now?
+- What has already been investigated or changed?
+- What should happen next?
+
+Think of this file as the ship's logbook. Code is the engine room; this document records where we were sailing, what broke, and which repairs were already attempted.
+
+## Project Snapshot
+
+Sofi is a conversational learning companion that lives in Slack.
+Core modes in the current codebase:
+
+- General conversational routing through `src/slack_bot.py`
+- Quiz / study sessions through `src/handlers/study_handler.py`
+- Explanation sessions through `src/handlers/explanation_handler.py`
+- Onboarding / customization through `src/handlers/onboarding_handler.py`
+- Upload and study-document generation through `src/handlers/upload_handler.py`
+- Curriculum generation through `src/handlers/curriculum_handler.py`
+
+Main problem observed by user:
+
+- Sofi does not consistently feel like a good conversational agent
+- Some flows lead to dead ends, handler traps, or repeated prompts
+- Parts of the system feel brittle instead of smooth and companion-like
+
+## Problems Found So Far
+
+### Confirmed flow bugs
+
+- Active curriculum flow could trap the user in a loop:
+  the bot said "say explain it" or "say quiz me", but curriculum mode intercepted those messages and did not hand off to the real explanation or quiz handlers.
+
+- Explanation mode could end up using bad note context:
+  the explanation flow was slicing note content in a way that could strip away the actual study material and leave mostly frontmatter/title content.
+
+- Upload confirmation had a dead-end risk:
+  a pending upload reply was popped immediately, so an ambiguous answer could consume the pending state and force the user to start over.
+
+- Onboarding confirmation had an argument mismatch:
+  the confirmation generator was being called with the wrong positional argument, which could produce the wrong teaching voice in the confirmation message.
+
+### Structural pain points
+
+- Too much routing logic depends on LLM interpretation for basic control flow.
+- Multiple active modes compete for ownership of the same incoming message.
+- The system often tells the learner to use a phrase, but there is not always a reliable handler path behind that phrase.
+- Conversational warmth and state continuity are still weaker than they should be.
+
+## Changes Made In This Chat
+
+These code changes were already applied before the new "ask before editing" rule was added to global Codex instructions.
+
+### Flow and handler fixes
+
+- Updated `src/slack_bot.py`
+  so active curriculum and explanation handlers can return a follow-up action and properly hand off to the next mode.
+
+- Updated `src/handlers/curriculum_handler.py`
+  so active curriculum mode can launch explanation or quiz on the current lesson instead of only repeating instructions.
+
+- Updated `src/handlers/explanation_handler.py`
+  so it keeps the actual note content and returns end/quiz/customize actions with topic context.
+
+- Updated `src/handlers/upload_handler.py`
+  so ambiguous upload-confirmation replies do not destroy pending state, and `cancel` works.
+
+- Updated `src/handlers/onboarding_handler.py`
+  so onboarding confirmation uses persona/archetype arguments correctly.
+
+- Updated `src/services/session_response_service.py`
+  so upload-topic parsing can return `unclear` instead of silently falling into the wrong save decision.
+
+- Updated `src/services/local_file_service.py`
+  and `src/services/gitlab_service.py`
+  so topic-note retrieval strips YAML frontmatter more safely for explanation/RAG use.
+
+### Validation performed
+
+- Ran `python3 -m compileall /Users/amikeda/Smithy/sofi/src`
+- Result: compile check passed
+
+## Current Build Direction
+
+Current approved build focus:
+
+- Make Sofi more conversation-first
+- Improve customization without overwhelming the learner
+- Keep the existing architecture where possible instead of rebuilding from scratch
+- While discussing architecture/design in this project, explain ideas more fully and label recommendations clearly as suggestions.
+- Use proper software terms during Sofi architecture work, but explain each term at least once when introducing it so the user can learn the standard language.
+- During long design or implementation sessions, add short summary checkpoints at meaningful milestones so project context stays usable.
+
+### V2 restructure direction
+
+Agreed direction now:
+
+- preserve existing spaced repetition, parsing, explanation, and curriculum logic as much as possible
+- restructure rather than inventing a whole new product
+- build a clean orchestration subsystem above the current handlers/services
+- make `CurrentFocus` and `StudyArtifact` explicit first-class models
+- stop at each milestone, test, then continue
+- use `planning/sofi-v2-implementation-phases.md` as the main milestone plan
+- keep milestone 1 practical and shippable
+- move richer dreaming, compaction, and advanced retrieval depth into later milestones unless a smaller version is required for the first working brain
+- include a simple reflection pass and structured student-memory updates in milestone 1 because they are part of Sofi feeling temporally coherent
+- split V2 bootstrap/personality layers into:
+  - `SOUL.md` for core self
+  - `IDENTITY.md` for presentation/persona
+  - `TEACHING.md` for instructional method
+- V2 product name: `Sofico`
+
+### V2 milestone checkpoint
+
+Milestone 1 completed:
+
+- created `src/orchestrator/`
+- added core models:
+  - `TurnContext`
+
+### Sofico live-slice direction
+
+Current product direction has shifted from foundation-first milestones to agile working slices.
+
+Agreed rule:
+
+- do not build on the old onboarding handler for the new user path
+- use the new `Sofico` path for first-time setup
+- prefer a small end-to-end working slice over another abstract architecture milestone
+
+Current first live slice:
+
+- new user arrives
+- orchestrator selects `onboard_user`
+- new `SoficoOnboardingFlow` asks 4 structured questions
+- answers persist into `learners/<user>/student_model.yaml`
+- after onboarding, learner can upload material and get notes + study questions
+
+Local testing support added:
+
+- `chat.py` is now a real local integration harness instead of onboarding-only
+- it loads `.env` automatically, matching the main app bootstrap behavior
+- it routes turns through the new orchestrator and shows the selected capability
+- it executes these local capability paths:
+  - `onboard_user`
+  - `converse`
+  - `explain`
+  - `ingest_material`
+- it supports `/paste` multiline input for local material ingestion
+
+Known local-testing caveat:
+
+- inside the Codex sandbox, outbound model calls can fail with connection errors even when the code path is correct
+- so `compileall` and local routing were verified here, but full Anthropic-backed replies still need to be tested on the user's own terminal environment
+
+Implementation status:
+
+- `onboard_user` capability added to capability registry
+- `SoficoOnboardingFlow` added under `src/orchestrator/`
+- `slack_bot.py` now routes new/unconfigured users into the new onboarding flow before old onboarding logic
+- file uploads are blocked until the quick Sofico onboarding is complete
+- runtime smoke test passed for:
+  - orchestrator selecting `onboard_user`
+  - onboarding completion persisting student model fields
+  - orchestrator switching from `onboard_user` to `converse` after setup
+  - `CurrentFocus`
+  - `StudyArtifact`
+  - `ConversationState`
+  - `OrchestratorResult`
+- added `SofiOrchestrator` scaffold
+- compile test passed
+- import smoke test passed
+
+This milestone is foundation only. Nothing is wired into live Slack flow yet.
+
+Milestone 1B completed:
+
+- added runtime teacher bootstrap file at `src/orchestrator/bootstrap/SOUL.md`
+- added `src/orchestrator/student_model.py` with:
+  - `StudentModel`
+  - `StudentMemoryEntry`
+  - `StudentMemoryUpdate`
+  - `StudentMemoryDecision`
+  - `StudentModelStore`
+- added `src/orchestrator/bootstrap_loader.py`
+- taught `SofiOrchestrator` to load teacher soul + student model bootstrap context
+- verified `ADD / UPDATE / NOOP` semantics in smoke testing, with `UPDATE` preserving history by marking the prior belief as `superseded`
+
+This is the first working slice of V2 memory identity. It still is not wired into live tutoring behavior yet.
+
+Bootstrap identity/teaching files now also exist:
+
+- `src/orchestrator/bootstrap/SOUL.md`
+- `src/orchestrator/bootstrap/IDENTITY.md`
+- `src/orchestrator/bootstrap/TEACHING.md`
+
+These are still static bootstrap files for now. They are not yet loaded into the live Slack tutoring flow.
+
+Student profile documents now also exist:
+
+- `src/orchestrator/student_profile/STUDENT_MODEL.md`
+- `src/orchestrator/student_profile/student_model.yaml`
+
+These define the readable and structured student-model views separately from the teacher bootstrap files.
+
+Bootstrap loader checkpoint:
+
+- `src/orchestrator/bootstrap_loader.py` now loads:
+  - `SOUL.md`
+  - `IDENTITY.md`
+  - `TEACHING.md`
+  - the per-learner student model
+- identity and teaching files now have lightweight structured-default parsing
+- orchestrator bootstrap context now exposes all four layers for milestone testing
+
+Capability registry checkpoint:
+
+- added `src/orchestrator/capability_registry.py`
+- defined 8 first-pass capabilities:
+  - `converse`
+  - `explain`
+  - `ingest_material`
+  - `create_study_artifacts`
+  - `plan_study`
+  - `review`
+  - `show_progress`
+  - `research`
+- each capability now has:
+  - purpose
+  - user intents
+  - inputs
+  - reads/writes
+  - code-path mapping
+  - artifact/research flags
+- orchestrator now exposes the registry instead of a placeholder capability summary
+
+Teacher model + artifact checkpoint:
+
+- added `src/orchestrator/bootstrap/teacher_model.yaml` as the structured teacher system view
+- bootstrap loader now loads:
+  - `SOUL.md`
+  - `teacher_model.yaml`
+  - `IDENTITY.md`
+  - `TEACHING.md`
+  - the per-learner student model
+- added `src/orchestrator/artifact_store.py`
+- `StudyArtifactType` now reflects the cleaner domain set:
+  - `uploaded_source`
+  - `notes`
+  - `question_set`
+  - `course_plan`
+  - `lesson_material`
+- artifact store can now persist and query learner artifacts by type and topic
+
+Milestone 1 completion checkpoint:
+
+- upload pipeline now registers artifacts:
+  - uploaded source
+  - notes
+  - question set
+- curriculum pipeline now registers artifacts:
+  - course plan
+  - lesson material
+  - linked question set
+- added `src/orchestrator/reflection_engine.py`
+- reflection V1 can now turn structured session evidence into student-model updates
+- orchestrator now has a first decision loop that selects a capability instead of always returning a pure scaffold result
+- added `src/orchestrator/context_view.py`
+- stored history is now explicitly separated from the reduced LLM-facing context view
+
+Milestone 1 is now practically complete:
+
+- teacher model exists in readable + structured form
+- student model exists in readable + structured form
+- domain knowledge now has a first artifact registry
+- capability registry exists
+- reflection V1 exists
+- context-view separation exists
+- first decision loop exists
+
+What is still intentionally rough:
+
+- the decision loop is heuristic, not a full classifier
+- reflection is lightweight, not yet dreaming/deep synthesis
+- live Slack traffic is not yet routed through the new orchestrator
+
+### Customization direction agreed in chat
+
+- Use a **quick + advanced** model
+- Default Sofi should be calm, intelligent, and concise
+- Default proactivity should be medium
+- Persona should affect everything, not just chat tone
+- Wordiness, theatricality, and proactivity should be adjustable
+- If a learner says something like "you're talking too much," Sofi should treat it as a co-design signal and clarify whether the change is temporary or permanent
+
+### Implementation started
+
+First implementation pass:
+
+- expand profile schema with advanced communication controls
+- update onboarding to collect those controls optionally
+- thread those controls into main prompting so they affect behavior
+
+Second implementation pass:
+
+- add live preference tuning during normal conversation
+- if a learner says something like "you're talking too much", Sofi should ask whether the change is temporary or lasting
+- temporary overrides should affect the active conversation immediately
+
+Third implementation pass:
+
+- thread temporary preference overrides into active quiz feedback and explanation sessions
+- make study session openings and closings read the same communication-style settings
+- move live preference detection ahead of active study/explanation routing so tutor-style feedback is not swallowed as quiz input
+- narrow preference detection phrases so topic requests like "go deeper" are less likely to be mistaken for persona edits
+
+Fourth implementation pass:
+
+- make onboarding marker parsing more forgiving so `PROFILE_COMPLETE` can still be recovered if the LLM wraps it in extra text or code fences
+- make curriculum marker parsing more forgiving for `CURRICULUM_CLARIFIED` and `OUTLINE_UPDATED`
+- add escape hatches for stuck onboarding/curriculum flows so the learner can cancel or finish with defaults instead of looping forever
+- persist pending upload confirmation state so a bot restart does not forget an in-progress upload decision
+
+Fifth implementation pass:
+
+- fix update-onboarding hijacking: persisted onboarding update state no longer gets to trap unrelated lesson/course requests indefinitely
+- make onboarding state expire after a short session window instead of resurrecting forever
+- teach update-onboarding to respect the existing profile name instead of re-asking for it
+- preserve existing profile metadata during updates instead of overwriting everything as if this were a first-time setup
+
+Sixth implementation pass:
+
+- stop the general chat brain from falsely claiming it has no memory or that every conversation starts fresh
+- strengthen chat-mode instructions so existing learner profiles do not trigger re-onboarding behavior
+- make the latest user request outrank stale setup chatter in the shared conversation history
+
+Seventh implementation pass:
+
+- add deterministic action guardrails so high-impact actions like `customize`, `curriculum`, `upload`, and `progress` only fire from the latest message when the learner clearly asks for them
+- prevent vague replies like `continue` from launching a new curriculum or other mode out of stale context
+- stop curriculum launch if no subject was actually provided, instead of using the raw user utterance as the subject
+
+Eighth implementation pass:
+
+- add lightweight internal breadcrumbs to conversation history so the chat brain can anchor vague follow-ups like `continue` to the most recent real task
+- record recent high-level intent when Sofi launches quiz, explanation, customization, or curriculum flows
+- tell the general chat brain to treat those breadcrumbs as reliable context instead of improvising from stale history alone
+
+Ninth implementation pass:
+
+- add a small explicit `recent_task_state` persistence layer so vague follow-ups can resume the last real task deterministically
+- clear that state on timeout and expire it automatically after a short window
+- route `continue`/`go on`/`keep going` through recent-task resumption before handing off to the general chat brain
+
+Tenth implementation pass:
+
+- suppress duplicate/conflicting preambles for `progress` and `upload` actions so the chat brain and handler do not both answer the same request
+- suppress the post-explanation "quiz yourself now" prompt when an explanation just completed as part of an active curriculum lesson, so it does not conflict with the next-lesson message
+
+Eleventh implementation pass:
+
+- split Slack message handling into `raw_text` and `normalized_text`, so original user casing now survives into memory, name capture, and LLM calls instead of being lowercased at the front door
+- broaden passive name capture so bare replies like `Annita` can be recognized as names during onboarding and general chat
+- add runtime profile guards in `src/services/profile_service.py` so malformed values like noisy `persona_description`, invalid motivation enums, or broken communication settings fall back safely instead of poisoning prompts
+- add stale-state notices plus silent cleanup hooks for onboarding and curriculum, so expired state can be cleared and explained at the router boundary
+- add curriculum TTL/validity checks, including persisted-state sanity checks for missing subject, invalid phase, or broken active plans
+- replace curriculum active exact-match commands with intent families and lesson-aware clarifiers, so replies like `continue`, `start`, and lesson questions no longer fall into the same canned loop
+- add a shared active-mode shift helper in `src/slack_bot.py` so explicit switches can leave onboarding/explanation/quiz immediately while ambiguous nudges get a brief clarifier instead of a bad guess
+- add lightweight cancellation helpers for explanation and quiz sessions so active-mode switches do not leave old session state hanging around
+- expand explicit explain-intent detection in `src/services/session_response_service.py` for lesson-style phrasing like `give me the lesson` or `start the lesson`
+- relax some exact-match traps in onboarding, curriculum cancel flow, and pending preference-update confirmations so natural phrasing is accepted more often
+
+## Current Risks / Unknowns
+
+- We have not yet done a full live Slack end-to-end test of the repaired flows.
+- There may still be conversational awkwardness even when handlers are technically correct.
+- Curriculum generation and general chat still rely heavily on LLM prompting rather than strong deterministic guardrails.
+- Curriculum mode still has harder-coded tone than chat, study, and explanation, so "persona affects everything" is improved but not fully finished yet.
+- Profile corruption can now be filtered at runtime, but existing learner files may still contain wrong values like incorrect names; batch 1 guards the prompt layer but does not rewrite saved profiles automatically.
+- The repo currently has unrelated local changes in learner data/state files, so care is needed not to overwrite personal runtime data.
+- Escape hatches now exist, but we still need manual Slack testing to see whether the new stuck-flow prompts feel natural rather than abrupt.
+- We still need to watch for accidental `customize` action misfires from the general chat brain, but task requests can now bypass an active update-onboarding trap.
+
+## Suggested Next Testing Pass
+
+Manual test these flows in Slack:
+
+1. Start a curriculum, then say `explain it`
+2. Start a curriculum, then say `quiz me`
+3. Finish one curriculum lesson and confirm the next lesson advances
+4. Upload a document that triggers topic confirmation, then reply ambiguously
+5. Run a normal open-ended conversation and note where Sofi feels robotic or menu-like
+6. During active curriculum, try `continue`, `ok`, `start`, and a lesson question like `what is this lesson about?`
+7. During an active quiz or explanation, ask to switch tasks in natural language and confirm the old mode does not cling on
+8. Confirm a stale curriculum or onboarding file now expires with a short explanation instead of silently hijacking the next session
+
+## Improvements To Prioritize Next
+
+### 1. Make conversational mode a first-class mode
+
+Right now Sofi often feels like a switchboard operator connecting cables between handlers.
+She needs a stronger "companion brain" that can:
+
+- answer directly
+- stay with the user's emotional tone
+- only trigger task handlers when the user clearly wants them
+
+### 2. Reduce "instructional menu voice"
+
+Too many responses tell the learner what to type next.
+That makes Sofi feel more like a kiosk than a tutor.
+Where possible, handlers should accept natural replies instead of requiring magic phrases.
+
+### 3. Add lightweight state maps for active modes
+
+Each active mode should clearly declare:
+
+- what messages it owns
+- what messages should escape to general conversation
+- what exit/handoff actions it can return
+
+This is like traffic signage at an intersection. Right now too many roads have no signs.
+
+### 4. Add scenario-based tests for routing
+
+The fragile part of Sofi is not syntax; it is conversation flow.
+Tests should cover message-routing stories, not just utility functions.
+
+Example scenarios:
+
+- user starts curriculum, then asks to explain current lesson
+- user is in explanation mode, then wants to quiz
+- user gives unrelated reply during upload confirmation
+- user says something emotional while not in a study session
+
+## Working Rules For Future Sessions
+
+- Ask before making code changes
+- Explain steps in plain language for learning
+- Use metaphors when helpful
+- Keep this file updated as work progresses
+
+## Update Template
+
+When updating this file in future sessions, add:
+
+- date
+- what was investigated
+- what changed
+- what remains broken
+- recommended next move

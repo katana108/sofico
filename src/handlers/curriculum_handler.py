@@ -20,6 +20,9 @@ from typing import Dict, Any, Optional
 import anthropic
 import yaml
 
+from orchestrator.artifact_store import ArtifactStore
+from orchestrator.models import StudyArtifactType
+
 logger = logging.getLogger(__name__)
 
 CURRICULUM_STATE_MAX_AGE_HOURS = 2
@@ -55,10 +58,11 @@ class CurriculumHandler:
 
     LESSONS_AHEAD = 2  # Always keep this many lessons pre-built
 
-    def __init__(self, data_service, session_response_service, profile_service):
+    def __init__(self, data_service, session_response_service, profile_service, artifact_store=None):
         self.data_service = data_service
         self.response_service = session_response_service
         self.profile_service = profile_service
+        self.artifact_store = artifact_store or ArtifactStore()
         self.client = anthropic.Anthropic(api_key=os.getenv("ANTHROPIC_API_KEY"))
         self.model = "claude-sonnet-4-6"
         self.active_curricula: Dict[str, Dict[str, Any]] = {}
@@ -425,6 +429,7 @@ class CurriculumHandler:
         plan["lessons"][0]["status"] = "current"
 
         self.data_service.save_curriculum_plan(user_id, curriculum_id, plan)
+        self._register_course_plan_artifact(user_id, curriculum_id, subject, plan)
         session["phase"] = "active"
         session["plan"] = plan
         self._save_state(user_id)
@@ -550,11 +555,62 @@ class CurriculumHandler:
             plan["lessons_built"] = built
             plan["lessons"] = lessons
             self.data_service.save_curriculum_plan(user_id, curriculum_id, plan)
+            self._register_lesson_artifacts(user_id, curriculum_id, lesson, result)
 
             logger.info(f"Built lesson {lesson_index} ({lesson['title']}) for {user_id}")
 
         except Exception as e:
             logger.error(f"Failed to build lesson {lesson_index} for {user_id}: {e}")
+
+    def _register_course_plan_artifact(self, user_id: str, curriculum_id: str, subject: str, plan: Dict[str, Any]):
+        """Register the saved curriculum as a first-class artifact."""
+        self.artifact_store.add_artifact(
+            user_id=user_id,
+            artifact_type=StudyArtifactType.COURSE_PLAN,
+            title=subject,
+            topic=subject,
+            linked_plan_id=curriculum_id,
+            metadata={
+                "lesson_count": len(plan.get("lessons", [])),
+                "created": plan.get("created"),
+                "status": plan.get("status"),
+            },
+        )
+
+    def _register_lesson_artifacts(
+        self,
+        user_id: str,
+        curriculum_id: str,
+        lesson: Dict[str, Any],
+        result: Dict[str, Any],
+    ):
+        """Register lesson material and its linked question set."""
+        topic_slug = lesson["topic_slug"]
+        source_path = f"{topic_slug}/{topic_slug}.md"
+        lesson_artifact = self.artifact_store.add_artifact(
+            user_id=user_id,
+            artifact_type=StudyArtifactType.LESSON_MATERIAL,
+            title=lesson["title"],
+            topic=topic_slug,
+            source_path=source_path,
+            linked_plan_id=curriculum_id,
+            metadata={
+                "description": lesson.get("description", ""),
+                "question_count": len(result.get("questions", [])),
+            },
+        )
+        self.artifact_store.add_artifact(
+            user_id=user_id,
+            artifact_type=StudyArtifactType.QUESTION_SET,
+            title=f"{lesson['title']} questions",
+            topic=topic_slug,
+            source_path=source_path,
+            source_artifact_id=lesson_artifact.artifact_id,
+            linked_plan_id=curriculum_id,
+            metadata={
+                "question_count": len(result.get("questions", [])),
+            },
+        )
 
     def _build_lesson_thread(self, user_id: str, curriculum_id: str, lesson_index: int,
                               say, lesson_title: Optional[str]):
