@@ -167,13 +167,13 @@ class UploadHandler:
         say,
         topic_hint: Optional[str] = None,
         user_instructions: Optional[str] = None
-    ):
+    ) -> Optional[Dict[str, Any]]:
         """Process pasted text into a study document"""
         try:
             if len(text.strip()) < 50:
                 say("That text seems too short to create a meaningful study document. "
                     "Please provide more content (at least a paragraph or two).")
-                return
+                return None
 
             say(f"Processing your text ({len(text)} characters)... 🧠")
 
@@ -187,14 +187,15 @@ class UploadHandler:
             )
 
             # Save the study document
-            self._save_study_document(user, result, say)
+            return self._save_study_document(user, result, say)
 
         except Exception as e:
             logger.error(f"Error processing text: {e}")
             say(f"Sorry, I encountered an error:\n{str(e)}\n\n"
                 f"Please try again or contact support if this persists.")
+            return None
 
-    def _save_study_document(self, user: str, result: Dict[str, Any], say):
+    def _save_study_document(self, user: str, result: Dict[str, Any], say) -> Dict[str, Any]:
         """Check topic match, ask user if unsure, then save."""
         topic = result["topic"]
         tags = result["tags"]
@@ -204,7 +205,7 @@ class UploadHandler:
 
         if match["type"] == "match":
             # Confident match — merge silently
-            self._finalize_save(user, result, match["folder"], topic, say)
+            return self._finalize_save(user, result, match["folder"], topic, say)
 
         elif match["type"] == "possible":
             # Unsure — ask the user
@@ -217,12 +218,18 @@ class UploadHandler:
                 f"I already have notes on *{match['folder']}* — should I add these there?\n"
                 f"Say *yes* to merge, *no* to create a new topic, or just tell me what to call it."
             )
+            return {
+                "status": "pending_confirmation",
+                "topic": topic,
+                "suggested_topic": match["folder"],
+                "question_count": len(result.get("questions", [])),
+            }
 
         else:
             # New topic
-            self._finalize_save(user, result, topic, topic, say)
+            return self._finalize_save(user, result, topic, topic, say)
 
-    def _finalize_save(self, user: str, result: Dict[str, Any], folder_topic: str, doc_name: str, say):
+    def _finalize_save(self, user: str, result: Dict[str, Any], folder_topic: str, doc_name: str, say) -> Dict[str, Any]:
         """Save study document and update index using data service."""
         try:
             study_doc = result["study_document"]
@@ -255,10 +262,23 @@ class UploadHandler:
                 )
 
             logger.info(f"Saved study doc for {user}: folder={folder_topic}, doc={doc_name}")
+            return {
+                "status": "saved",
+                "topic": folder_topic,
+                "doc_name": doc_name,
+                "question_count": len(questions),
+                "is_new_folder": is_new_folder,
+            }
 
         except Exception as e:
             logger.error(f"Error saving study document: {e}")
             say(f"I had trouble saving the document: {str(e)}\nPlease try again.")
+            return {
+                "status": "error",
+                "topic": folder_topic,
+                "doc_name": doc_name,
+                "question_count": 0,
+            }
 
     def _register_saved_artifacts(
         self,

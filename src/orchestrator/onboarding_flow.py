@@ -43,7 +43,7 @@ class SoficoOnboardingFlow:
         """Start onboarding and return the first prompt."""
         self.active_sessions[user_id] = OnboardingSession()
         return (
-            "I’m Sofico. Before we start, I want a quick setup so I can teach you coherently over time.\n\n"
+            "I’m Sofico. Before we start, I want a quick setup so I can teach you coherently over time, not like a goldfish with a laptop.\n\n"
             + self._prompt_for_step(0, {})
         )
 
@@ -130,11 +130,12 @@ class SoficoOnboardingFlow:
         if step_index == 0:
             return "What should I call you?"
         if step_index == 1:
-            return "What do you want to study right now? You can answer with the subject or the goal."
+            name = draft.get("preferred_form_of_address") or draft.get("learner_name") or "you"
+            return f"Good to meet you, {name}. What do you want to study right now? You can answer with the subject or the goal."
         if step_index == 2:
             subject = draft.get("preferred_subject", "that subject")
-            return f"What is your current level in {subject}? Beginner, intermediate, advanced, or your own words."
+            return f"Good. Where would you place yourself in {subject} right now? Beginner, intermediate, advanced, or your own words."
         return (
-            "How should I teach you? You can answer in your own words, or say things like "
+            "That helps. How should I teach you? You can answer in your own words, or say things like "
             "`examples first`, `big picture first`, `step by step`, `direct feedback`, or `concise`."
         )

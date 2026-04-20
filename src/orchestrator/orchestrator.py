@@ -122,10 +122,13 @@ class SofiOrchestrator:
     def _select_capability(self, turn: TurnContext, student_model: Any) -> str:
         """Choose a first-pass capability using simple intent heuristics."""
         text = turn.normalized_message.strip()
+        raw_text = (turn.message or "").strip()
         if self._needs_onboarding(student_model):
             return "onboard_user"
         if not text:
             return "converse"
+        if len(raw_text) >= 400 or ("\n" in raw_text and len(raw_text) >= 180):
+            return "ingest_material"
 
         if self._matches_any(text, ["show progress", "my progress", "how am i doing", "what should i review"]):
             return "show_progress"

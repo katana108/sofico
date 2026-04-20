@@ -144,6 +144,23 @@ Current first live slice:
 - answers persist into `learners/<user>/student_model.yaml`
 - after onboarding, learner can upload material and get notes + study questions
 
+Local testing support added:
+
+- `chat.py` is now a real local integration harness instead of onboarding-only
+- it loads `.env` automatically, matching the main app bootstrap behavior
+- it routes turns through the new orchestrator and shows the selected capability
+- it executes these local capability paths:
+  - `onboard_user`
+  - `converse`
+  - `explain`
+  - `ingest_material`
+- it supports `/paste` multiline input for local material ingestion
+
+Known local-testing caveat:
+
+- inside the Codex sandbox, outbound model calls can fail with connection errors even when the code path is correct
+- so `compileall` and local routing were verified here, but full Anthropic-backed replies still need to be tested on the user's own terminal environment
+
 Implementation status:
 
 - `onboard_user` capability added to capability registry
