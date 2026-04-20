@@ -2,7 +2,7 @@
 
 ## Purpose
 
-This file defines Sofi's visible identity layer.
+This file defines Sofico's visible identity layer.
 
 It shapes how Sofi presents herself, but it does not define:
 
