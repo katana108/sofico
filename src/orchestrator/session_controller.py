@@ -9,7 +9,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
-from typing import Callable, List, Optional
+from typing import Any, Callable, Dict, List, Optional
 
 from handlers.explanation_handler import ExplanationHandler
 from handlers.upload_handler import UploadHandler
@@ -69,7 +69,7 @@ class SessionController:
             profile_service=self.profile_service,
         )
 
-        self.state = ConversationState(current_focus=CurrentFocus())
+        self.state = self._load_conversation_state()
         self.capture_state: Optional[PasteCaptureState] = None
 
     def startup_messages(self) -> List[str]:
@@ -111,6 +111,8 @@ class SessionController:
                 return ["Sofico: Okay. I cleared the current paste buffer."]
             self.capture_state.lines.append(raw_input_text)
             return []
+
+        self.memory_service.check_timeout(self.user_id)
 
         if self.onboarding_flow.is_active(self.user_id):
             result = self.onboarding_flow.handle(self.user_id, user_input)
@@ -162,11 +164,14 @@ class SessionController:
                     source_request=user_input,
                     initial_lines=[user_input],
                 )
-            if capability == "explain" and self._try_start_explanation(user_input):
-                return outputs
+            if capability == "explain":
+                explanation_outputs = self._try_start_explanation(user_input)
+                if explanation_outputs:
+                    return outputs + explanation_outputs
             if capability == "converse" and self._should_continue_from_focus(user_input):
-                if self._try_start_explanation(user_input):
-                    return outputs
+                explanation_outputs = self._try_start_explanation(user_input)
+                if explanation_outputs:
+                    return outputs + explanation_outputs
             self._refresh_focus_from_message(user_input)
             reply = self._compose_teacher_reply(user_input, capability)
             outputs.append(f"Sofico: {reply}")
@@ -232,6 +237,7 @@ class SessionController:
         available_topics = self.data_service.get_available_topics(self.user_id)
         matched_topic = self._resolve_topic(user_input, available_topics)
         topic_notes = self.data_service.get_topic_notes(self.user_id, matched_topic) if matched_topic else ""
+        memory_context = self.memory_service.get_memory_context(self.user_id)
 
         student = bootstrap.student_model
         learner_name = (
@@ -266,6 +272,12 @@ class SessionController:
 - study_goals: {study_goals}
 - learning_preferences: {learning_preferences}
 - available_topics: {available_topics_text}
+
+## Student Model
+{self._format_student_model_context(student)}
+
+## Session Memory
+{memory_context or "No summarized session memory yet."}
 
 {mode_instruction}
 
@@ -394,7 +406,7 @@ Rules:
         )
         return any(signal in lowered for signal in article_signals)
 
-    def _try_start_explanation(self, user_input: str) -> bool:
+    def _try_start_explanation(self, user_input: str) -> List[str]:
         """Start explanation from explicit topic or current focus when possible."""
         available_topics = self.data_service.get_available_topics(self.user_id)
         resolved_topic = self._resolve_topic(user_input, available_topics)
@@ -404,10 +416,9 @@ Rules:
             resolved_topic = self._focused_topic()
 
         if not resolved_topic:
-            return False
+            return []
 
-        self._start_explanation_session(resolved_topic)
-        return True
+        return self._start_explanation_session(resolved_topic)
 
     def _start_explanation_session(self, topic: str) -> List[str]:
         """Start a real explanation session using the existing explanation handler."""
@@ -481,10 +492,6 @@ Rules:
         if resolved_topic:
             self._set_focus_topic(resolved_topic, source_message=user_input)
 
-    def _set_focus_from_saved_topic(self, topic: str, source_message: str):
-        """Prefer artifact-backed focus when a saved topic already has notes."""
-        self._apply_topic_focus(topic, source_message, {"resolved_from_saved_topic": True})
-
     def _update_focus_from_ingest(self, ingest_result: Optional[dict], source_message: str):
         """Update current focus after successful ingestion."""
         if not ingest_result or ingest_result.get("status") != "saved":
@@ -517,6 +524,7 @@ Rules:
             updated_at=self._now_iso(),
             metadata=metadata,
         )
+        self._persist_conversation_state()
 
     def _set_focus_topic(self, topic: str, source_message: str):
         """Set current focus to a resolved topic."""
@@ -529,6 +537,7 @@ Rules:
             updated_at=self._now_iso(),
             metadata={"manually_set": True},
         )
+        self._persist_conversation_state()
 
     def _now_iso(self) -> str:
         """Timestamp helper for focus updates."""
@@ -613,7 +622,11 @@ Rules:
             self.state.metadata.pop("pending_ingest_followup", None)
             return rendered
 
-        self._set_focus_from_saved_topic(saved_topic, source_message=user_input)
+        self._apply_topic_focus(
+            saved_topic,
+            source_message=user_input,
+            metadata={"resolved_after_pending_confirmation": True},
+        )
         self.state.metadata.pop("pending_ingest_followup", None)
         if pending_followup == "explain":
             rendered.extend(self._start_explanation_session(saved_topic))
@@ -623,11 +636,14 @@ Rules:
         """Persist the learner's next desired action across delayed upload confirmation."""
         if not requested_followup:
             self.state.metadata.pop("pending_ingest_followup", None)
+            self._persist_conversation_state()
             return
         if ingest_result and ingest_result.get("status") == "pending_confirmation":
             self.state.metadata["pending_ingest_followup"] = requested_followup
+            self._persist_conversation_state()
         elif ingest_result and ingest_result.get("status") == "saved":
             self.state.metadata.pop("pending_ingest_followup", None)
+            self._persist_conversation_state()
 
     def _maybe_continue_after_ingest(
         self,
@@ -666,3 +682,105 @@ Rules:
 
         focused_topic = self._focused_topic()
         return focused_topic or None
+
+    def shutdown(self):
+        """Persist session state and ask the memory service to summarize the session."""
+        self._persist_conversation_state()
+        self.memory_service.end_session(self.user_id)
+
+    def _load_conversation_state(self) -> ConversationState:
+        """Restore short-lived state that should survive process restarts."""
+        raw_state = self.data_service.load_recent_task_state(self.user_id)
+        focus = self._focus_from_dict(raw_state.get("current_focus", {}))
+        metadata = raw_state.get("metadata", {}) or {}
+        return ConversationState(
+            active_mode=raw_state.get("active_mode", ""),
+            pending_action=raw_state.get("pending_action", ""),
+            recent_intent=raw_state.get("recent_intent", ""),
+            temporary_overrides=raw_state.get("temporary_overrides", {}) or {},
+            current_focus=focus,
+            updated_at=raw_state.get("updated_at", ""),
+            metadata=metadata,
+        )
+
+    def _persist_conversation_state(self):
+        """Persist lightweight session state for the learner.
+
+        This is not the full chat transcript. It is the control state Sofico needs
+        to remember what "it" or "this" means after a restart.
+        """
+        self.data_service.save_recent_task_state(
+            self.user_id,
+            {
+                "active_mode": self.state.active_mode,
+                "pending_action": self.state.pending_action,
+                "recent_intent": self.state.recent_intent,
+                "temporary_overrides": self.state.temporary_overrides,
+                "current_focus": self._focus_to_dict(self.state.current_focus),
+                "metadata": self._persistent_metadata(),
+                "updated_at": self._now_iso(),
+            },
+        )
+
+    def _persistent_metadata(self) -> Dict[str, Any]:
+        """Return only metadata safe/useful to keep across restarts."""
+        keep_keys = {"pending_ingest_followup"}
+        return {key: value for key, value in self.state.metadata.items() if key in keep_keys}
+
+    def _focus_to_dict(self, focus: CurrentFocus) -> Dict[str, Any]:
+        """Serialize current focus to a YAML-safe dictionary."""
+        return {
+            "kind": focus.kind.value if isinstance(focus.kind, FocusKind) else str(focus.kind or FocusKind.NONE.value),
+            "artifact_id": focus.artifact_id,
+            "topic": focus.topic,
+            "lesson_id": focus.lesson_id,
+            "curriculum_id": focus.curriculum_id,
+            "source_message": focus.source_message,
+            "updated_at": focus.updated_at,
+            "metadata": focus.metadata,
+        }
+
+    def _focus_from_dict(self, raw_focus: Dict[str, Any]) -> CurrentFocus:
+        """Restore current focus from persisted state."""
+        if not isinstance(raw_focus, dict):
+            return CurrentFocus()
+        try:
+            kind = FocusKind(raw_focus.get("kind", FocusKind.NONE.value))
+        except ValueError:
+            kind = FocusKind.NONE
+        return CurrentFocus(
+            kind=kind,
+            artifact_id=raw_focus.get("artifact_id", ""),
+            topic=raw_focus.get("topic", ""),
+            lesson_id=raw_focus.get("lesson_id", ""),
+            curriculum_id=raw_focus.get("curriculum_id", ""),
+            source_message=raw_focus.get("source_message", ""),
+            updated_at=raw_focus.get("updated_at", ""),
+            metadata=raw_focus.get("metadata", {}) or {},
+        )
+
+    def _format_student_model_context(self, student: Any) -> str:
+        """Create compact student-model context for LLM prompts."""
+        parts: List[str] = []
+
+        identity = getattr(student, "identity", {}) or {}
+        goals = getattr(student, "goals_and_constraints", {}) or {}
+        preferences = getattr(student, "stated_preferences_about_self", {}) or {}
+
+        if identity:
+            parts.append(f"- identity: {identity}")
+        if goals:
+            parts.append(f"- goals_and_constraints: {goals}")
+        if preferences:
+            parts.append(f"- stated_preferences_about_self: {preferences}")
+
+        for section_name in ("inferred_profile", "progress_patterns", "relationship_memory"):
+            entries = [
+                entry.summary
+                for entry in getattr(student, section_name, []) or []
+                if getattr(entry, "status", "active") == "active" and getattr(entry, "summary", "")
+            ]
+            if entries:
+                parts.append(f"- {section_name}: " + "; ".join(entries[-5:]))
+
+        return "\n".join(parts) if parts else "No student model details yet."

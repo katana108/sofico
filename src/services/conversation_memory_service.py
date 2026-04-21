@@ -8,7 +8,7 @@ Manages three layers of memory for each learner:
 
 A "session" ends when:
 - The user explicitly ends a study session ("end", "quit")
-- 2 hours pass with no messages (timeout check on each incoming message)
+- 15 minutes pass with no messages (timeout check on each incoming message)
 """
 
 import json
@@ -22,7 +22,7 @@ import anthropic
 
 logger = logging.getLogger(__name__)
 
-SESSION_TIMEOUT_HOURS = 2
+SESSION_TIMEOUT_MINUTES = 15
 
 
 class ConversationMemoryService:
@@ -88,13 +88,13 @@ class ConversationMemoryService:
 
     def check_timeout(self, user_id: str) -> bool:
         """
-        If last activity was >2 hours ago, end the session silently.
+        If last activity was >15 minutes ago, end the session silently.
         Returns True if a session was timed out and ended.
         """
         if user_id not in self._last_activity:
             return False
         elapsed = (datetime.now() - self._last_activity[user_id]).total_seconds()
-        if elapsed > SESSION_TIMEOUT_HOURS * 3600:
+        if elapsed > SESSION_TIMEOUT_MINUTES * 60:
             logger.info(f"Session timed out for {user_id}, generating summary")
             self.end_session(user_id)
             return True
