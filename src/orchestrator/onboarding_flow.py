@@ -7,14 +7,17 @@ needed to populate the existing student model for a new learner.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any, Dict, Optional
+
+import yaml
 
 from .student_model import StudentModel, StudentModelStore, utc_now_iso
 
 
 @dataclass
 class OnboardingSession:
-    """In-memory draft state for one learner onboarding run."""
+    """In-progress onboarding state for one learner."""
 
     step_index: int = 0
     draft: Dict[str, Any] = field(default_factory=dict)
@@ -25,11 +28,53 @@ class SoficoOnboardingFlow:
 
     def __init__(self, student_model_store: Optional[StudentModelStore] = None):
         self.student_model_store = student_model_store or StudentModelStore()
-        self.active_sessions: Dict[str, OnboardingSession] = {}
+        self._sessions: Dict[str, OnboardingSession] = {}
+
+    # ── session persistence ──────────────────────────────────────────────────
+
+    def _session_path(self, user_id: str) -> Path:
+        return self.student_model_store.learners_root / user_id / "onboarding_state.yaml"
+
+    def _load_session(self, user_id: str) -> Optional[OnboardingSession]:
+        """Load a persisted mid-onboarding session from disk if one exists."""
+        path = self._session_path(user_id)
+        if not path.exists():
+            return None
+        try:
+            with path.open("r", encoding="utf-8") as fh:
+                data = yaml.safe_load(fh) or {}
+            return OnboardingSession(
+                step_index=int(data.get("step_index", 0)),
+                draft=dict(data.get("draft", {})),
+            )
+        except Exception:
+            return None
+
+    def _save_session(self, user_id: str, session: OnboardingSession) -> None:
+        path = self._session_path(user_id)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("w", encoding="utf-8") as fh:
+            yaml.dump({"step_index": session.step_index, "draft": session.draft}, fh)
+
+    def _clear_session(self, user_id: str) -> None:
+        self._sessions.pop(user_id, None)
+        path = self._session_path(user_id)
+        try:
+            path.unlink(missing_ok=True)
+        except Exception:
+            pass
+
+    # ── public interface ─────────────────────────────────────────────────────
 
     def is_active(self, user_id: str) -> bool:
-        """Return True when the learner is mid-onboarding."""
-        return user_id in self.active_sessions
+        """Return True when the learner is mid-onboarding (memory or disk)."""
+        if user_id in self._sessions:
+            return True
+        session = self._load_session(user_id)
+        if session is not None:
+            self._sessions[user_id] = session
+            return True
+        return False
 
     def needs_onboarding(self, model: StudentModel) -> bool:
         """Return True when the learner model lacks the first working slice essentials."""
@@ -41,30 +86,40 @@ class SoficoOnboardingFlow:
 
     def start(self, user_id: str) -> str:
         """Start onboarding and return the first prompt."""
-        self.active_sessions[user_id] = OnboardingSession()
+        session = OnboardingSession()
+        self._sessions[user_id] = session
+        self._save_session(user_id, session)
         return (
-            "I’m Sofico. Before we start, I want a quick setup so I can teach you coherently over time, not like a goldfish with a laptop.\n\n"
+            "I'm Sofico. Before we start, I want a quick setup so I can teach you coherently over time, not like a goldfish with a laptop.\n\n"
             + self._prompt_for_step(0, {})
         )
 
     def handle(self, user_id: str, message: str) -> Dict[str, Any]:
         """Consume one learner answer and return the next onboarding state."""
-        session = self.active_sessions.setdefault(user_id, OnboardingSession())
+        if user_id not in self._sessions:
+            session = self._load_session(user_id)
+            if session is None:
+                session = OnboardingSession()
+            self._sessions[user_id] = session
+
+        session = self._sessions[user_id]
         cleaned = message.strip()
         normalized = cleaned.lower()
 
         if normalized in {"restart", "start over"}:
-            self.active_sessions[user_id] = OnboardingSession()
+            new_session = OnboardingSession()
+            self._sessions[user_id] = new_session
+            self._save_session(user_id, new_session)
             return {
                 "completed": False,
-                "reply": "Okay. We’ll restart the setup.\n\n" + self._prompt_for_step(0, {}),
+                "reply": "Okay. We'll restart the setup.\n\n" + self._prompt_for_step(0, {}),
             }
 
         if normalized in {"cancel", "stop"}:
-            self.active_sessions.pop(user_id, None)
+            self._clear_session(user_id)
             return {
                 "completed": False,
-                "reply": "Okay. I stopped setup. When you’re ready, say hi and I’ll start again.",
+                "reply": "Okay. I stopped setup. When you're ready, say hi and I'll start again.",
             }
 
         if session.step_index == 0:
@@ -78,17 +133,18 @@ class SoficoOnboardingFlow:
         elif session.step_index == 3:
             session.draft["learning_preference"] = cleaned
             model = self._persist(user_id, session.draft)
-            self.active_sessions.pop(user_id, None)
+            self._clear_session(user_id)
             return {
                 "completed": True,
                 "reply": (
-                    f"Good. I’ve saved your setup, {model.identity.get('preferred_form_of_address') or model.identity.get('learner_name') or 'there'}.\n\n"
-                    "Now upload a file or paste text, and I’ll turn it into notes and study questions."
+                    f"Good. I've saved your setup, {model.identity.get('preferred_form_of_address') or model.identity.get('learner_name') or 'there'}.\n\n"
+                    "Now upload a file or paste text, and I'll turn it into notes and study questions."
                 ),
                 "student_model": model,
             }
 
         session.step_index += 1
+        self._save_session(user_id, session)
         return {
             "completed": False,
             "reply": self._prompt_for_step(session.step_index, session.draft),
