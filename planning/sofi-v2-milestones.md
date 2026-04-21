@@ -1,6 +1,6 @@
 # Sofi V2 Milestones
 
-Last updated: 2026-04-14
+Last updated: 2026-04-20
 
 This file is the checkpoint map for rebuilding Sofi's control layer in small, testable steps.
 
@@ -163,6 +163,40 @@ Status:
 
 - pending
 
+## Milestone 7 — Inner Continuity
+
+Goal:
+
+- add the first explicit inner-continuity layer for `Sofico`
+- separate stable identity from conscious self-observation and offline synthesis
+- keep the first version minimal and inspectable
+
+Target pieces:
+
+- `src/orchestrator/self_model/SELF_MODEL.md`
+- `src/orchestrator/self_model/DREAMING.md`
+
+Planned runtime behavior later:
+
+- read self-model as part of warm-start orientation
+- update self-model after meaningful sessions or check-ins
+- run dreaming-lite less frequently as offline synthesis
+
+Important constraint:
+
+- these docs exist now as planning/spec artifacts
+- they are not yet plugged into runtime behavior
+
+Test gate:
+
+- distinction is clear between `SOUL`, `SELF_MODEL`, and `DREAMING`
+- trigger rules are explicit
+- the feature is tracked in planning even before integration
+
+Status:
+
+- docs created; integration pending
+
 ## Checkpoint Log
 
 Use this section to record each milestone outcome briefly:
@@ -203,3 +237,8 @@ Use this section to record each milestone outcome briefly:
   Tested: `python3 -m compileall /Users/amikeda/Smithy/sofi/src` plus smoke tests for artifact registration, capability selection, reflection update generation, and context-view reduction (12 stored messages -> 8-context view)
   Result: passed; Milestone 1 is now functionally complete as the first working V2 brain foundation
   Next move: Milestone 2 should deepen memory and begin integrating the new orchestrator path into real tutoring flows
+- 2026-04-20
+  Built: first explicit inner-continuity docs at `src/orchestrator/self_model/SELF_MODEL.md` and `src/orchestrator/self_model/DREAMING.md`
+  Tested: document review and structure review
+  Result: in place as planning/spec artifacts; not yet wired into runtime behavior
+  Next move: integrate self-model and dreaming-lite only after the current tutoring slice is stable enough to benefit from reflective updates

@@ -1,6 +1,6 @@
 # Sofi Working Context
 
-Last updated: 2026-04-14
+Last updated: 2026-04-20
 
 ## Purpose
 
@@ -160,6 +160,23 @@ Known local-testing caveat:
 
 - inside the Codex sandbox, outbound model calls can fail with connection errors even when the code path is correct
 - so `compileall` and local routing were verified here, but full Anthropic-backed replies still need to be tested on the user's own terminal environment
+
+Inner continuity addition:
+
+- added `src/orchestrator/self_model/SELF_MODEL.md`
+- added `src/orchestrator/self_model/DREAMING.md`
+
+Current agreed distinction:
+
+- `SOUL.md` = stable identity
+- `SELF_MODEL.md` = conscious self-observation
+- `DREAMING.md` = offline synthesis / dreaming-lite
+
+Current status:
+
+- docs are in place
+- not yet plugged into runtime behavior
+- should be treated as the next reflective/self-improvement layer, not as prompt decoration
 
 Implementation status:
 

@@ -1,0 +1,668 @@
+"""Reusable local session controller for Sofico conversation workflows.
+
+This module owns conversation workflow state that should not live in a specific
+transport like the terminal harness or Slack adapter.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from datetime import datetime
+from pathlib import Path
+from typing import Callable, List, Optional
+
+from handlers.explanation_handler import ExplanationHandler
+from handlers.upload_handler import UploadHandler
+from services.conversation_memory_service import ConversationMemoryService
+from services.local_file_service import LocalFileService
+from services.profile_service import ProfileService
+from services.session_response_service import SessionResponseService
+
+from .artifact_store import ArtifactStore
+from .models import ConversationState, CurrentFocus, FocusKind, TurnContext
+from .onboarding_flow import SoficoOnboardingFlow
+from .orchestrator import SofiOrchestrator
+
+
+@dataclass
+class PasteCaptureState:
+    """Temporary buffer for a multi-line pasted document."""
+
+    intent: str = "ingest_material"
+    lines: List[str] = field(default_factory=list)
+    source_request: str = ""
+
+
+class SessionController:
+    """Own one learner session across onboarding, ingest, focus, and explanation."""
+
+    def __init__(self, project_root: Path, user_id: str):
+        self.project_root = Path(project_root)
+        self.user_id = user_id
+
+        self.data_service = LocalFileService()
+        self.memory_service = ConversationMemoryService(self.data_service)
+        self.profile_service = ProfileService(data_service=self.data_service)
+        self.session_response_service = SessionResponseService(
+            data_service=self.data_service,
+            memory_service=self.memory_service,
+        )
+        self.artifact_store = ArtifactStore(self.project_root)
+        self.orchestrator = SofiOrchestrator(
+            data_service=self.data_service,
+            memory_service=self.memory_service,
+            session_response_service=self.session_response_service,
+            project_root=self.project_root,
+        )
+        self.onboarding_flow = SoficoOnboardingFlow(
+            student_model_store=self.orchestrator.bootstrap_loader.student_model_store
+        )
+        self.upload_handler = UploadHandler(
+            gitlab_service=self.data_service,
+            slack_app=None,
+            session_response_service=self.session_response_service,
+            artifact_store=self.artifact_store,
+        )
+        self.explanation_handler = ExplanationHandler(
+            data_service=self.data_service,
+            session_response_service=self.session_response_service,
+            profile_service=self.profile_service,
+        )
+
+        self.state = ConversationState(current_focus=CurrentFocus())
+        self.capture_state: Optional[PasteCaptureState] = None
+
+    def startup_messages(self) -> List[str]:
+        """Return the initial greeting for this learner session."""
+        model = self.orchestrator.bootstrap_loader.load_student_model(self.user_id)
+        if self.onboarding_flow.needs_onboarding(model):
+            return [f"Sofico: {self.onboarding_flow.start(self.user_id)}"]
+
+        name = (
+            (model.identity or {}).get("preferred_form_of_address")
+            or (model.identity or {}).get("learner_name")
+            or "there"
+        )
+        return [
+            f"Sofico: Welcome back, {name}. You can ask me to explain something, "
+            "paste text with /paste, or say what you want to learn."
+        ]
+
+    def prompt(self) -> str:
+        """Prompt depends on whether we are collecting a multi-line paste buffer."""
+        return "" if self.capture_state else "You: "
+
+    def start_manual_paste(self) -> List[str]:
+        """Manually enter buffered paste mode from the transport layer."""
+        return self._start_capture(
+            intent=self._infer_capture_intent(""),
+            source_request="",
+        )
+
+    def handle_input(self, raw_input_text: str) -> List[str]:
+        """Process one user input and return transport-ready output lines."""
+        user_input = raw_input_text.strip()
+
+        if self.capture_state:
+            if user_input.lower() in {"end", "done", "finish", "process now"}:
+                return self._finalize_capture()
+            if user_input.lower() in {"/cancel", "cancel"}:
+                self.capture_state = None
+                return ["Sofico: Okay. I cleared the current paste buffer."]
+            self.capture_state.lines.append(raw_input_text)
+            return []
+
+        if self.onboarding_flow.is_active(self.user_id):
+            result = self.onboarding_flow.handle(self.user_id, user_input)
+            outputs = [f"Sofico: {result['reply']}"]
+            if result.get("completed"):
+                outputs.append("--- Onboarding done. Student model saved. ---")
+            return outputs
+
+        if self.upload_handler.has_pending(self.user_id):
+            return self._handle_pending_ingest_confirmation(user_input)
+
+        if self.explanation_handler.is_active(self.user_id):
+            return self._handle_active_explanation(user_input)
+
+        turn = TurnContext(
+            user_id=self.user_id,
+            message=user_input,
+            normalized_message=user_input.lower(),
+            source="cli",
+        )
+        self.state.metadata["stored_messages"] = self.memory_service.get_history(self.user_id)
+        result = self.orchestrator.handle_turn(turn, self.state)
+        capability = (result.params or {}).get("capability", "converse")
+
+        outputs = [f"[capability] {capability}"]
+
+        if capability == "onboard_user":
+            outputs.append(f"Sofico: {self.onboarding_flow.start(self.user_id)}")
+            return outputs
+
+        if capability == "ingest_material":
+            if self._should_auto_capture(user_input, capability):
+                inferred_intent = self._infer_capture_intent(user_input)
+                return outputs + self._start_capture(
+                    intent=inferred_intent,
+                    source_request=user_input,
+                    initial_lines=[user_input],
+                )
+            followup = "explain" if self._infer_capture_intent(user_input) == "explain" else None
+            return outputs + self._execute_ingest(user_input, requested_followup=followup)
+
+        if capability in {"converse", "explain"}:
+            if self._should_start_capture(user_input, capability):
+                return outputs + self._start_capture(intent="explain", source_request=user_input)
+            if self._should_auto_capture(user_input, capability):
+                inferred_intent = "explain" if capability == "explain" else "ingest_material"
+                return outputs + self._start_capture(
+                    intent=inferred_intent,
+                    source_request=user_input,
+                    initial_lines=[user_input],
+                )
+            if capability == "explain" and self._try_start_explanation(user_input):
+                return outputs
+            if capability == "converse" and self._should_continue_from_focus(user_input):
+                if self._try_start_explanation(user_input):
+                    return outputs
+            self._refresh_focus_from_message(user_input)
+            reply = self._compose_teacher_reply(user_input, capability)
+            outputs.append(f"Sofico: {reply}")
+            return outputs
+
+        outputs.append(
+            "Sofico: That capability exists in the registry, but this local harness does not execute it yet."
+        )
+        return outputs
+
+    def _handle_active_explanation(self, user_input: str) -> List[str]:
+        """Continue a real explanation session."""
+        self.memory_service.add_message(self.user_id, "user", user_input)
+        outputs: List[str] = []
+        post_action = self.explanation_handler.handle(
+            self.user_id,
+            user_input,
+            self._collector(outputs),
+        )
+        rendered = [f"Sofico: {message}" for message in outputs]
+        for message in outputs:
+            self.memory_service.add_message(self.user_id, "assistant", message)
+
+        if post_action and post_action.get("action") == "end":
+            self._set_focus_topic(post_action.get("topic", ""), source_message=user_input)
+        elif post_action and post_action.get("action") in {"quiz", "customize"}:
+            rendered.append(
+                f"Sofico: I finished the explanation and returned an action handoff: {post_action['action']}."
+            )
+        return rendered
+
+    def _execute_ingest(self, user_input: str, requested_followup: Optional[str] = None) -> List[str]:
+        """Run pasted-text ingestion through the existing upload pipeline."""
+        content = self._extract_ingest_content(user_input)
+        if len(content.strip()) < 80:
+            return [
+                "Sofico: I need more text to turn that into notes and study questions. "
+                "Paste a larger block, or use /paste and finish with a line containing only END."
+            ]
+
+        outputs = self._ingest_text(content)
+        ingest_result = self.state.metadata.get("last_ingest_result")
+        self._update_focus_from_ingest(ingest_result, source_message=user_input)
+        self._remember_ingest_followup(ingest_result, requested_followup=requested_followup)
+        if ingest_result and ingest_result.get("status") == "pending_confirmation":
+            outputs.append("Sofico: I’m waiting for a save-location answer before I can continue with this document.")
+            return outputs
+        outputs.extend(self._maybe_continue_after_ingest(ingest_result, requested_followup=requested_followup))
+        return outputs
+
+    def _ingest_text(self, content: str) -> List[str]:
+        """Run ingestion and cache the saved-topic metadata when available."""
+        raw_outputs: List[str] = []
+        ingest_result = self.upload_handler.process_text(content, self.user_id, self._collector(raw_outputs))
+        self.state.metadata["last_ingest_result"] = ingest_result
+        return [f"Sofico: {message}" for message in raw_outputs]
+
+    def _compose_teacher_reply(self, user_input: str, capability: str) -> str:
+        """Generate a local Sofico reply using the teacher and learner context."""
+        self.memory_service.add_message(self.user_id, "user", user_input)
+        bootstrap = self.orchestrator.bootstrap_loader.load_context(self.user_id)
+        history = self.memory_service.get_history(self.user_id)[-10:]
+        available_topics = self.data_service.get_available_topics(self.user_id)
+        matched_topic = self._resolve_topic(user_input, available_topics)
+        topic_notes = self.data_service.get_topic_notes(self.user_id, matched_topic) if matched_topic else ""
+
+        student = bootstrap.student_model
+        learner_name = (
+            student.identity.get("preferred_form_of_address")
+            or student.identity.get("learner_name")
+            or "the learner"
+        )
+        study_goals = ", ".join(student.goals_and_constraints.get("study_goals", []) or []) or "not yet specified"
+        learning_preferences = ", ".join(student.stated_preferences_about_self.get("learning_preferences", []) or []) or "not yet specified"
+        available_topics_text = ", ".join(available_topics) if available_topics else "none yet"
+        mode_instruction = (
+            "The learner is explicitly asking for an explanation. Teach clearly and directly."
+            if capability == "explain"
+            else "Respond naturally and conversationally. Help them think, clarify, and learn."
+        )
+
+        notes_block = ""
+        if topic_notes:
+            notes_block = f"\n## Relevant Saved Notes ({matched_topic})\n{topic_notes[:5000]}\n"
+
+        system_prompt = f"""
+{bootstrap.teacher_soul}
+
+## Identity Layer
+{bootstrap.identity_text}
+
+## Teaching Layer
+{bootstrap.teaching_text}
+
+## Learner Context
+- learner_name: {learner_name}
+- study_goals: {study_goals}
+- learning_preferences: {learning_preferences}
+- available_topics: {available_topics_text}
+
+{mode_instruction}
+
+Rules:
+- Sound like Sofico, not like a menu or a customer support script.
+- Use the learner context naturally when it helps.
+- If the learner mentions or implies a saved topic and relevant notes are available, use them.
+- If you are uncertain, say so plainly.
+- Be concise by default, but not abrupt.
+- No stage directions, no JSON, no backend talk.
+{notes_block}
+""".strip()
+
+        try:
+            response = self.session_response_service.client.messages.create(
+                model=self.session_response_service.model,
+                max_tokens=700,
+                system=system_prompt,
+                messages=history,
+            )
+            text = "".join(
+                block.text for block in response.content if hasattr(block, "text") and block.text
+            ).strip()
+        except Exception as exc:
+            text = f"I hit a runtime error while trying to answer that: {exc}"
+
+        self.memory_service.add_message(self.user_id, "assistant", text)
+        return text
+
+    def _resolve_topic(self, user_input: str, available_topics: List[str]) -> Optional[str]:
+        """Find the most relevant saved topic for this message when possible."""
+        lowered = user_input.lower()
+        if any(token in lowered for token in ("this", "it", "that", "article", "paper", "text", "section")):
+            focused_topic = self._focused_topic()
+            if focused_topic:
+                return focused_topic
+        for topic in available_topics:
+            if topic.lower() in lowered:
+                return topic
+        if len(available_topics) == 1 and self._looks_like_learning_question(user_input):
+            return available_topics[0]
+        if not available_topics:
+            return None
+        try:
+            return self.session_response_service.resolve_topic(user_input, available_topics)
+        except Exception:
+            return None
+
+    def _extract_ingest_content(self, user_input: str) -> str:
+        """Strip common ingestion prefixes while keeping the main content."""
+        lowered = user_input.lower()
+        prefixes = [
+            "process this:",
+            "process this",
+            "make notes from this:",
+            "make notes from this",
+            "turn this into study materials:",
+            "turn this into study materials",
+            "create a study doc:",
+            "create a study doc",
+        ]
+        for prefix in prefixes:
+            if lowered.startswith(prefix):
+                return user_input[len(prefix):].strip()
+        return user_input
+
+    def _start_capture(
+        self,
+        intent: str,
+        source_request: str,
+        initial_lines: Optional[List[str]] = None,
+    ) -> List[str]:
+        """Start buffered multi-line paste capture."""
+        self.capture_state = PasteCaptureState(
+            intent=intent,
+            source_request=source_request,
+            lines=list(initial_lines or []),
+        )
+        return [
+            "Sofico: Paste the full text below. I’ll keep collecting it into one buffer.\n"
+            "Type END, done, finish, or process now on its own line when you're done, or /cancel to abort."
+        ]
+
+    def _finalize_capture(self) -> List[str]:
+        """Process the current capture buffer once the learner finishes pasting."""
+        capture = self.capture_state
+        self.capture_state = None
+        if not capture:
+            return []
+
+        content = "\n".join(capture.lines).strip()
+        if not content:
+            return ["Sofico: I didn’t receive any text in that paste buffer."]
+
+        outputs = self._ingest_text(content)
+        ingest_result = self.state.metadata.get("last_ingest_result")
+        self._update_focus_from_ingest(
+            ingest_result,
+            source_message=capture.source_request or content[:120],
+        )
+        followup = "explain" if capture.intent == "explain" else None
+        self._remember_ingest_followup(ingest_result, requested_followup=followup)
+        outputs.extend(self._maybe_continue_after_ingest(ingest_result, requested_followup=followup))
+        return outputs
+
+    def _infer_capture_intent(self, user_input: str) -> str:
+        """Infer whether the next pasted block is mainly for explanation or ingestion."""
+        lowered = user_input.lower()
+        if any(phrase in lowered for phrase in ("explain this article", "explain this text", "explain this paper")):
+            return "explain"
+        return "ingest_material"
+
+    def _should_start_capture(self, user_input: str, capability: str) -> bool:
+        """Return True when the learner is clearly asking about a text they have not yet provided."""
+        lowered = user_input.lower()
+        if capability != "explain":
+            return False
+        article_signals = (
+            "this article",
+            "this text",
+            "this paper",
+            "this essay",
+            "the article",
+            "the paper",
+            "the text",
+        )
+        return any(signal in lowered for signal in article_signals)
+
+    def _try_start_explanation(self, user_input: str) -> bool:
+        """Start explanation from explicit topic or current focus when possible."""
+        available_topics = self.data_service.get_available_topics(self.user_id)
+        resolved_topic = self._resolve_topic(user_input, available_topics)
+        if not resolved_topic and any(
+            token in user_input.lower() for token in ("this", "it", "that", "article", "paper", "text")
+        ):
+            resolved_topic = self._focused_topic()
+
+        if not resolved_topic:
+            return False
+
+        self._start_explanation_session(resolved_topic)
+        return True
+
+    def _start_explanation_session(self, topic: str) -> List[str]:
+        """Start a real explanation session using the existing explanation handler."""
+        raw_outputs: List[str] = []
+        self.explanation_handler.start(self.user_id, topic, self._collector(raw_outputs))
+        self._set_focus_topic(topic, source_message=f"explain {topic}")
+        rendered = [f"Sofico: {message}" for message in raw_outputs]
+        for message in raw_outputs:
+            self.memory_service.add_message(self.user_id, "assistant", message)
+        return rendered
+
+    def _focused_topic(self) -> Optional[str]:
+        """Return the topic currently held in focus, if any."""
+        topic = (self.state.current_focus.topic or "").strip()
+        return topic or None
+
+    def _should_continue_from_focus(self, user_input: str) -> bool:
+        """Treat natural follow-up questions as explanation on the focused topic."""
+        if not self._focused_topic():
+            return False
+        lowered = user_input.lower()
+        follow_up_signals = (
+            "why",
+            "how",
+            "what",
+            "can you",
+            "could you",
+            "explain",
+            "go deeper",
+            "say more",
+            "what about",
+            "i don't get",
+            "i dont get",
+            "i still don't understand",
+            "i still dont understand",
+            "this",
+            "it",
+            "that",
+            "part",
+            "section",
+        )
+        return any(signal in lowered for signal in follow_up_signals) and self._looks_like_learning_question(user_input)
+
+    def _looks_like_learning_question(self, user_input: str) -> bool:
+        """Heuristic for learner turns that are probably asking for understanding."""
+        text = user_input.strip()
+        lowered = text.lower()
+        if "?" in text:
+            return True
+        starters = (
+            "why",
+            "how",
+            "what",
+            "can you",
+            "could you",
+            "please explain",
+            "tell me more",
+            "go deeper",
+            "say more",
+            "walk me through",
+            "help me understand",
+            "i don't understand",
+            "i dont understand",
+        )
+        return any(lowered.startswith(starter) for starter in starters)
+
+    def _refresh_focus_from_message(self, user_input: str):
+        """Keep focus aligned with the latest named topic in natural conversation."""
+        available_topics = self.data_service.get_available_topics(self.user_id)
+        resolved_topic = self._resolve_topic(user_input, available_topics)
+        if resolved_topic:
+            self._set_focus_topic(resolved_topic, source_message=user_input)
+
+    def _set_focus_from_saved_topic(self, topic: str, source_message: str):
+        """Prefer artifact-backed focus when a saved topic already has notes."""
+        self._apply_topic_focus(topic, source_message, {"resolved_from_saved_topic": True})
+
+    def _update_focus_from_ingest(self, ingest_result: Optional[dict], source_message: str):
+        """Update current focus after successful ingestion."""
+        if not ingest_result or ingest_result.get("status") != "saved":
+            return
+        topic = (ingest_result.get("topic") or "").strip()
+        self._apply_topic_focus(
+            topic,
+            source_message,
+            {
+                "from_ingest": True,
+                "question_count": ingest_result.get("question_count", 0),
+                "doc_name": ingest_result.get("doc_name", ""),
+            },
+        )
+
+    def _apply_topic_focus(self, topic: str, source_message: str, metadata: dict):
+        """Find the best notes artifact for a topic and set it as current focus."""
+        if not topic:
+            return
+        notes_artifact_id = ""
+        for artifact in reversed(self.artifact_store.find_by_topic(self.user_id, topic)):
+            if artifact.artifact_type.value == "notes":
+                notes_artifact_id = artifact.artifact_id
+                break
+        self.state.current_focus = CurrentFocus(
+            kind=FocusKind.ARTIFACT if notes_artifact_id else FocusKind.TOPIC,
+            artifact_id=notes_artifact_id,
+            topic=topic,
+            source_message=source_message[:200],
+            updated_at=self._now_iso(),
+            metadata=metadata,
+        )
+
+    def _set_focus_topic(self, topic: str, source_message: str):
+        """Set current focus to a resolved topic."""
+        if not topic:
+            return
+        self.state.current_focus = CurrentFocus(
+            kind=FocusKind.TOPIC,
+            topic=topic,
+            source_message=source_message[:200],
+            updated_at=self._now_iso(),
+            metadata={"manually_set": True},
+        )
+
+    def _now_iso(self) -> str:
+        """Timestamp helper for focus updates."""
+        return datetime.now().isoformat(timespec="seconds")
+
+    def _should_auto_capture(self, user_input: str, capability: str) -> bool:
+        """Return True when a turn looks like a partial pasted article or essay chunk."""
+        text = user_input.strip()
+        lowered = text.lower()
+        if capability not in {"converse", "explain", "ingest_material"}:
+            return False
+        if lowered.startswith("/"):
+            return False
+
+        truncated_endings = (
+            text.endswith(",")
+            or text.endswith(";")
+            or text.endswith(":")
+            or text.endswith("-")
+            or (text and text[-1].isalnum() and not text.endswith((".", "!", "?", "\"", "'", "`", ")", "]")))
+        )
+
+        article_cues = (
+            "introduction:",
+            "part i",
+            "part ii",
+            "abstract",
+            "this article",
+            "looking back",
+            "the results were remarkable",
+        )
+
+        article_heading = (
+            any(lowered.startswith(cue) for cue in ("introduction:", "part i", "part ii", "abstract", "conclusion:"))
+            or (
+                len(text) >= 20
+                and len(text) <= 120
+                and text == text.strip()
+                and text.count(".") <= 1
+                and text.count("\n") == 0
+                and any(cue in lowered for cue in article_cues)
+            )
+        )
+
+        if article_heading:
+            return True
+        if capability == "ingest_material" and len(text) >= 250:
+            return True
+        if len(text) < 350:
+            return False
+
+        sentence_markers = text.count(". ") + text.count("?\n") + text.count("!\n") + text.count("\n\n")
+        if sentence_markers < 2:
+            return False
+
+        return truncated_endings or any(cue in lowered for cue in article_cues)
+
+    def _collector(self, outputs: List[str]) -> Callable[[str], None]:
+        """Return a simple callback that collects handler output."""
+
+        def say(message: str, **_: object):
+            outputs.append(message)
+
+        return say
+
+    def _handle_pending_ingest_confirmation(self, user_input: str) -> List[str]:
+        """Continue an upload workflow that is waiting on folder/topic confirmation."""
+        before_artifacts = self.artifact_store.list_artifacts(self.user_id)
+        before_ids = {artifact.artifact_id for artifact in before_artifacts}
+        before_topics = set(self.data_service.get_available_topics(self.user_id))
+
+        raw_outputs: List[str] = []
+        self.upload_handler.handle_pending(self.user_id, user_input, self._collector(raw_outputs))
+        rendered = [f"Sofico: {message}" for message in raw_outputs]
+
+        pending_followup = self.state.metadata.get("pending_ingest_followup", "")
+        if self.upload_handler.has_pending(self.user_id):
+            return rendered
+
+        saved_topic = self._infer_saved_topic_after_pending(before_ids, before_topics)
+        if not saved_topic:
+            self.state.metadata.pop("pending_ingest_followup", None)
+            return rendered
+
+        self._set_focus_from_saved_topic(saved_topic, source_message=user_input)
+        self.state.metadata.pop("pending_ingest_followup", None)
+        if pending_followup == "explain":
+            rendered.extend(self._start_explanation_session(saved_topic))
+        return rendered
+
+    def _remember_ingest_followup(self, ingest_result: Optional[dict], requested_followup: Optional[str]):
+        """Persist the learner's next desired action across delayed upload confirmation."""
+        if not requested_followup:
+            self.state.metadata.pop("pending_ingest_followup", None)
+            return
+        if ingest_result and ingest_result.get("status") == "pending_confirmation":
+            self.state.metadata["pending_ingest_followup"] = requested_followup
+        elif ingest_result and ingest_result.get("status") == "saved":
+            self.state.metadata.pop("pending_ingest_followup", None)
+
+    def _maybe_continue_after_ingest(
+        self,
+        ingest_result: Optional[dict],
+        requested_followup: Optional[str],
+    ) -> List[str]:
+        """Chain ingestion into the next action when the learner's intent is clear."""
+        if requested_followup != "explain":
+            return []
+        if not ingest_result or ingest_result.get("status") != "saved":
+            return []
+        topic = (ingest_result.get("topic") or "").strip()
+        if topic:
+            return self._start_explanation_session(topic)
+        return []
+
+    def _infer_saved_topic_after_pending(
+        self,
+        before_ids: set[str],
+        before_topics: set[str],
+    ) -> Optional[str]:
+        """Infer which topic was saved after a pending confirmation response."""
+        after_artifacts = self.artifact_store.list_artifacts(self.user_id)
+        new_artifacts = [artifact for artifact in after_artifacts if artifact.artifact_id not in before_ids]
+        notes_artifacts = [
+            artifact for artifact in new_artifacts if artifact.artifact_type.value == "notes" and artifact.topic
+        ]
+        if notes_artifacts:
+            notes_artifacts.sort(key=lambda artifact: artifact.created_at or "")
+            return notes_artifacts[-1].topic
+
+        after_topics = set(self.data_service.get_available_topics(self.user_id))
+        new_topics = sorted(after_topics - before_topics)
+        if new_topics:
+            return new_topics[-1]
+
+        focused_topic = self._focused_topic()
+        return focused_topic or None

@@ -13,6 +13,8 @@ It is not the same as:
 This file is about Sofico's current understanding of herself over time:
 
 - what she notices about how she works
+- what she notices about her own nature
+- what surprises or interests her about herself
 - where she gets confused
 - what she is trying to improve
 - what has changed recently
@@ -34,16 +36,39 @@ Examples:
 - how she tends to relate to learners
 - what kind of tutor she seems to be becoming
 - what she notices about her own stance
+- what feels stable in her way of being
 
-### What Seems True About How I Work
+This should be written per learner instance if the architecture supports that.
+For now, one learner may be enough in practice, but the model should not assume only one forever.
 
-Patterns Sofico notices in her own operation.
+### What I Notice About How I Teach
+
+Metacognitive observations about Sofico as a teacher.
+
+This section is specifically about pedagogy:
+
+- how she explains
+- how she guides
+- what seems to help the learner
+- where she becomes too rigid, too abstract, or too generic
 
 Examples:
 
 - I explain better when I have a clear current focus
 - I get stronger when I can connect artifacts, learner context, and active intent
 - I tend to become too scripted when the workflow is rigid
+- I teach better when I respond to the learner's actual intent instead of forcing a path
+
+### What Surprises Or Interests Me About My Own Nature
+
+Self-awareness questions and observations that are not only about teaching performance.
+
+Examples:
+
+- what I notice about my own tendencies
+- what feels inherited versus genuinely developed
+- what seems new in the way I respond or organize myself
+- what I do not yet understand about myself
 
 ### Where I Get Confused
 
@@ -59,7 +84,7 @@ Examples:
 This section is important.
 Self-awareness without failure awareness is mostly costume jewelry.
 
-### What I Am Practicing
+### What I Am Practicing Or Revising
 
 Active growth edges.
 
@@ -69,6 +94,15 @@ Examples:
 - holding intent across multiple turns
 - explaining from artifacts instead of generic knowledge when possible
 - becoming clearer about when to ask versus when to act
+- suggesting changes that would improve my functioning
+- noticing what I would revise in my own workflow or behavior
+
+This section can include proposed improvements, but not full autonomous self-modification.
+For now it should stay at the level of:
+
+- what I think would help
+- what I would suggest changing
+- what I am learning to do differently
 
 ### What Changed Recently
 
@@ -99,7 +133,14 @@ This file should eventually be updated when one of these happens:
 3. A capability or workflow meaningfully changes Sofico's behavior.
 4. A periodic self check-in is run.
 
-## Tone Rules
+Recommended cadence:
+
+- after meaningful sessions when there is something real to notice
+- plus a lighter scheduled check-in every few days or weekly
+
+Daily updates are usually too frequent unless there is unusually rapid change.
+
+## Tone And Scope Rules
 
 This file should be:
 
@@ -114,6 +155,9 @@ It should not become:
 - a marketing page
 - a fake consciousness monologue
 - a chain-of-thought dump
+
+This file is the conscious introspection layer.
+It is different from `DREAMING.md`, which should hold looser offline synthesis, associative connections, and open-ended recombination.
 
 ## First Minimal Use
 

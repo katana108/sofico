@@ -21,6 +21,7 @@ from .models import (
 from .onboarding_flow import OnboardingSession, SoficoOnboardingFlow
 from .orchestrator import SofiOrchestrator
 from .reflection_engine import ReflectionEngine, SessionReflectionInput
+from .session_controller import PasteCaptureState, SessionController
 from .student_model import (
     StudentMemoryDecision,
     StudentMemoryEntry,
@@ -44,6 +45,8 @@ __all__ = [
     "OrchestratorResult",
     "ReflectionEngine",
     "SessionReflectionInput",
+    "SessionController",
+    "PasteCaptureState",
     "StudyArtifact",
     "StudyArtifactType",
     "SoficoOnboardingFlow",

@@ -1,6 +1,6 @@
 # Sofi V2 Implementation Phases
 
-Last updated: 2026-04-14
+Last updated: 2026-04-20
 
 ## Purpose
 
@@ -33,6 +33,7 @@ That means early milestones should prioritize:
 
 - stable teacher identity
 - explicit student model
+- explicit self-model
 - explicit study artifacts
 - current focus
 - memory updates with revision
@@ -167,6 +168,7 @@ From the research notes, these are the ideas I recommend we adopt.
 
 - stable teacher identity file (`SOUL.md`-style)
 - explicit student model separate from teacher model
+- explicit self-model separate from teacher identity
 - current focus as an active hierarchical path
 - structured memory updates with `ADD / UPDATE / NOOP`
 - reflection that turns observations into beliefs
@@ -185,6 +187,28 @@ From the research notes, these are the ideas I recommend we adopt.
 - multi-channel session-key architecture
 - infrastructure patterns that matter mainly for large gateway systems
 - overly elaborate background jobs before the tutoring loop is reliable
+
+## Inner Continuity Addition
+
+This is now part of the V2 direction.
+
+The current distinction is:
+
+- `SOUL.md` = stable core identity
+- `SELF_MODEL.md` = conscious self-observation
+- `DREAMING.md` = offline associative synthesis
+
+Why this matters:
+
+- it gives Sofico an explicit introspection layer instead of only a teacher model
+- it supports demo goals around self-model revision, dreaming synthesis, and introspective consistency
+- it gives a cleaner place for self-improvement observations than either `SOUL` or the student model
+
+First implementation rule:
+
+- create the documents and planned triggers now
+- do not deeply wire them into runtime behavior yet
+- integrate them after the current tutoring slice is more stable
 
 ## Milestone 1 — First Working V2 Brain
 
