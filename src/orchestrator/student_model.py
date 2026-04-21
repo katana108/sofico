@@ -11,6 +11,7 @@ from datetime import datetime, timezone
 from enum import Enum
 import copy
 import logging
+import os
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 from uuid import uuid4
@@ -89,16 +90,26 @@ class StudentModelStore:
 
     def __init__(self, project_root: Optional[Path] = None):
         self.project_root = project_root or Path(__file__).resolve().parents[2]
-        self.learners_root = self.project_root / "learners"
+        self.learners_root = Path(
+            os.getenv("SOFI_LEARNERS_PATH") or self.project_root / "learners"
+        )
 
     def get_path(self, user_id: str) -> Path:
         """Return the on-disk path for a learner's student model."""
-        return self.learners_root / user_id / "student_model.yaml"
+        return self.learners_root / self._user_folder(user_id) / "student_model.yaml"
+
+    def get_learner_folder(self, user_id: str) -> str:
+        """Return the canonical learner folder for a platform user id."""
+        return self._user_folder(user_id)
 
     def load(self, user_id: str) -> StudentModel:
         """Load a student model or return a default shell."""
         path = self.get_path(user_id)
         if not path.exists():
+            legacy_model = self._load_from_legacy_profile(user_id)
+            if legacy_model:
+                self.save(user_id, legacy_model)
+                return legacy_model
             return self._default_model(user_id)
 
         try:
@@ -119,6 +130,77 @@ class StudentModelStore:
             yaml.safe_dump(self._to_dict(model), handle, sort_keys=False, allow_unicode=False)
 
         return path
+
+    def _user_folder(self, user_id: str) -> str:
+        """Map platform user IDs to stable learner folders when user_map.yaml exists."""
+        try:
+            map_path = self.learners_root / "user_map.yaml"
+            if map_path.exists():
+                with map_path.open("r", encoding="utf-8") as handle:
+                    user_map = yaml.safe_load(handle) or {}
+                return user_map.get(user_id, user_id)
+        except Exception as exc:
+            logger.warning("Could not read learner user_map.yaml: %s", exc)
+        return user_id
+
+    def _load_from_legacy_profile(self, user_id: str) -> Optional[StudentModel]:
+        """Create a V2 student model from the older profile.yaml when available."""
+        profile_path = self.learners_root / self._user_folder(user_id) / "profile.yaml"
+        if not profile_path.exists():
+            return None
+
+        try:
+            with profile_path.open("r", encoding="utf-8") as handle:
+                profile = yaml.safe_load(handle) or {}
+        except Exception as exc:
+            logger.warning("Could not import legacy profile for %s: %s", user_id, exc)
+            return None
+
+        now = utc_now_iso()
+        model = self._default_model(user_id)
+        metadata = profile.get("metadata", {}) or {}
+        communication = profile.get("communication", {}) or {}
+        explanation = profile.get("explanation_preferences", {}) or {}
+        feedback = profile.get("feedback_preferences", {}) or {}
+        interests = profile.get("interests", {}) or {}
+        learning_level = profile.get("learning_level", {}) or {}
+
+        learner_name = str(metadata.get("learner_name", "")).strip()
+        if learner_name:
+            model.identity["learner_name"] = learner_name
+            model.identity["preferred_form_of_address"] = learner_name
+        if learning_level:
+            model.identity["topic_proficiency"] = learning_level
+
+        background = list(interests.get("background_knowledge", []) or [])
+        model.goals_and_constraints["preferred_subjects"] = background or ["general learning"]
+        model.goals_and_constraints["study_goals"] = ["Continue learning with Sofico"]
+        model.goals_and_constraints["current_priorities"] = ["Continue learning with Sofico"]
+
+        preferences = []
+        if explanation.get("style"):
+            preferences.append(f"Explanation style: {explanation['style']}")
+        if communication.get("explanation_depth"):
+            preferences.append(f"Explanation depth: {communication['explanation_depth']}")
+        if feedback.get("style"):
+            preferences.append(f"Feedback style: {feedback['style']}")
+        if feedback.get("criticism_directness"):
+            preferences.append(f"Correction directness: {feedback['criticism_directness']}")
+        metaphor_preferences = (communication.get("metaphor_preferences", {}) or {}).get("preferred", [])
+        if metaphor_preferences:
+            preferences.append("Preferred metaphors: " + ", ".join(metaphor_preferences))
+
+        model.stated_preferences_about_self["learning_preferences"] = preferences or ["Use the existing learner profile."]
+        model.stated_preferences_about_self["direct_statements"] = preferences or ["Imported from existing learner profile."]
+        model.metadata = self._merged_metadata(
+            model.metadata,
+            {
+                "imported_from": "profile.yaml",
+                "imported_at": now,
+                "legacy_profile_path": str(profile_path),
+            },
+        )
+        return model
 
     def apply_updates(
         self,
@@ -169,7 +251,10 @@ class StudentModelStore:
         """Return a clean starting learner notebook."""
         now = utc_now_iso()
         return StudentModel(
-            identity={"user_id": user_id},
+            identity={
+                "user_id": user_id,
+                "learner_folder": self._user_folder(user_id),
+            },
             goals_and_constraints={},
             stated_preferences_about_self={},
             inferred_profile=[],
@@ -186,6 +271,8 @@ class StudentModelStore:
         """Normalize raw YAML into a StudentModel."""
         model = self._default_model(user_id)
         model.identity = data.get("identity", model.identity)
+        model.identity.setdefault("user_id", user_id)
+        model.identity.setdefault("learner_folder", self._user_folder(user_id))
         model.goals_and_constraints = data.get("goals_and_constraints", {})
         model.stated_preferences_about_self = data.get("stated_preferences_about_self", {})
         model.inferred_profile = self._parse_entries(data.get("inferred_profile", []), "inferred_profile")

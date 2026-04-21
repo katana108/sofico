@@ -464,6 +464,15 @@ Example scenarios:
 - Explain steps in plain language for learning
 - Use metaphors when helpful
 - Keep this file updated as work progresses
+- For memory/onboarding/identity persistence work, never claim the fix is done until the returning-user path is tested through canonical learner mapping (`learners/user_map.yaml`) and restart behavior. Component-only tests are not enough; verify the real Slack/Telegram user path after restart.
+
+## 2026-04-21 Persistence Failure Postmortem
+
+- Bug: Sofico re-onboarded Anna after restart even though learner data existed.
+- Root cause: the V2 stores did not share the same learner-root contract as `LocalFileService`. In the pod, `LocalFileService` used `SOFI_LEARNERS_PATH=/app/learners`, while `StudentModelStore` and `ArtifactStore` derived paths from code layout and could point at `/learners` or another wrong root. The V2 stores also needed to respect `learners/user_map.yaml` so Slack IDs like `U08CZDXTD50` resolve to stable learner folders like `anna`.
+- Process failure: the fix was validated against isolated student-model/onboarding components, not against the real returning Slack user path after restart.
+- Prevention rule: all learner memory, onboarding, profile, artifact, and current-focus paths must resolve through `SOFI_LEARNERS_PATH` first, then through one canonical learner-folder mapping. If a legacy `profile.yaml` exists, V2 must import/respect it instead of treating the learner as new.
+- Smoke test requirement: for any memory/onboarding/artifact change, test with `SOFI_LEARNERS_PATH` set to a temporary learners root, a `user_map.yaml` entry, and a wrong `project_root`; confirm all writes still go to the env learners root and mapped folder. Also test at least one mapped Slack user and one profile-backed learner and confirm `needs_onboarding=False` and `active_onboarding=False`.
 
 ## Update Template
 

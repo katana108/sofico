@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from dataclasses import asdict
 from datetime import datetime, timezone
+import os
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 from uuid import uuid4
@@ -26,11 +27,25 @@ class ArtifactStore:
 
     def __init__(self, project_root: Optional[Path] = None):
         self.project_root = project_root or Path(__file__).resolve().parents[2]
-        self.learners_root = self.project_root / "learners"
+        self.learners_root = Path(
+            os.getenv("SOFI_LEARNERS_PATH") or self.project_root / "learners"
+        )
 
     def get_registry_path(self, user_id: str) -> Path:
         """Return the artifact registry path for one learner."""
-        return self.learners_root / user_id / "artifacts.yaml"
+        return self.learners_root / self._user_folder(user_id) / "artifacts.yaml"
+
+    def _user_folder(self, user_id: str) -> str:
+        """Map platform user IDs to stable learner folders when user_map.yaml exists."""
+        try:
+            map_path = self.learners_root / "user_map.yaml"
+            if map_path.exists():
+                with map_path.open("r", encoding="utf-8") as handle:
+                    user_map = yaml.safe_load(handle) or {}
+                return user_map.get(user_id, user_id)
+        except Exception:
+            return user_id
+        return user_id
 
     def list_artifacts(self, user_id: str) -> List[StudyArtifact]:
         """Load all artifacts for a learner."""

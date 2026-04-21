@@ -33,7 +33,7 @@ class SoficoOnboardingFlow:
     # ── session persistence ──────────────────────────────────────────────────
 
     def _session_path(self, user_id: str) -> Path:
-        return self.student_model_store.learners_root / user_id / "onboarding_state.yaml"
+        return self.student_model_store.get_path(user_id).parent / "onboarding_state.yaml"
 
     def _load_session(self, user_id: str) -> Optional[OnboardingSession]:
         """Load a persisted mid-onboarding session from disk if one exists."""
@@ -43,6 +43,8 @@ class SoficoOnboardingFlow:
         try:
             with path.open("r", encoding="utf-8") as fh:
                 data = yaml.safe_load(fh) or {}
+            if "step_index" not in data or "draft" not in data:
+                return None
             return OnboardingSession(
                 step_index=int(data.get("step_index", 0)),
                 draft=dict(data.get("draft", {})),
@@ -86,6 +88,16 @@ class SoficoOnboardingFlow:
 
     def start(self, user_id: str) -> str:
         """Start onboarding and return the first prompt."""
+        model = self.student_model_store.load(user_id)
+        if not self.needs_onboarding(model):
+            self._clear_session(user_id)
+            name = (
+                (model.identity or {}).get("preferred_form_of_address")
+                or (model.identity or {}).get("learner_name")
+                or "there"
+            )
+            return f"Welcome back, {name}. I already have your learner profile loaded."
+
         session = OnboardingSession()
         self._sessions[user_id] = session
         self._save_session(user_id, session)
