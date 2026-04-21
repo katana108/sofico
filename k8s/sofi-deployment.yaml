@@ -56,7 +56,7 @@ spec:
         - name: GITLAB_LEARNERS_BRANCH
           value: "main"
         - name: SOFI_USE_LOCAL_FILES
-          value: "false"
+          value: "true"
         - name: SOFI_DEFAULT_SESSION_SIZE
           value: "15"
         - name: SOFI_INTERLEAVING_ENABLED
