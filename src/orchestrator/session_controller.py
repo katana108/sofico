@@ -36,34 +36,51 @@ class PasteCaptureState:
 class SessionController:
     """Own one learner session across onboarding, ingest, focus, and explanation."""
 
-    def __init__(self, project_root: Path, user_id: str):
+    def __init__(
+        self,
+        project_root: Path,
+        user_id: str,
+        data_service: Optional[Any] = None,
+        memory_service: Optional[ConversationMemoryService] = None,
+        profile_service: Optional[ProfileService] = None,
+        session_response_service: Optional[SessionResponseService] = None,
+        artifact_store: Optional[ArtifactStore] = None,
+        orchestrator: Optional[SofiOrchestrator] = None,
+        onboarding_flow: Optional[SoficoOnboardingFlow] = None,
+        upload_handler: Optional[UploadHandler] = None,
+        explanation_handler: Optional[ExplanationHandler] = None,
+        source: str = "cli",
+        include_debug: bool = True,
+    ):
         self.project_root = Path(project_root)
         self.user_id = user_id
+        self.source = source
+        self.include_debug = include_debug
 
-        self.data_service = LocalFileService()
-        self.memory_service = ConversationMemoryService(self.data_service)
-        self.profile_service = ProfileService(data_service=self.data_service)
-        self.session_response_service = SessionResponseService(
+        self.data_service = data_service or LocalFileService()
+        self.memory_service = memory_service or ConversationMemoryService(self.data_service)
+        self.profile_service = profile_service or ProfileService(data_service=self.data_service)
+        self.session_response_service = session_response_service or SessionResponseService(
             data_service=self.data_service,
             memory_service=self.memory_service,
         )
-        self.artifact_store = ArtifactStore(self.project_root)
-        self.orchestrator = SofiOrchestrator(
+        self.artifact_store = artifact_store or ArtifactStore(self.project_root)
+        self.orchestrator = orchestrator or SofiOrchestrator(
             data_service=self.data_service,
             memory_service=self.memory_service,
             session_response_service=self.session_response_service,
             project_root=self.project_root,
         )
-        self.onboarding_flow = SoficoOnboardingFlow(
+        self.onboarding_flow = onboarding_flow or SoficoOnboardingFlow(
             student_model_store=self.orchestrator.bootstrap_loader.student_model_store
         )
-        self.upload_handler = UploadHandler(
+        self.upload_handler = upload_handler or UploadHandler(
             gitlab_service=self.data_service,
             slack_app=None,
             session_response_service=self.session_response_service,
             artifact_store=self.artifact_store,
         )
-        self.explanation_handler = ExplanationHandler(
+        self.explanation_handler = explanation_handler or ExplanationHandler(
             data_service=self.data_service,
             session_response_service=self.session_response_service,
             profile_service=self.profile_service,
@@ -113,9 +130,11 @@ class SessionController:
             return []
 
         self.memory_service.check_timeout(self.user_id)
+        self.memory_service.add_message(self.user_id, "user", user_input)
 
         if self.onboarding_flow.is_active(self.user_id):
             result = self.onboarding_flow.handle(self.user_id, user_input)
+            self.memory_service.add_message(self.user_id, "assistant", result["reply"])
             outputs = [f"Sofico: {result['reply']}"]
             if result.get("completed"):
                 outputs.append("--- Onboarding done. Student model saved. ---")
@@ -131,16 +150,18 @@ class SessionController:
             user_id=self.user_id,
             message=user_input,
             normalized_message=user_input.lower(),
-            source="cli",
+            source=self.source,
         )
         self.state.metadata["stored_messages"] = self.memory_service.get_history(self.user_id)
         result = self.orchestrator.handle_turn(turn, self.state)
         capability = (result.params or {}).get("capability", "converse")
 
-        outputs = [f"[capability] {capability}"]
+        outputs = [f"[capability] {capability}"] if self.include_debug else []
 
         if capability == "onboard_user":
-            outputs.append(f"Sofico: {self.onboarding_flow.start(self.user_id)}")
+            reply = self.onboarding_flow.start(self.user_id)
+            self.memory_service.add_message(self.user_id, "assistant", reply)
+            outputs.append(f"Sofico: {reply}")
             return outputs
 
         if capability == "ingest_material":
@@ -184,7 +205,6 @@ class SessionController:
 
     def _handle_active_explanation(self, user_input: str) -> List[str]:
         """Continue a real explanation session."""
-        self.memory_service.add_message(self.user_id, "user", user_input)
         outputs: List[str] = []
         post_action = self.explanation_handler.handle(
             self.user_id,
@@ -227,11 +247,12 @@ class SessionController:
         raw_outputs: List[str] = []
         ingest_result = self.upload_handler.process_text(content, self.user_id, self._collector(raw_outputs))
         self.state.metadata["last_ingest_result"] = ingest_result
+        for message in raw_outputs:
+            self.memory_service.add_message(self.user_id, "assistant", message)
         return [f"Sofico: {message}" for message in raw_outputs]
 
     def _compose_teacher_reply(self, user_input: str, capability: str) -> str:
         """Generate a local Sofico reply using the teacher and learner context."""
-        self.memory_service.add_message(self.user_id, "user", user_input)
         bootstrap = self.orchestrator.bootstrap_loader.load_context(self.user_id)
         history = self.memory_service.get_history(self.user_id)[-10:]
         available_topics = self.data_service.get_available_topics(self.user_id)
@@ -612,6 +633,8 @@ Rules:
         raw_outputs: List[str] = []
         self.upload_handler.handle_pending(self.user_id, user_input, self._collector(raw_outputs))
         rendered = [f"Sofico: {message}" for message in raw_outputs]
+        for message in raw_outputs:
+            self.memory_service.add_message(self.user_id, "assistant", message)
 
         pending_followup = self.state.metadata.get("pending_ingest_followup", "")
         if self.upload_handler.has_pending(self.user_id):

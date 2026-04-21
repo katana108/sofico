@@ -21,6 +21,7 @@ from services.session_response_service import SessionResponseService
 from services.profile_service import ProfileService
 from services.conversation_memory_service import ConversationMemoryService
 from orchestrator import ConversationState, SofiOrchestrator, SoficoOnboardingFlow, TurnContext
+from orchestrator.session_controller import SessionController
 
 logger = logging.getLogger(__name__)
 
@@ -95,6 +96,7 @@ class SofiSlackBot:
         self._recent_events: dict = {}
         self._pending_preference_updates: dict = {}
         self._temporary_preference_overrides: dict = {}
+        self._sofico_sessions: dict = {}
 
         # Register event handlers
         self._register_handlers()
@@ -184,6 +186,9 @@ class SofiSlackBot:
         normalized_text = raw_text_stripped.lower()
 
         logger.info(f"Received message from {user}: {raw_text_stripped}")
+
+        if self._handle_with_sofico_session(user, raw_text_stripped, say):
+            return
 
         # Wrap say() to capture Sofi's responses into the buffer
         memory_say = self._make_memory_say(user, say)
@@ -857,6 +862,70 @@ class SofiSlackBot:
             return result
 
         return memory_say
+
+    def _handle_with_sofico_session(self, user_id: str, text: str, say) -> bool:
+        """Route the Slack text message through the new Sofico session controller."""
+        if self._should_use_legacy_handler(text):
+            return False
+
+        controller = self._get_sofico_session(user_id)
+        outputs = controller.handle_input(text)
+        for output in outputs:
+            slack_text = self._format_sofico_output_for_slack(output)
+            if slack_text:
+                say(slack_text)
+        return True
+
+    def _get_sofico_session(self, user_id: str) -> SessionController:
+        """Return one reusable Sofico session controller per Slack user."""
+        controller = self._sofico_sessions.get(user_id)
+        if controller:
+            return controller
+
+        controller = SessionController(
+            project_root=self.sofico_orchestrator.project_root,
+            user_id=user_id,
+            data_service=self.data_service,
+            memory_service=self.memory_service,
+            profile_service=self.profile_service,
+            session_response_service=self.session_response_service,
+            orchestrator=self.sofico_orchestrator,
+            onboarding_flow=self.sofico_onboarding,
+            upload_handler=self.upload_handler,
+            explanation_handler=self.explanation_handler,
+            source="slack",
+            include_debug=False,
+        )
+        self._sofico_sessions[user_id] = controller
+        return controller
+
+    def _format_sofico_output_for_slack(self, output: str) -> str:
+        """Remove local harness labels before sending messages to Slack."""
+        if not output:
+            return ""
+        if output.startswith("[capability]"):
+            return ""
+        if output.startswith("Sofico: "):
+            return output[len("Sofico: "):]
+        return output
+
+    def _should_use_legacy_handler(self, text: str) -> bool:
+        """Keep older handlers for capabilities not yet executed by SessionController."""
+        lowered = text.lower().strip()
+        legacy_signals = (
+            "quiz me",
+            "test me",
+            "review",
+            "show progress",
+            "my progress",
+            "how am i doing",
+            "study plan",
+            "curriculum",
+            "plan my study",
+            "plan two weeks",
+            "make me a plan",
+        )
+        return any(signal in lowered for signal in legacy_signals)
 
     def _clean_message(self, text):
         """Remove bot mention from message"""
