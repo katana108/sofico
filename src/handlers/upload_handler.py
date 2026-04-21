@@ -117,7 +117,7 @@ class UploadHandler:
                 "_Tip: You can include a topic name — e.g. `process this [your notes] topic: Adobe Illustrator`_"
             )
 
-    def handle_file_upload(self, event, say):
+    def handle_file_upload(self, event, say) -> Optional[Dict[str, Any]]:
         """Handle a file upload event"""
         try:
             user = event.get("user_id") or event.get("user")
@@ -125,7 +125,7 @@ class UploadHandler:
 
             if not self.slack_app:
                 say("File uploads require Slack app configuration. Please paste text instead.")
-                return
+                return None
 
             say("Got your file! Extracting text... 📄")
 
@@ -139,7 +139,7 @@ class UploadHandler:
                 say("I couldn't extract enough text from that file. Could you try:\n"
                     "- A different file format\n"
                     "- Pasting the text directly in chat")
-                return
+                return None
 
             say(f"Extracted {len(text)} characters. Generating personalized study materials... 🧠")
 
@@ -153,12 +153,13 @@ class UploadHandler:
             )
 
             # Save the study document
-            self._save_study_document(user, result, say)
+            return self._save_study_document(user, result, say)
 
         except Exception as e:
             logger.error(f"Error processing file upload: {e}")
             say(f"Sorry, I encountered an error processing that file:\n{str(e)}\n\n"
                 f"Try pasting the text directly, or contact support if this persists.")
+            return None
 
     def process_text(
         self,

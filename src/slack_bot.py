@@ -140,7 +140,15 @@ class SofiSlackBot:
                 else:
                     say(self.sofico_onboarding.start(user_id))
                 return
-            self.upload_handler.handle_file_upload(event, say)
+            ingest_result = self.upload_handler.handle_file_upload(event, say)
+            followup_outputs = self._get_sofico_session(user_id).register_external_ingest_result(
+                ingest_result,
+                source_message=f"slack file upload {file_id}",
+            )
+            for output in followup_outputs:
+                slack_text = self._format_sofico_output_for_slack(output)
+                if slack_text:
+                    say(slack_text)
 
     def _route_message(self, event, say):
         """Route message to appropriate handler based on content"""

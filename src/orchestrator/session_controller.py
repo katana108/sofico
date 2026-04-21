@@ -116,6 +116,22 @@ class SessionController:
             source_request="",
         )
 
+    def register_external_ingest_result(
+        self,
+        ingest_result: Optional[dict],
+        source_message: str = "",
+        requested_followup: Optional[str] = None,
+    ) -> List[str]:
+        """Record an ingest result produced by a transport-specific file upload.
+
+        Slack file extraction is transport-specific, but the resulting document
+        state should still flow through the shared session controller.
+        """
+        self.state.metadata["last_ingest_result"] = ingest_result
+        self._update_focus_from_ingest(ingest_result, source_message=source_message)
+        self._remember_ingest_followup(ingest_result, requested_followup=requested_followup)
+        return self._maybe_continue_after_ingest(ingest_result, requested_followup=requested_followup)
+
     def handle_input(self, raw_input_text: str) -> List[str]:
         """Process one user input and return transport-ready output lines."""
         user_input = raw_input_text.strip()
@@ -626,6 +642,16 @@ Rules:
 
     def _handle_pending_ingest_confirmation(self, user_input: str) -> List[str]:
         """Continue an upload workflow that is waiting on folder/topic confirmation."""
+        pending_followup = self._extract_pending_followup_intent(user_input)
+        if pending_followup:
+            self.state.metadata["pending_ingest_followup"] = pending_followup
+            self._persist_conversation_state()
+            return [
+                "Sofico: I still need to save this document first. "
+                "Say yes to merge, no to create a new topic, or tell me the folder name. "
+                "After that I’ll explain it."
+            ]
+
         before_artifacts = self.artifact_store.list_artifacts(self.user_id)
         before_ids = {artifact.artifact_id for artifact in before_artifacts}
         before_topics = set(self.data_service.get_available_topics(self.user_id))
@@ -705,6 +731,22 @@ Rules:
 
         focused_topic = self._focused_topic()
         return focused_topic or None
+
+    def _extract_pending_followup_intent(self, user_input: str) -> Optional[str]:
+        """Detect a follow-up request made before the pending document is saved."""
+        lowered = user_input.lower().strip()
+        explain_signals = (
+            "explain it",
+            "explain this",
+            "explain the paper",
+            "explain the article",
+            "first explain",
+            "then explain",
+            "and then explain",
+        )
+        if any(signal in lowered for signal in explain_signals):
+            return "explain"
+        return None
 
     def shutdown(self):
         """Persist session state and ask the memory service to summarize the session."""
