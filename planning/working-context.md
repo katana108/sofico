@@ -1,6 +1,6 @@
-# Sofi Working Context
+# Sofico Working Context
 
-Last updated: 2026-04-20
+Last updated: 2026-04-21
 
 ## Purpose
 
@@ -16,7 +16,7 @@ Think of this file as the ship's logbook. Code is the engine room; this document
 
 ## Project Snapshot
 
-Sofi is a conversational learning companion that lives in Slack.
+Sofico is a conversational learning companion that lives in Slack.
 Core modes in the current codebase:
 
 - General conversational routing through `src/slack_bot.py`
@@ -25,6 +25,12 @@ Core modes in the current codebase:
 - Onboarding / customization through `src/handlers/onboarding_handler.py`
 - Upload and study-document generation through `src/handlers/upload_handler.py`
 - Curriculum generation through `src/handlers/curriculum_handler.py`
+
+Naming note:
+
+- V2 product name is `Sofico`
+- older code/docs may still contain `Sofi`
+- cleanup is tracked as a future cross-cutting milestone because renaming internals should be done carefully and tested
 
 Main problem observed by user:
 
@@ -98,6 +104,33 @@ Current approved build focus:
 - While discussing architecture/design in this project, explain ideas more fully and label recommendations clearly as suggestions.
 - Use proper software terms during Sofi architecture work, but explain each term at least once when introducing it so the user can learn the standard language.
 - During long design or implementation sessions, add short summary checkpoints at meaningful milestones so project context stays usable.
+
+### Deployment Storage Rule
+
+All student material should live on the pod in production.
+
+Meaning:
+
+- the pod's learner volume is the production source of truth
+- `SOFI_LEARNERS_PATH` must be treated as the canonical learner root in deployed environments
+- local learner files are for development and smoke testing only
+- student-specific files should not be committed unless they are deliberate fixtures or migration examples
+
+Required learner-data path flow:
+
+```mermaid
+flowchart LR
+    A["Slack/Telegram user id"] --> B["user_map.yaml lookup"]
+    B --> C["stable learner folder"]
+    C --> D["SOFI_LEARNERS_PATH learner root"]
+    D --> E["student_model.yaml, artifacts.yaml, onboarding_state.yaml, memory files"]
+```
+
+Why this matters:
+
+- if one store writes to repo-local `learners/` and another reads from `/app/learners`, Sofico behaves like she has amnesia
+- all learner-facing systems must use the same storage contract before we trust restart behavior
+- future memory/artifact tests must simulate the pod path, not only local repo paths
 
 ### V2 restructure direction
 
@@ -473,6 +506,15 @@ Example scenarios:
 - Process failure: the fix was validated against isolated student-model/onboarding components, not against the real returning Slack user path after restart.
 - Prevention rule: all learner memory, onboarding, profile, artifact, and current-focus paths must resolve through `SOFI_LEARNERS_PATH` first, then through one canonical learner-folder mapping. If a legacy `profile.yaml` exists, V2 must import/respect it instead of treating the learner as new.
 - Smoke test requirement: for any memory/onboarding/artifact change, test with `SOFI_LEARNERS_PATH` set to a temporary learners root, a `user_map.yaml` entry, and a wrong `project_root`; confirm all writes still go to the env learners root and mapped folder. Also test at least one mapped Slack user and one profile-backed learner and confirm `needs_onboarding=False` and `active_onboarding=False`.
+
+## 2026-04-21 Conversational Orchestrator Correction
+
+- Bug: Sofico accepted `hi` as the learner name, then accepted `what is my name` as the study subject. This made onboarding corrupt the student model and made the bot feel scripted rather than conversational.
+- Root cause: the new `SessionController` trusted active onboarding state before checking whether the persisted student model was already complete. Onboarding also lacked validation guardrails for obvious greetings and questions.
+- Design correction: student model completeness now outranks stale onboarding state. If the learner model is complete, the controller clears onboarding state before routing the turn. Onboarding now rejects greetings/questions as setup answers instead of saving them.
+- Slack fallback correction: legacy Slack routing and file-upload routing now also clear stale Sofico onboarding state when the student model is complete.
+- Smoke test run: `SOFI_LEARNERS_PATH=/tmp/sofico_orchestrator_smoke` with `user_map.yaml`, a wrong `project_root`, a legacy `profile.yaml`, and stale `onboarding_state.yaml`; confirmed onboarding clears and writes/imports through the env learner root. Also confirmed `hi` and `what is my name` do not advance onboarding.
+- Architectural rule: there must be one conversational front door. Active workflows can own a message only after the controller verifies they are still valid for the current persisted learner state.
 
 ## Update Template
 

@@ -134,7 +134,10 @@ class SofiSlackBot:
                 logger.info(f"Skipping duplicate file_shared for file_id={file_id}")
                 return
             student_model = self.sofico_orchestrator.bootstrap_loader.load_student_model(user_id)
-            if self.sofico_onboarding.is_active(user_id) or self.sofico_onboarding.needs_onboarding(student_model):
+            needs_onboarding = self.sofico_onboarding.needs_onboarding(student_model)
+            if not needs_onboarding:
+                self.sofico_onboarding.clear(user_id)
+            if self.sofico_onboarding.is_active(user_id) or needs_onboarding:
                 if self.sofico_onboarding.is_active(user_id):
                     say("Finish the quick Sofico setup first, then upload the file.")
                 else:
@@ -214,13 +217,18 @@ class SofiSlackBot:
         orchestrator_result = self.sofico_orchestrator.handle_turn(orchestrator_turn, orchestrator_state)
         selected_capability = (orchestrator_result.params or {}).get("capability")
 
+        student_model = self.sofico_orchestrator.bootstrap_loader.load_student_model(user)
+        needs_onboarding = self.sofico_onboarding.needs_onboarding(student_model)
+        if not needs_onboarding:
+            self.sofico_onboarding.clear(user)
+
         if self.sofico_onboarding.is_active(user):
             self.memory_service.add_message(user, "user", raw_text_stripped)
             onboarding_result = self.sofico_onboarding.handle(user, raw_text_stripped)
             memory_say(onboarding_result["reply"])
             return
 
-        if selected_capability == "onboard_user":
+        if selected_capability == "onboard_user" and needs_onboarding:
             self.memory_service.add_message(user, "user", raw_text_stripped)
             memory_say(self.sofico_onboarding.start(user))
             return

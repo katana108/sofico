@@ -1,8 +1,8 @@
-# Sofi V2 Milestones
+# Sofico V2 Milestones
 
-Last updated: 2026-04-20
+Last updated: 2026-04-21
 
-This file is the checkpoint map for rebuilding Sofi's control layer in small, testable steps.
+This file is the checkpoint map for rebuilding Sofico's control layer in small, testable steps.
 
 Rule for this project:
 
@@ -11,6 +11,19 @@ Rule for this project:
 - test it
 - record the result
 - only then move to the next milestone
+
+Runtime storage rule:
+
+- all student material must live on the deployed pod's persistent learner storage
+- production code must resolve learner data through `SOFI_LEARNERS_PATH` first
+- local `learners/` data is only for development/testing unless explicitly migrated
+- every memory/onboarding/artifact milestone must include a pod-like storage smoke test
+
+Naming rule:
+
+- user-facing product name is `Sofico`
+- legacy internal names like `Sofi*` may remain temporarily where renaming would create churn
+- a future cleanup slice must align docs, strings, class names, module names, and deployment labels where practical
 
 ## Milestone 1 — Orchestrator Foundation
 
@@ -196,6 +209,52 @@ Test gate:
 Status:
 
 - docs created; integration pending
+
+## Cross-Cutting Slice — Sofico Name Cleanup
+
+Goal:
+
+- remove confusing `Sofi` vs `Sofico` naming drift across user-facing strings, docs, runtime labels, and eventually internal code identifiers
+
+Scope:
+
+- first pass: user-facing bot copy, planning docs, deployment labels, and README-style docs
+- second pass: internal class/module names where the rename is low-risk
+- keep compatibility aliases temporarily if external integrations still import old names
+
+Test gate:
+
+- grep/code search shows no unintended user-facing `Sofi` strings
+- Slack/demo output says `Sofico`
+- imports and deployment start still work after any internal rename
+
+Status:
+
+- future cleanup slice; not blocking current memory/orchestrator fixes
+
+## Cross-Cutting Slice — Pod Learner Storage Contract
+
+Goal:
+
+- guarantee every student's memory, onboarding state, uploaded material, study artifacts, and learner profile persist on the pod-backed learner volume
+
+Required contract:
+
+- `SOFI_LEARNERS_PATH` is the production source of truth for learner storage
+- `user_map.yaml` is the canonical mapping from platform user IDs to stable learner folders
+- repo-relative learner paths are allowed only as a local fallback for development
+- generated student material should not be committed unless it is deliberate fixture/test data
+
+Test gate:
+
+- run a pod-like smoke test with a temporary `SOFI_LEARNERS_PATH`
+- include a mapped Slack-style user ID in `user_map.yaml`
+- intentionally pass a wrong project root and confirm reads/writes still land in the env learner root
+- restart/recreate the session and confirm the same learner is not re-onboarded
+
+Status:
+
+- contract added after 2026-04-21 persistence bug; continue enforcing in future memory/artifact work
 
 ## Checkpoint Log
 

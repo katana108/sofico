@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from pathlib import Path
+import re
 from typing import Any, Dict, Optional
 
 import yaml
@@ -67,6 +68,10 @@ class SoficoOnboardingFlow:
             pass
 
     # ── public interface ─────────────────────────────────────────────────────
+
+    def clear(self, user_id: str) -> None:
+        """Clear any in-progress onboarding state for a learner."""
+        self._clear_session(user_id)
 
     def is_active(self, user_id: str) -> bool:
         """Return True when the learner is mid-onboarding (memory or disk)."""
@@ -134,9 +139,17 @@ class SoficoOnboardingFlow:
                 "reply": "Okay. I stopped setup. When you're ready, say hi and I'll start again.",
             }
 
+        validation_error = self._validation_error(session.step_index, cleaned)
+        if validation_error:
+            return {
+                "completed": False,
+                "reply": validation_error + "\n\n" + self._prompt_for_step(session.step_index, session.draft),
+            }
+
         if session.step_index == 0:
-            session.draft["learner_name"] = cleaned
-            session.draft["preferred_form_of_address"] = cleaned
+            name = self._extract_name(cleaned)
+            session.draft["learner_name"] = name
+            session.draft["preferred_form_of_address"] = name
         elif session.step_index == 1:
             session.draft["study_goal"] = cleaned
             session.draft["preferred_subject"] = cleaned
@@ -207,3 +220,65 @@ class SoficoOnboardingFlow:
             "That helps. How should I teach you? You can answer in your own words, or say things like "
             "`examples first`, `big picture first`, `step by step`, `direct feedback`, or `concise`."
         )
+
+    def _validation_error(self, step_index: int, message: str) -> str:
+        """Reject obvious non-answers so onboarding cannot corrupt the student model."""
+        text = message.strip()
+        lowered = text.lower()
+        if not text:
+            return "I need an answer before I can save this part."
+
+        if lowered in {"hi", "hello", "hey", "yo", "hiya", "good morning", "good afternoon", "good evening"}:
+            return "That was a greeting, not setup information."
+
+        if step_index == 0:
+            if self._looks_like_question(text):
+                return "I do not have a reliable name answer from that."
+            extracted = self._extract_name(text)
+            if len(extracted) < 2:
+                return "That name is too short for me to save confidently."
+            if len(extracted.split()) > 4 or len(extracted) > 80:
+                return "That looks too long to be a name."
+            if any(word in lowered.split() for word in {"study", "learn", "explain", "quiz", "plan"}):
+                return "That sounds like a learning request, not your name."
+            return ""
+
+        if step_index in {1, 2, 3} and self._looks_like_question(text):
+            return "That sounds like a question rather than an answer to this setup step."
+
+        return ""
+
+    def _looks_like_question(self, message: str) -> bool:
+        """Return True for obvious questions that should not be saved as setup fields."""
+        lowered = message.strip().lower()
+        if "?" in lowered:
+            return True
+        question_starters = (
+            "what ",
+            "who ",
+            "why ",
+            "how ",
+            "when ",
+            "where ",
+            "can you ",
+            "could you ",
+            "do you ",
+            "are you ",
+            "is this ",
+            "what is ",
+            "what's ",
+        )
+        return lowered.startswith(question_starters)
+
+    def _extract_name(self, message: str) -> str:
+        """Extract a likely preferred name from common name-answer forms."""
+        text = message.strip()
+        patterns = [
+            r"^(?:my name is|i am|i'm|call me|you can call me)\s+(.+)$",
+            r"^(.+?)\s+(?:is fine|works|please)$",
+        ]
+        for pattern in patterns:
+            match = re.match(pattern, text, flags=re.IGNORECASE)
+            if match:
+                return match.group(1).strip(" .,!?:;\"'")
+        return text.strip(" .,!?:;\"'")

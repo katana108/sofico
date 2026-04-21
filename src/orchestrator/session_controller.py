@@ -148,6 +148,11 @@ class SessionController:
         self.memory_service.check_timeout(self.user_id)
         self.memory_service.add_message(self.user_id, "user", user_input)
 
+        student_model = self.orchestrator.bootstrap_loader.load_student_model(self.user_id)
+        needs_onboarding = self.onboarding_flow.needs_onboarding(student_model)
+        if not needs_onboarding:
+            self.onboarding_flow.clear(self.user_id)
+
         if self.onboarding_flow.is_active(self.user_id):
             result = self.onboarding_flow.handle(self.user_id, user_input)
             self.memory_service.add_message(self.user_id, "assistant", result["reply"])
