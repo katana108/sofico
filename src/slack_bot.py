@@ -59,7 +59,8 @@ class SofiSlackBot:
             session_response_service=self.session_response_service,
         )
         self.sofico_onboarding = SoficoOnboardingFlow(
-            student_model_store=self.sofico_orchestrator.bootstrap_loader.student_model_store
+            student_model_store=self.sofico_orchestrator.bootstrap_loader.student_model_store,
+            profile_service=self.profile_service,
         )
 
         # Initialize handlers

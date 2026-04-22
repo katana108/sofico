@@ -149,21 +149,7 @@ class SofiOrchestrator:
             return "review"
         if self._matches_any(text, ["study plan", "curriculum", "plan my study", "plan two weeks", "make me a plan"]):
             return "plan_study"
-        if self._matches_any(
-            text,
-            [
-                "what did you create",
-                "what notes",
-                "show notes",
-                "show my notes",
-                "what questions",
-                "show questions",
-                "what have we uploaded",
-                "uploaded recently",
-                "key concepts",
-                "what did you save",
-            ],
-        ):
+        if self.is_material_inventory_request(text):
             return "show_artifacts"
         if self._matches_any(text, ["process this", "upload", "make notes from", "turn this into study materials", "create a study doc"]):
             return "ingest_material"
@@ -180,6 +166,12 @@ class SofiOrchestrator:
         identity = getattr(student_model, "identity", {}) or {}
         goals = getattr(student_model, "goals_and_constraints", {}) or {}
         preferences = getattr(student_model, "stated_preferences_about_self", {}) or {}
+        metadata = getattr(student_model, "metadata", {}) or {}
+
+        if metadata.get("requires_v2_onboarding"):
+            return True
+        if not metadata.get("onboarding_completed_at"):
+            return True
 
         name = str(identity.get("learner_name", "")).strip()
         goal_list = list(goals.get("study_goals", []) or [])
@@ -190,3 +182,42 @@ class SofiOrchestrator:
     def _matches_any(self, text: str, patterns: list[str]) -> bool:
         """Return True when any simple pattern appears in the turn."""
         return any(pattern in text for pattern in patterns)
+
+    def is_material_inventory_request(self, text: str) -> bool:
+        """Return True when the learner asks what saved materials exist."""
+        direct_patterns = [
+            "what materials",
+            "which materials",
+            "materials do i have",
+            "available for explanation",
+            "available for quiz",
+            "what can you explain",
+            "what can i quiz",
+            "what papers",
+            "other papers",
+            "papers you have",
+            "what documents",
+            "what files",
+            "uploaded documents",
+            "uploaded papers",
+            "uploaded files",
+            "what did you create",
+            "what notes",
+            "show notes",
+            "show my notes",
+            "what questions",
+            "show questions",
+            "what have we uploaded",
+            "uploaded recently",
+            "key concepts",
+            "what did you save",
+            "what topics",
+            "list topics",
+            "list materials",
+        ]
+        if self._matches_any(text, direct_patterns):
+            return True
+
+        material_terms = ("paper", "article", "document", "file", "upload", "uploaded", "material", "topic")
+        inventory_terms = ("what about", "do i have", "you have", "have available", "saved", "uploaded")
+        return any(term in text for term in material_terms) and any(term in text for term in inventory_terms)

@@ -16,19 +16,28 @@ import yaml
 from .student_model import StudentModel, StudentModelStore, utc_now_iso
 
 
+ONBOARDING_FLOW_VERSION = "sofico-v2-essential-2026-04-22"
+
+
 @dataclass
 class OnboardingSession:
     """In-progress onboarding state for one learner."""
 
     step_index: int = 0
     draft: Dict[str, Any] = field(default_factory=dict)
+    flow_version: str = ONBOARDING_FLOW_VERSION
 
 
 class SoficoOnboardingFlow:
     """Guide a new learner through a short structured onboarding workflow."""
 
-    def __init__(self, student_model_store: Optional[StudentModelStore] = None):
+    def __init__(
+        self,
+        student_model_store: Optional[StudentModelStore] = None,
+        profile_service: Optional[Any] = None,
+    ):
         self.student_model_store = student_model_store or StudentModelStore()
+        self.profile_service = profile_service
         self._sessions: Dict[str, OnboardingSession] = {}
 
     # ── session persistence ──────────────────────────────────────────────────
@@ -46,9 +55,13 @@ class SoficoOnboardingFlow:
                 data = yaml.safe_load(fh) or {}
             if "step_index" not in data or "draft" not in data:
                 return None
+            if data.get("flow_version") != ONBOARDING_FLOW_VERSION:
+                path.unlink(missing_ok=True)
+                return None
             return OnboardingSession(
                 step_index=int(data.get("step_index", 0)),
                 draft=dict(data.get("draft", {})),
+                flow_version=ONBOARDING_FLOW_VERSION,
             )
         except Exception:
             return None
@@ -57,7 +70,14 @@ class SoficoOnboardingFlow:
         path = self._session_path(user_id)
         path.parent.mkdir(parents=True, exist_ok=True)
         with path.open("w", encoding="utf-8") as fh:
-            yaml.dump({"step_index": session.step_index, "draft": session.draft}, fh)
+            yaml.dump(
+                {
+                    "flow_version": ONBOARDING_FLOW_VERSION,
+                    "step_index": session.step_index,
+                    "draft": session.draft,
+                },
+                fh,
+            )
 
     def _clear_session(self, user_id: str) -> None:
         self._sessions.pop(user_id, None)
@@ -85,6 +105,12 @@ class SoficoOnboardingFlow:
 
     def needs_onboarding(self, model: StudentModel) -> bool:
         """Return True when the learner model lacks the first working slice essentials."""
+        metadata = model.metadata or {}
+        if metadata.get("requires_v2_onboarding"):
+            return True
+        if not metadata.get("onboarding_completed_at"):
+            return True
+
         name = (model.identity or {}).get("learner_name", "").strip()
         goals = (model.goals_and_constraints or {}).get("study_goals", []) or []
         subjects = (model.goals_and_constraints or {}).get("preferred_subjects", []) or []
@@ -202,9 +228,42 @@ class SoficoOnboardingFlow:
             preferences["direct_statements"] = [learning_preference]
             preferences["learning_preferences"] = [learning_preference]
 
-        model.metadata["onboarding_completed_at"] = utc_now_iso()
+        completed_at = utc_now_iso()
+        model.metadata["onboarding_completed_at"] = completed_at
+        model.metadata["requires_v2_onboarding"] = False
+        model.metadata["legacy_profile_needs_review"] = False
         self.student_model_store.save(user_id, model)
+        self._sync_legacy_profile_name(user_id, model, completed_at)
         return self.student_model_store.load(user_id)
+
+    def _sync_legacy_profile_name(self, user_id: str, model: StudentModel, completed_at: str) -> None:
+        """Keep old profile readers from using a stale learner name."""
+        name = (
+            (model.identity or {}).get("preferred_form_of_address")
+            or (model.identity or {}).get("learner_name")
+            or ""
+        ).strip()
+        if not name:
+            return
+
+        profile_path = self.student_model_store.get_path(user_id).parent / "profile.yaml"
+        try:
+            if profile_path.exists():
+                with profile_path.open("r", encoding="utf-8") as fh:
+                    profile = yaml.safe_load(fh) or {}
+            else:
+                profile = {}
+            metadata = profile.setdefault("metadata", {})
+            metadata["learner_name"] = name
+            metadata["last_updated"] = completed_at
+            metadata["v2_onboarding_synced_at"] = completed_at
+            profile_path.parent.mkdir(parents=True, exist_ok=True)
+            with profile_path.open("w", encoding="utf-8") as fh:
+                yaml.safe_dump(profile, fh, sort_keys=False, allow_unicode=True)
+            if self.profile_service and hasattr(self.profile_service, "invalidate_cache"):
+                self.profile_service.invalidate_cache(user_id)
+        except Exception:
+            return
 
     def _prompt_for_step(self, step_index: int, draft: Dict[str, Any]) -> str:
         """Return the prompt for one onboarding step."""

@@ -75,7 +75,8 @@ class SessionController:
             project_root=self.project_root,
         )
         self.onboarding_flow = onboarding_flow or SoficoOnboardingFlow(
-            student_model_store=self.orchestrator.bootstrap_loader.student_model_store
+            student_model_store=self.orchestrator.bootstrap_loader.student_model_store,
+            profile_service=self.profile_service,
         )
         self.upload_handler = upload_handler or UploadHandler(
             gitlab_service=self.data_service,
@@ -343,7 +344,7 @@ class SessionController:
         """Describe saved notes/questions for the current or requested topic."""
         topic = self._resolve_artifact_topic(user_input)
         if not topic:
-            return [self._show_recent_artifacts()]
+            return [self._show_recent_artifacts(user_input)]
 
         notes = self.data_service.get_topic_notes(self.user_id, topic)
         index_data = self.data_service.get_topic_index(self.user_id, topic)
@@ -708,10 +709,15 @@ Rules:
     def _resolve_artifact_topic(self, user_input: str) -> Optional[str]:
         """Resolve which saved topic an artifact-inspection request refers to."""
         lowered = user_input.lower()
-        if "recent" in lowered or "what have we uploaded" in lowered or "uploaded recently" in lowered:
+        available_topics = self.data_service.get_available_topics(self.user_id)
+        for topic in available_topics:
+            normalized_topic = topic.lower().replace("-", " ").replace("_", " ")
+            if topic.lower() in lowered or normalized_topic in lowered:
+                return topic
+
+        if self.orchestrator.is_material_inventory_request(lowered):
             return None
 
-        available_topics = self.data_service.get_available_topics(self.user_id)
         resolved_topic = self._resolve_topic(user_input, available_topics)
         if resolved_topic:
             return resolved_topic
@@ -737,7 +743,7 @@ Rules:
                 return focused_topic
         return None
 
-    def _show_recent_artifacts(self) -> str:
+    def _show_recent_artifacts(self, user_input: str = "") -> str:
         """Summarize recent saved artifacts when no specific topic is clear."""
         artifacts = self.artifact_store.list_artifacts(self.user_id)
         topics = self.data_service.get_available_topics(self.user_id)
@@ -747,8 +753,20 @@ Rules:
 
         lines = ["Sofico: Here is what I can see in your study workspace:"]
         if topics:
-            recent_topics = topics[-8:]
-            lines.append("- Topics: " + ", ".join(recent_topics))
+            requested_label = self._requested_material_label(user_input, topics)
+            if requested_label:
+                lines.append(f"- I do not see a saved topic matching `{requested_label}`.")
+            lines.append("- Saved topics:")
+            visible_topics = topics[:12]
+            for topic in visible_topics:
+                index_data = self.data_service.get_topic_index(self.user_id, topic)
+                questions = index_data.get("questions", []) if isinstance(index_data, dict) else []
+                notes = self.data_service.get_topic_notes(self.user_id, topic)
+                notes_text = "notes" if notes else "no readable notes"
+                question_text = f"{len(questions)} questions" if questions else "no indexed questions"
+                lines.append(f"  - {topic}: {notes_text}, {question_text}")
+            if len(topics) > len(visible_topics):
+                lines.append(f"  - ...and {len(topics) - len(visible_topics)} more topics.")
 
         if artifacts:
             for artifact in artifacts[-6:]:
@@ -759,6 +777,54 @@ Rules:
 
         lines.append("\nAsk `show notes on <topic>` or `what questions did you make for <topic>` for details.")
         return "\n".join(lines)
+
+    def _requested_material_label(self, user_input: str, topics: List[str]) -> str:
+        """Extract a likely missing material name from a material inventory question."""
+        lowered = user_input.lower()
+        topic_words = {
+            word
+            for topic in topics
+            for word in topic.lower().replace("-", " ").replace("_", " ").split()
+        }
+        stop_words = {
+            "what",
+            "about",
+            "which",
+            "other",
+            "papers",
+            "paper",
+            "article",
+            "articles",
+            "document",
+            "documents",
+            "file",
+            "files",
+            "material",
+            "materials",
+            "topic",
+            "topics",
+            "that",
+            "this",
+            "have",
+            "has",
+            "uploaded",
+            "upload",
+            "saved",
+            "available",
+            "explanation",
+            "quiz",
+            "you",
+            "your",
+            "for",
+            "the",
+            "and",
+        }
+        candidates = [
+            token
+            for token in lowered.replace("-", " ").replace("_", " ").replace("?", " ").split()
+            if len(token) >= 5 and token not in stop_words and token not in topic_words
+        ]
+        return candidates[0] if candidates else ""
 
     def _recall_recent_context(self) -> str:
         """Answer what we were doing from persisted focus and memory."""

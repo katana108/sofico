@@ -548,6 +548,18 @@ Example scenarios:
 - Smoke test run: saved focus/activity for `consciousness`, created a fresh `SessionController`, asked `what were we doing?`, and received the saved topic, document, question count, and continuation options.
 - Design rule: short-term continuity should not depend on an LLM call. The controller must remember the current work item deterministically.
 
+## 2026-04-22 Onboarding / Artifact Source-Of-Truth Fix
+
+- Bug: on pod restart, deleting `student_model.yaml` did not force clean onboarding because V2 immediately re-imported stale legacy `profile.yaml` data such as `learner_name: Anita`, then treated the imported model as complete.
+- Bug: stale `onboarding_state.yaml` could still own messages mid-flow, so greetings or normal questions could be interpreted as setup answers.
+- Bug: material inventory questions such as `what materials do I have available?` and `what other papers do you have?` were routed to converse/explain/upload paths instead of the artifact listing path.
+- Bug: `LocalFileService.get_topic_notes()` reused `parts` for both the collected-note list and YAML frontmatter split, so multi-document topic notes could be corrupted or partially hidden.
+- Fix: legacy profile imports are now marked `requires_v2_onboarding: true` and only models with `onboarding_completed_at` pass V2 onboarding. Completed onboarding clears that flag and syncs the learner name back into `profile.yaml` so old handlers do not keep using stale names.
+- Fix: onboarding state files now include a flow version. Missing/old versions are discarded, which prevents stale partial setup from hijacking current messages.
+- Fix: artifact/material inventory requests now route deterministically to `show_artifacts`, and workspace listings show each topic with notes/question counts. Specific topic requests still resolve to that topic.
+- Smoke test run: temporary pod-like `SOFI_LEARNERS_PATH`, stale `profile.yaml` with `Anita`, completed onboarding with `Anna`, stale unversioned onboarding state, and four topic folders. Confirmed onboarding runs, both V2 and legacy profile use `Anna`, stale state is deleted, all four topics list, and missing `electromagnetism` is reported as not found.
+- Design rule: imported legacy state may be used as seed data, but it must never be treated as proof that V2 onboarding is complete.
+
 ## Update Template
 
 When updating this file in future sessions, add:

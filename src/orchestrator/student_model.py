@@ -204,6 +204,8 @@ class StudentModelStore:
                 "imported_from": "profile.yaml",
                 "imported_at": now,
                 "legacy_profile_path": str(profile_path),
+                "requires_v2_onboarding": True,
+                "legacy_profile_needs_review": True,
             },
         )
         return model
