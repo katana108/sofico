@@ -218,6 +218,33 @@ class CapabilityRegistry:
                 notes="Read-only artifact awareness. It should summarize saved materials without inventing new storage.",
             ),
             CapabilitySpec(
+                name="recall_context",
+                category="memory",
+                purpose="Answer what Sofico and the learner were doing recently using saved focus, session state, and memory summaries.",
+                user_intents=[
+                    "what were we doing",
+                    "where did we leave off",
+                    "what was I studying",
+                    "what did we do last time",
+                    "continue where we left off",
+                ],
+                inputs_needed=["recent task state", "current focus", "memory.yaml"],
+                reads_from=[
+                    "recent_task_state.yaml",
+                    "memory.yaml",
+                    "current focus",
+                    "available topics",
+                ],
+                writes_to=[],
+                existing_code_paths=[
+                    "src/orchestrator/session_controller.py",
+                    "src/services/conversation_memory_service.py",
+                ],
+                can_use_research=False,
+                creates_artifacts=False,
+                notes="First deterministic memory recall slice. It should not invent past activity.",
+            ),
+            CapabilitySpec(
                 name="plan_study",
                 category="planning",
                 purpose="Create or update a study plan/curriculum and connect it to lessons.",

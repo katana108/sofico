@@ -213,6 +213,9 @@ class SessionController:
         if capability == "show_artifacts":
             return outputs + self._show_artifacts(user_input)
 
+        if capability == "recall_context":
+            return outputs + [self._recall_recent_context()]
+
         if capability in {"converse", "explain"}:
             if self._should_start_capture(user_input, capability):
                 return outputs + self._start_capture(intent="explain", source_request=user_input)
@@ -327,6 +330,11 @@ class SessionController:
             self.memory_service.add_message(self.user_id, "assistant", message)
         if topic:
             self._set_focus_topic(topic, source_message=user_input)
+            self._remember_activity(
+                kind="review",
+                summary=f"Started a quiz on {topic}.",
+                topic=topic,
+            )
         if self.user_id not in self.study_handler.active_sessions:
             self.memory_service.end_session(self.user_id)
         return rendered
@@ -375,6 +383,11 @@ class SessionController:
 
         lines.append("\nYou can say `explain it` or `quiz me` and I’ll use this topic.")
         self._set_focus_topic(topic, source_message=user_input)
+        self._remember_activity(
+            kind="artifact_review",
+            summary=f"Reviewed saved notes and questions for {topic}.",
+            topic=topic,
+        )
         return ["\n".join(lines)]
 
     def _handle_active_explanation(self, user_input: str) -> List[str]:
@@ -655,6 +668,11 @@ Rules:
         raw_outputs: List[str] = []
         self.explanation_handler.start(self.user_id, topic, self._collector(raw_outputs))
         self._set_focus_topic(topic, source_message=f"explain {topic}")
+        self._remember_activity(
+            kind="explain",
+            summary=f"Started explaining {topic}.",
+            topic=topic,
+        )
         rendered = [f"Sofico: {message}" for message in raw_outputs]
         for message in raw_outputs:
             self.memory_service.add_message(self.user_id, "assistant", message)
@@ -740,6 +758,50 @@ Rules:
                 lines.append(f"- {kind}: {title}{topic}")
 
         lines.append("\nAsk `show notes on <topic>` or `what questions did you make for <topic>` for details.")
+        return "\n".join(lines)
+
+    def _recall_recent_context(self) -> str:
+        """Answer what we were doing from persisted focus and memory."""
+        focus = self.state.current_focus
+        metadata = self.state.metadata or {}
+        memory = self.data_service.load_memory(self.user_id)
+        sessions = memory.get("session_history", []) if isinstance(memory, dict) else []
+        latest_session = sessions[-1] if sessions else {}
+
+        lines = ["Sofico: Here is what I have saved about where we left off:"]
+
+        last_summary = metadata.get("last_activity_summary", "")
+        if last_summary:
+            lines.append(f"- Last activity: {last_summary}")
+
+        if focus and focus.topic:
+            lines.append(f"- Current focus: *{focus.topic}*.")
+            if focus.metadata:
+                question_count = focus.metadata.get("question_count")
+                doc_name = focus.metadata.get("doc_name")
+                if doc_name:
+                    lines.append(f"- Last document: `{doc_name}`.")
+                if question_count:
+                    lines.append(f"- Saved questions: {question_count}.")
+
+        if latest_session:
+            summary = latest_session.get("summary", "")
+            topics = ", ".join(latest_session.get("topics", []) or [])
+            if summary:
+                prefix = f"Latest session summary"
+                if topics:
+                    prefix += f" ({topics})"
+                lines.append(f"- {prefix}: {summary}")
+
+        if len(lines) == 1:
+            available_topics = self.data_service.get_available_topics(self.user_id)
+            if available_topics:
+                lines.append("- I do not have a recent activity breadcrumb, but I can see saved topics: " + ", ".join(available_topics[-8:]))
+            else:
+                lines.append("- I do not have saved recent context yet.")
+
+        if focus and focus.topic:
+            lines.append("\nWe can continue from there: say `explain it`, `quiz me`, or `show my notes`.")
         return "\n".join(lines)
 
     def _note_preview_lines(self, notes: str) -> List[str]:
@@ -849,6 +911,14 @@ Rules:
             updated_at=self._now_iso(),
             metadata=metadata,
         )
+        if metadata.get("from_ingest") or metadata.get("resolved_after_pending_confirmation"):
+            question_count = metadata.get("question_count")
+            count_text = f" with {question_count} questions" if question_count else ""
+            self._set_activity_metadata(
+                kind="ingest",
+                summary=f"Saved new study material under {topic}{count_text}.",
+                topic=topic,
+            )
         self._persist_conversation_state()
 
     def _set_focus_topic(self, topic: str, source_message: str):
@@ -863,6 +933,18 @@ Rules:
             metadata={"manually_set": True},
         )
         self._persist_conversation_state()
+
+    def _remember_activity(self, kind: str, summary: str, topic: str = ""):
+        """Persist a short breadcrumb about the latest meaningful work."""
+        self._set_activity_metadata(kind=kind, summary=summary, topic=topic)
+        self._persist_conversation_state()
+
+    def _set_activity_metadata(self, kind: str, summary: str, topic: str = ""):
+        """Update recent activity metadata without immediately writing it."""
+        self.state.metadata["last_activity_kind"] = kind
+        self.state.metadata["last_activity_summary"] = summary
+        self.state.metadata["last_activity_topic"] = topic
+        self.state.metadata["last_activity_at"] = self._now_iso()
 
     def _now_iso(self) -> str:
         """Timestamp helper for focus updates."""
@@ -1178,7 +1260,13 @@ Do not finalize the save; the learner still must choose.
 
     def _persistent_metadata(self) -> Dict[str, Any]:
         """Return only metadata safe/useful to keep across restarts."""
-        keep_keys = {"pending_ingest_followup"}
+        keep_keys = {
+            "pending_ingest_followup",
+            "last_activity_kind",
+            "last_activity_summary",
+            "last_activity_topic",
+            "last_activity_at",
+        }
         return {key: value for key, value in self.state.metadata.items() if key in keep_keys}
 
     def _focus_to_dict(self, focus: CurrentFocus) -> Dict[str, Any]:

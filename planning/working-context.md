@@ -540,6 +540,14 @@ Example scenarios:
 - Safety fix: exact topic matching in `SessionResponseService.resolve_topic` is deterministic before any LLM fuzzy match.
 - Smoke test run: pending save to `new folder - consciousness` cleared stale `old-topic` explanation, set focus to `consciousness`, made `first explain` start explanation for `consciousness`, and did not enter paste mode for `what about from the article I just gave you?`.
 
+## 2026-04-21 Memory Recall Slice
+
+- Built: added deterministic `recall_context` capability for questions like `what were we doing?`, `where did we leave off?`, and `what was I studying?`.
+- Storage used: `recent_task_state.yaml` now keeps a short activity breadcrumb plus current focus. `memory.yaml` remains the longer session-summary layer.
+- Runtime behavior: after restart, Sofico can answer from saved focus/activity instead of asking the learner to repeat context.
+- Smoke test run: saved focus/activity for `consciousness`, created a fresh `SessionController`, asked `what were we doing?`, and received the saved topic, document, question count, and continuation options.
+- Design rule: short-term continuity should not depend on an LLM call. The controller must remember the current work item deterministically.
+
 ## Update Template
 
 When updating this file in future sessions, add:

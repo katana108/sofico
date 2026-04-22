@@ -132,6 +132,19 @@ class SofiOrchestrator:
 
         if self._matches_any(text, ["show progress", "my progress", "how am i doing", "what should i review"]):
             return "show_progress"
+        if self._matches_any(
+            text,
+            [
+                "what were we doing",
+                "where did we leave off",
+                "what were we working on",
+                "what was i studying",
+                "what did we do last time",
+                "continue where we left off",
+                "remind me what we were doing",
+            ],
+        ):
+            return "recall_context"
         if self._matches_any(text, ["quiz me", "test me", "review", "practice this topic"]):
             return "review"
         if self._matches_any(text, ["study plan", "curriculum", "plan my study", "plan two weeks", "make me a plan"]):
