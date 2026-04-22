@@ -172,7 +172,13 @@ class StudentModelStore:
         if learning_level:
             model.identity["topic_proficiency"] = learning_level
 
-        background = list(interests.get("background_knowledge", []) or [])
+        raw_background = list(interests.get("background_knowledge", []) or [])
+        garbage_fragments = {"start creating lessons", "quiz me", "beginner yes", "lala", "start lesson"}
+        background = [
+            item for item in raw_background
+            if isinstance(item, str) and len(item) < 60
+            and not any(frag in item.lower() for frag in garbage_fragments)
+        ]
         model.goals_and_constraints["preferred_subjects"] = background or ["general learning"]
         model.goals_and_constraints["study_goals"] = ["Continue learning with Sofico"]
         model.goals_and_constraints["current_priorities"] = ["Continue learning with Sofico"]
