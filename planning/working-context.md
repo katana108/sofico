@@ -516,6 +516,14 @@ Example scenarios:
 - Smoke test run: `SOFI_LEARNERS_PATH=/tmp/sofico_orchestrator_smoke` with `user_map.yaml`, a wrong `project_root`, a legacy `profile.yaml`, and stale `onboarding_state.yaml`; confirmed onboarding clears and writes/imports through the env learner root. Also confirmed `hi` and `what is my name` do not advance onboarding.
 - Architectural rule: there must be one conversational front door. Active workflows can own a message only after the controller verifies they are still valid for the current persisted learner state.
 
+## 2026-04-21 Artifact Awareness Slice
+
+- Built: added `show_artifacts` as a read-only capability so Sofico can answer questions like `what did you create?`, `what questions did you make?`, `show my notes`, and `what have we uploaded recently?`.
+- Reused existing storage: topic notes still come from saved Markdown study documents, and questions still come from `_index.yaml`. No new artifact format was invented.
+- Runtime behavior: current-focus artifact questions summarize the focused topic's notes and question counts; recent/upload overview questions list visible study topics/artifacts.
+- Smoke test run: with Anna's local `ai-consciousness` topic focused, `what did you create?` and `what questions did you make?` returned notes plus 29 indexed questions; `what have we uploaded recently?` returned a workspace-level topic overview.
+- Remaining limitation: older materials may not have `artifacts.yaml` entries, so the overview falls back to topic folders. This is acceptable for now because the source of truth remains the saved notes and `_index.yaml`.
+
 ## Update Template
 
 When updating this file in future sessions, add:

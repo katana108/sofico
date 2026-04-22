@@ -136,6 +136,22 @@ class SofiOrchestrator:
             return "review"
         if self._matches_any(text, ["study plan", "curriculum", "plan my study", "plan two weeks", "make me a plan"]):
             return "plan_study"
+        if self._matches_any(
+            text,
+            [
+                "what did you create",
+                "what notes",
+                "show notes",
+                "show my notes",
+                "what questions",
+                "show questions",
+                "what have we uploaded",
+                "uploaded recently",
+                "key concepts",
+                "what did you save",
+            ],
+        ):
+            return "show_artifacts"
         if self._matches_any(text, ["process this", "upload", "make notes from", "turn this into study materials", "create a study doc"]):
             return "ingest_material"
         if self._matches_any(text, ["make cards", "create notes", "generate review material", "prepare lesson materials"]):

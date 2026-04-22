@@ -210,6 +210,9 @@ class SessionController:
         if capability == "review":
             return outputs + self._start_review_session(user_input)
 
+        if capability == "show_artifacts":
+            return outputs + self._show_artifacts(user_input)
+
         if capability in {"converse", "explain"}:
             if self._should_start_capture(user_input, capability):
                 return outputs + self._start_capture(intent="explain", source_request=user_input)
@@ -270,6 +273,52 @@ class SessionController:
         if self.user_id not in self.study_handler.active_sessions:
             self.memory_service.end_session(self.user_id)
         return rendered
+
+    def _show_artifacts(self, user_input: str) -> List[str]:
+        """Describe saved notes/questions for the current or requested topic."""
+        topic = self._resolve_artifact_topic(user_input)
+        if not topic:
+            return [self._show_recent_artifacts()]
+
+        notes = self.data_service.get_topic_notes(self.user_id, topic)
+        index_data = self.data_service.get_topic_index(self.user_id, topic)
+        questions = index_data.get("questions", []) if isinstance(index_data, dict) else []
+        artifacts = self.artifact_store.find_by_topic(self.user_id, topic)
+
+        if not notes and not questions and not artifacts:
+            return [f"Sofico: I do not see saved notes or questions for *{topic}* yet."]
+
+        lines = [f"Sofico: For *{topic}*, I have:"]
+        if artifacts:
+            artifact_counts: Dict[str, int] = {}
+            for artifact in artifacts:
+                artifact_counts[artifact.artifact_type.value] = artifact_counts.get(artifact.artifact_type.value, 0) + 1
+            counts_text = ", ".join(f"{count} {kind.replace('_', ' ')}" for kind, count in sorted(artifact_counts.items()))
+            lines.append(f"- Artifacts: {counts_text}.")
+
+        if notes:
+            lines.append("- Notes: yes. Here are the first key pieces I can see:")
+            lines.extend(self._note_preview_lines(notes))
+        else:
+            lines.append("- Notes: I do not see readable notes for this topic.")
+
+        if questions:
+            categories: Dict[str, int] = {}
+            for question in questions:
+                category = question.get("category", "uncategorized")
+                categories[category] = categories.get(category, 0) + 1
+            category_text = ", ".join(f"{category}: {count}" for category, count in sorted(categories.items()))
+            lines.append(f"- Questions: {len(questions)} total ({category_text}).")
+            for question in questions[:3]:
+                text = (question.get("text") or "").strip()
+                if text:
+                    lines.append(f"  - {text}")
+        else:
+            lines.append("- Questions: I do not see a question index for this topic.")
+
+        lines.append("\nYou can say `explain it` or `quiz me` and I’ll use this topic.")
+        self._set_focus_topic(topic, source_message=user_input)
+        return ["\n".join(lines)]
 
     def _handle_active_explanation(self, user_input: str) -> List[str]:
         """Continue a real explanation session."""
@@ -545,6 +594,78 @@ Rules:
             if focused_topic:
                 return focused_topic
         return None
+
+    def _resolve_artifact_topic(self, user_input: str) -> Optional[str]:
+        """Resolve which saved topic an artifact-inspection request refers to."""
+        lowered = user_input.lower()
+        if "recent" in lowered or "what have we uploaded" in lowered or "uploaded recently" in lowered:
+            return None
+
+        available_topics = self.data_service.get_available_topics(self.user_id)
+        resolved_topic = self._resolve_topic(user_input, available_topics)
+        if resolved_topic:
+            return resolved_topic
+
+        focus_signals = (
+            "this",
+            "it",
+            "that",
+            "paper",
+            "article",
+            "document",
+            "upload",
+            "create",
+            "created",
+            "saved",
+            "notes",
+            "questions",
+            "key concepts",
+        )
+        if any(signal in lowered for signal in focus_signals):
+            focused_topic = self._focused_topic()
+            if focused_topic:
+                return focused_topic
+        return None
+
+    def _show_recent_artifacts(self) -> str:
+        """Summarize recent saved artifacts when no specific topic is clear."""
+        artifacts = self.artifact_store.list_artifacts(self.user_id)
+        topics = self.data_service.get_available_topics(self.user_id)
+
+        if not artifacts and not topics:
+            return "Sofico: I do not see saved study materials for you yet."
+
+        lines = ["Sofico: Here is what I can see in your study workspace:"]
+        if topics:
+            recent_topics = topics[-8:]
+            lines.append("- Topics: " + ", ".join(recent_topics))
+
+        if artifacts:
+            for artifact in artifacts[-6:]:
+                kind = artifact.artifact_type.value.replace("_", " ")
+                title = artifact.title or artifact.topic or "untitled"
+                topic = f" under *{artifact.topic}*" if artifact.topic else ""
+                lines.append(f"- {kind}: {title}{topic}")
+
+        lines.append("\nAsk `show notes on <topic>` or `what questions did you make for <topic>` for details.")
+        return "\n".join(lines)
+
+    def _note_preview_lines(self, notes: str) -> List[str]:
+        """Extract a short readable preview from saved note markdown."""
+        preview_lines: List[str] = []
+        for raw_line in notes.splitlines():
+            line = raw_line.strip()
+            if not line:
+                continue
+            if line.startswith("#"):
+                preview_lines.append(f"  - {line.lstrip('#').strip()}")
+            elif line.startswith("- "):
+                preview_lines.append(f"  - {line[2:].strip()}")
+            elif len(line) > 40 and not line.startswith("|"):
+                preview_lines.append(f"  - {line[:180].strip()}")
+            if len(preview_lines) >= 5:
+                break
+        return preview_lines or ["  - I found notes, but they do not have an easy preview shape yet."]
 
     def _should_continue_from_focus(self, user_input: str) -> bool:
         """Treat natural follow-up questions as explanation on the focused topic."""
