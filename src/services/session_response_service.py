@@ -306,6 +306,13 @@ If the recent history contains a line like [system-note] latest_intent=..., trea
         """Fuzzy-match a topic filter to the closest available topic folder."""
         if not available_topics or not topic_filter:
             return None
+        normalized_filter = topic_filter.strip().lower()
+        for topic in available_topics:
+            if topic.lower() == normalized_filter:
+                return topic
+        for topic in available_topics:
+            if normalized_filter in topic.lower() or topic.lower() in normalized_filter:
+                return topic
         try:
             topics_str = "\n".join(f"- {t}" for t in available_topics)
             response = self.client.messages.create(

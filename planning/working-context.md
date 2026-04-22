@@ -524,6 +524,22 @@ Example scenarios:
 - Smoke test run: with Anna's local `ai-consciousness` topic focused, `what did you create?` and `what questions did you make?` returned notes plus 29 indexed questions; `what have we uploaded recently?` returned a workspace-level topic overview.
 - Remaining limitation: older materials may not have `artifacts.yaml` entries, so the overview falls back to topic folders. This is acceptable for now because the source of truth remains the saved notes and `_index.yaml`.
 
+## 2026-04-21 Pending Upload Conversation Fix
+
+- Bug: during upload topic confirmation, Sofico treated `what do you think? is it the same topic?` as an invalid save-location answer and repeated the form prompt.
+- Root cause: pending upload confirmation owned every message but had no conversational sub-route for relevant meta-questions.
+- Fix: `SessionController` now detects topic-comparison questions while an upload is pending, gives a recommendation using the pending document topic/tags and existing topic notes, and keeps the pending save active.
+- Safety fix: `UploadHandler.handle_pending` now handles obvious `yes`/`no` replies deterministically before calling the LLM parser, so simple confirmations do not fail when the model parser is unavailable.
+- Smoke test run: fake pending upload for `micropsi-motivational-architecture` vs existing `psi-cognitive-architecture`; `what do you think?` produced a merge recommendation while keeping pending state, then `yes` saved the document and updated `_index.yaml`.
+
+## 2026-04-21 Upload-To-Explain Handoff Fix
+
+- Bug: after saving a newly uploaded article, `first explain` continued an old explanation/quiz context instead of explaining the new article. Follow-up wording like `from the article I just gave you` could trigger paste capture instead of using the saved article.
+- Root cause: successful upload save updated files but did not reliably clear stale active learning modes before setting current focus. Bare explain commands also did not bind to current focus unless they contained `this`/`it`/`article`.
+- Fix: successful ingest/save now clears active quiz/explanation modes and makes the saved topic the current focus. Bare commands like `first explain` now bind to current focus. Current-material references like `from the article I just gave you` no longer start paste capture when focus exists.
+- Safety fix: exact topic matching in `SessionResponseService.resolve_topic` is deterministic before any LLM fuzzy match.
+- Smoke test run: pending save to `new folder - consciousness` cleared stale `old-topic` explanation, set focus to `consciousness`, made `first explain` start explanation for `consciousness`, and did not enter paste mode for `what about from the article I just gave you?`.
+
 ## Update Template
 
 When updating this file in future sessions, add:

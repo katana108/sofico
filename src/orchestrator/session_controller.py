@@ -172,10 +172,10 @@ class SessionController:
         if self.upload_handler.has_pending(self.user_id):
             return self._handle_pending_ingest_confirmation(user_input)
 
-        if self.user_id in self.study_handler.active_sessions:
+        if self.user_id in self.study_handler.active_sessions and not self._should_escape_active_review(user_input):
             return self._handle_active_review(user_input)
 
-        if self.explanation_handler.is_active(self.user_id):
+        if self.explanation_handler.is_active(self.user_id) and not self._should_escape_active_explanation(user_input):
             return self._handle_active_explanation(user_input)
 
         turn = TurnContext(
@@ -240,6 +240,63 @@ class SessionController:
             "Sofico: That capability exists in the registry, but this local harness does not execute it yet."
         )
         return outputs
+
+    def _clear_active_learning_modes(self):
+        """Clear stale quiz/explanation modes when new material becomes the focus."""
+        if self.explanation_handler.is_active(self.user_id):
+            self.explanation_handler.cancel(self.user_id)
+        if self.user_id in self.study_handler.active_sessions:
+            self.study_handler.cancel_session(self.user_id)
+
+    def _should_escape_active_explanation(self, user_input: str) -> bool:
+        """Let explicit current-material requests escape a stale explanation session."""
+        focused_topic = self._focused_topic()
+        if not focused_topic:
+            return False
+        active = self.explanation_handler.active_explanations.get(self.user_id, {})
+        active_topic = (active.get("topic") or "").strip()
+        if active_topic == focused_topic:
+            return False
+        lowered = user_input.lower()
+        escape_signals = (
+            "first explain",
+            "explain it",
+            "explain this",
+            "from the article",
+            "from this article",
+            "article i just gave",
+            "article i gave",
+            "paper i just gave",
+            "document i just gave",
+            "not the old",
+            "just gave you",
+            "just uploaded",
+        )
+        if any(signal in lowered for signal in escape_signals):
+            self.explanation_handler.cancel(self.user_id)
+            return True
+        return False
+
+    def _should_escape_active_review(self, user_input: str) -> bool:
+        """Let explicit current-material requests escape a stale quiz session."""
+        if not self._focused_topic():
+            return False
+        lowered = user_input.lower()
+        escape_signals = (
+            "first explain",
+            "explain it",
+            "explain this",
+            "from the article",
+            "from this article",
+            "article i just gave",
+            "not the old",
+            "just gave you",
+            "just uploaded",
+        )
+        if any(signal in lowered for signal in escape_signals):
+            self.study_handler.cancel_session(self.user_id)
+            return True
+        return False
 
     def _handle_active_review(self, user_input: str) -> List[str]:
         """Continue an existing quiz session using the proven StudyHandler."""
@@ -533,6 +590,8 @@ Rules:
         lowered = user_input.lower()
         if capability != "explain":
             return False
+        if self._focused_topic() and self._references_current_material(lowered):
+            return False
         article_signals = (
             "this article",
             "this text",
@@ -544,12 +603,32 @@ Rules:
         )
         return any(signal in lowered for signal in article_signals)
 
+    def _references_current_material(self, lowered_input: str) -> bool:
+        """Return True when the learner refers to already-provided material."""
+        current_signals = (
+            "just gave you",
+            "just uploaded",
+            "just saved",
+            "article i gave",
+            "paper i gave",
+            "document i gave",
+            "from the article",
+            "from this article",
+            "from the paper",
+            "from this paper",
+            "from the document",
+            "from this document",
+        )
+        return any(signal in lowered_input for signal in current_signals)
+
     def _try_start_explanation(self, user_input: str) -> List[str]:
         """Start explanation from explicit topic or current focus when possible."""
         available_topics = self.data_service.get_available_topics(self.user_id)
         resolved_topic = self._resolve_topic(user_input, available_topics)
-        if not resolved_topic and any(
-            token in user_input.lower() for token in ("this", "it", "that", "article", "paper", "text")
+        lowered = user_input.lower()
+        if not resolved_topic and (
+            any(token in lowered for token in ("this", "it", "that", "article", "paper", "text"))
+            or self._is_bare_explain_request(lowered)
         ):
             resolved_topic = self._focused_topic()
 
@@ -557,6 +636,19 @@ Rules:
             return []
 
         return self._start_explanation_session(resolved_topic)
+
+    def _is_bare_explain_request(self, lowered_input: str) -> bool:
+        """Return True when the learner asks to explain the current focus without naming it."""
+        text = lowered_input.strip()
+        return text in {
+            "explain",
+            "explain it",
+            "explain this",
+            "first explain",
+            "start explaining",
+            "walk me through it",
+            "walk me through this",
+        }
 
     def _start_explanation_session(self, topic: str) -> List[str]:
         """Start a real explanation session using the existing explanation handler."""
@@ -729,6 +821,7 @@ Rules:
         if not ingest_result or ingest_result.get("status") != "saved":
             return
         topic = (ingest_result.get("topic") or "").strip()
+        self._clear_active_learning_modes()
         self._apply_topic_focus(
             topic,
             source_message,
@@ -847,6 +940,10 @@ Rules:
                 "After that I’ll explain it."
             ]
 
+        pending_question = self._answer_pending_topic_question(user_input)
+        if pending_question:
+            return [pending_question]
+
         before_artifacts = self.artifact_store.list_artifacts(self.user_id)
         before_ids = {artifact.artifact_id for artifact in before_artifacts}
         before_topics = set(self.data_service.get_available_topics(self.user_id))
@@ -866,6 +963,7 @@ Rules:
             self.state.metadata.pop("pending_ingest_followup", None)
             return rendered
 
+        self._clear_active_learning_modes()
         self._apply_topic_focus(
             saved_topic,
             source_message=user_input,
@@ -942,6 +1040,102 @@ Rules:
         if any(signal in lowered for signal in explain_signals):
             return "explain"
         return None
+
+    def _answer_pending_topic_question(self, user_input: str) -> str:
+        """Answer conversational questions while a save-location decision is pending."""
+        lowered = user_input.lower().strip()
+        question_signals = (
+            "what do you think",
+            "same topic",
+            "is it the same",
+            "does it belong",
+            "should i",
+            "where should",
+            "what would you",
+            "do you think",
+        )
+        if not any(signal in lowered for signal in question_signals):
+            return ""
+
+        pending = self.upload_handler.pending_uploads.get(self.user_id)
+        if not pending and hasattr(self.upload_handler, "_load_pending_state"):
+            pending = self.upload_handler._load_pending_state(self.user_id) or {}
+            if pending:
+                self.upload_handler.pending_uploads[self.user_id] = pending
+        if not pending:
+            return ""
+
+        result = pending.get("result", {}) or {}
+        suggested_topic = (pending.get("suggested_topic") or "").strip()
+        document_topic = (result.get("topic") or "").strip()
+        tags = result.get("tags", []) or []
+        existing_notes = self.data_service.get_topic_notes(self.user_id, suggested_topic) if suggested_topic else ""
+
+        recommendation = self._pending_topic_recommendation(
+            document_topic=document_topic,
+            suggested_topic=suggested_topic,
+            tags=tags,
+            existing_notes=existing_notes,
+        )
+        return (
+            "Sofico: "
+            + recommendation
+            + "\n\nSay `yes` to merge, `no` to create a new topic, or tell me a different folder name."
+        )
+
+    def _pending_topic_recommendation(
+        self,
+        document_topic: str,
+        suggested_topic: str,
+        tags: List[str],
+        existing_notes: str,
+    ) -> str:
+        """Give a concise recommendation about a pending upload topic match."""
+        tags_text = ", ".join(tags) if tags else "no extracted tags"
+        existing_preview = existing_notes[:2500] if existing_notes else "No existing notes preview available."
+        prompt = f"""
+You are Sofico deciding where to save newly processed study material.
+
+Existing folder suggested by the system: {suggested_topic}
+New document topic: {document_topic}
+New document tags: {tags_text}
+
+Existing notes preview from suggested folder:
+{existing_preview}
+
+Give a concise recommendation: should the learner merge this document into the suggested folder, or create a new topic?
+Be direct. Mention uncertainty if needed. Do not pretend you know more than these signals.
+Do not finalize the save; the learner still must choose.
+""".strip()
+        try:
+            response = self.session_response_service.client.messages.create(
+                model=self.session_response_service.model,
+                max_tokens=180,
+                messages=[{"role": "user", "content": prompt}],
+            )
+            text = "".join(
+                block.text for block in response.content if hasattr(block, "text") and block.text
+            ).strip()
+            if text:
+                return text
+        except Exception:
+            pass
+
+        if suggested_topic and document_topic and (
+            suggested_topic in document_topic
+            or document_topic in suggested_topic
+            or bool(set(suggested_topic.split("-")) & set(document_topic.split("-")))
+        ):
+            return (
+                f"My recommendation: merge it into *{suggested_topic}*. "
+                f"The new topic name *{document_topic}* overlaps enough that it looks like the same study area."
+            )
+        if suggested_topic:
+            return (
+                f"I am not fully sure from the saved metadata alone. "
+                f"The parser saw the new topic as *{document_topic or 'unknown'}* and the closest existing folder is *{suggested_topic}*."
+            )
+        return "I am not fully sure from the saved metadata alone. Creating a new topic is safer if you want separation."
 
     def shutdown(self):
         """Persist session state and ask the memory service to summarize the session."""

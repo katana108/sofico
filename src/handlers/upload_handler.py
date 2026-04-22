@@ -54,6 +54,34 @@ class UploadHandler:
             say("Okay, I won't save that upload. We can come back to it later.")
             return
 
+        if text in {"yes", "y", "yeah", "yep", "sure", "merge", "add it", "add there", "use suggested"}:
+            folder_topic = suggested
+            doc_name = result["topic"]
+            self._clear_pending_state(user_id)
+            self._finalize_save(user_id, result, folder_topic, doc_name, say)
+            return
+
+        if text in {"no", "n", "new", "new topic", "create new", "create a new topic", "use document topic"}:
+            folder_topic = result["topic"]
+            doc_name = folder_topic
+            self._clear_pending_state(user_id)
+            self._finalize_save(user_id, result, folder_topic, doc_name, say)
+            return
+
+        import re
+        custom_match = re.match(
+            r"^(?:new folder|new topic|create new folder|create new topic|save as|call it|name it)\s*[:\-\u2013\u2014]?\s*(.+)$",
+            message.strip(),
+            flags=re.IGNORECASE,
+        )
+        if custom_match:
+            folder_topic = re.sub(r"[^a-z0-9\-_]+", "-", custom_match.group(1).strip().lower()).strip("-")
+            if folder_topic:
+                doc_name = result["topic"]
+                self._clear_pending_state(user_id)
+                self._finalize_save(user_id, result, folder_topic, doc_name, say)
+                return
+
         # LLM parses the free-form reply to extract intent + folder name
         if self.response_service:
             parsed = self.response_service.parse_upload_topic_reply(
