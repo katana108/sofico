@@ -12,7 +12,9 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
 from handlers.explanation_handler import ExplanationHandler
+from handlers.study_handler import StudyHandler
 from handlers.upload_handler import UploadHandler
+from services.sm2_service import SM2Service
 from services.conversation_memory_service import ConversationMemoryService
 from services.local_file_service import LocalFileService
 from services.profile_service import ProfileService
@@ -49,6 +51,7 @@ class SessionController:
         onboarding_flow: Optional[SoficoOnboardingFlow] = None,
         upload_handler: Optional[UploadHandler] = None,
         explanation_handler: Optional[ExplanationHandler] = None,
+        study_handler: Optional[StudyHandler] = None,
         source: str = "cli",
         include_debug: bool = True,
     ):
@@ -84,6 +87,11 @@ class SessionController:
             data_service=self.data_service,
             session_response_service=self.session_response_service,
             profile_service=self.profile_service,
+        )
+        self.study_handler = study_handler or StudyHandler(
+            gitlab_service=self.data_service,
+            sm2_service=SM2Service(),
+            session_response_service=self.session_response_service,
         )
 
         self.state = self._load_conversation_state()
@@ -164,6 +172,9 @@ class SessionController:
         if self.upload_handler.has_pending(self.user_id):
             return self._handle_pending_ingest_confirmation(user_input)
 
+        if self.user_id in self.study_handler.active_sessions:
+            return self._handle_active_review(user_input)
+
         if self.explanation_handler.is_active(self.user_id):
             return self._handle_active_explanation(user_input)
 
@@ -196,6 +207,9 @@ class SessionController:
             followup = "explain" if self._infer_capture_intent(user_input) == "explain" else None
             return outputs + self._execute_ingest(user_input, requested_followup=followup)
 
+        if capability == "review":
+            return outputs + self._start_review_session(user_input)
+
         if capability in {"converse", "explain"}:
             if self._should_start_capture(user_input, capability):
                 return outputs + self._start_capture(intent="explain", source_request=user_input)
@@ -223,6 +237,39 @@ class SessionController:
             "Sofico: That capability exists in the registry, but this local harness does not execute it yet."
         )
         return outputs
+
+    def _handle_active_review(self, user_input: str) -> List[str]:
+        """Continue an existing quiz session using the proven StudyHandler."""
+        raw_outputs: List[str] = []
+        self.study_handler.handle(
+            {"user": self.user_id, "text": user_input},
+            self._collector(raw_outputs),
+        )
+        rendered = [f"Sofico: {message}" for message in raw_outputs]
+        for message in raw_outputs:
+            self.memory_service.add_message(self.user_id, "assistant", message)
+        if self.user_id not in self.study_handler.active_sessions:
+            self.memory_service.end_session(self.user_id)
+        return rendered
+
+    def _start_review_session(self, user_input: str) -> List[str]:
+        """Start a quiz, preferring the currently focused uploaded topic."""
+        topic = self._resolve_review_topic(user_input)
+        event_text = f"quiz me on {topic}" if topic else user_input
+
+        raw_outputs: List[str] = []
+        self.study_handler.handle(
+            {"user": self.user_id, "text": event_text},
+            self._collector(raw_outputs),
+        )
+        rendered = [f"Sofico: {message}" for message in raw_outputs]
+        for message in raw_outputs:
+            self.memory_service.add_message(self.user_id, "assistant", message)
+        if topic:
+            self._set_focus_topic(topic, source_message=user_input)
+        if self.user_id not in self.study_handler.active_sessions:
+            self.memory_service.end_session(self.user_id)
+        return rendered
 
     def _handle_active_explanation(self, user_input: str) -> List[str]:
         """Continue a real explanation session."""
@@ -476,6 +523,28 @@ Rules:
         """Return the topic currently held in focus, if any."""
         topic = (self.state.current_focus.topic or "").strip()
         return topic or None
+
+    def _resolve_review_topic(self, user_input: str) -> Optional[str]:
+        """Resolve which topic a quiz request should use."""
+        available_topics = self.data_service.get_available_topics(self.user_id)
+        resolved_topic = self._resolve_topic(user_input, available_topics)
+        if resolved_topic:
+            return resolved_topic
+
+        lowered = user_input.lower()
+        focus_signals = (
+            "quiz me",
+            "test me",
+            "review this",
+            "review it",
+            "practice this",
+            "practice it",
+        )
+        if any(signal in lowered for signal in focus_signals):
+            focused_topic = self._focused_topic()
+            if focused_topic:
+                return focused_topic
+        return None
 
     def _should_continue_from_focus(self, user_input: str) -> bool:
         """Treat natural follow-up questions as explanation on the focused topic."""

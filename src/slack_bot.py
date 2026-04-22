@@ -909,6 +909,7 @@ class SofiSlackBot:
             onboarding_flow=self.sofico_onboarding,
             upload_handler=self.upload_handler,
             explanation_handler=self.explanation_handler,
+            study_handler=self.study_handler,
             source="slack",
             include_debug=False,
         )
@@ -929,9 +930,6 @@ class SofiSlackBot:
         """Keep older handlers for capabilities not yet executed by SessionController."""
         lowered = text.lower().strip()
         legacy_signals = (
-            "quiz me",
-            "test me",
-            "review",
             "show progress",
             "my progress",
             "how am i doing",
