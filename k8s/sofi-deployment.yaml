@@ -57,6 +57,8 @@ spec:
           value: "main"
         - name: SOFI_USE_LOCAL_FILES
           value: "true"
+        - name: SOFICO_TURN_INTERPRETER_MODE
+          value: "active"
         - name: SOFI_DEFAULT_SESSION_SIZE
           value: "15"
         - name: SOFI_INTERLEAVING_ENABLED
