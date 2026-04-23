@@ -48,6 +48,8 @@ class ActiveWorkflowContext:
 
     onboarding_active: bool = False
     pending_upload: bool = False
+    curriculum_active: bool = False
+    curriculum_subject: str = ""
     explanation_active: bool = False
     explanation_topic: str = ""
     review_active: bool = False

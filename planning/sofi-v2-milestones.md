@@ -1,6 +1,6 @@
 # Sofico V2 Milestones
 
-Last updated: 2026-04-22
+Last updated: 2026-04-23
 
 This file is the checkpoint map for rebuilding Sofico around an OpenClaw-style agent architecture.
 
@@ -18,6 +18,18 @@ Rule for this project:
 - test it
 - record the result
 - only then move to the next milestone
+
+Canonical architecture reference:
+
+- see `planning/sofico-agent-loop-v1-spec.md`
+
+Current implementation order for the next slice:
+
+1. test ingest -> pending upload confirmation -> explanation handoff on real material
+2. test active explanation -> quiz switch and active quiz -> explanation switch
+3. separate `create_study_artifacts` from `ingest_material`
+4. add `research` executor
+5. decide whether `Milestone 6` starts next or whether one more hardening slice is needed
 
 Runtime storage rule:
 
@@ -143,9 +155,18 @@ Loop:
 - intake
 - context assembly
 - LLM turn interpretation
-- deterministic execution
+- executor dispatch
 - response composition
 - persistence
+- after-turn reflection hook
+
+Design rules:
+
+- `SessionController` is the runtime stage manager, not the business router
+- `SofiOrchestrator` owns dispatch
+- `TurnInterpreter` routes onboarding and pending-upload confirmation like normal capabilities
+- executors receive preloaded bootstrap/context rather than reading bootstrap files directly
+- the LLM may author content and structured proposals, but validated code commits writes
 
 Test gate:
 
@@ -153,16 +174,22 @@ Test gate:
 - active modes no longer own messages before interpretation
 - old deterministic router is fallback only
 - local CLI can run the loop without Slack
+- at least one executor returns structured reflection input
 
 Status:
 
-- pending
+- first live version implemented on 2026-04-23; needs real-material hardening tests
 
 ## Milestone 5 — Capability Executors
 
 Goal:
 
 - convert existing handlers into clean executors that the agent loop can call
+
+First required executors:
+
+- onboarding executor
+- upload confirmation executor
 
 Executors:
 
@@ -180,10 +207,11 @@ Test gate:
 - each executor has a simple input/output contract
 - executors return state deltas and user-facing messages
 - executors do not directly decide global routing
+- onboarding and pending upload are no longer permanent `SessionController` exceptions
 
 Status:
 
-- pending
+- core executor set implemented on 2026-04-23; `research` and a dedicated `create_study_artifacts` executor still pending
 
 ## Milestone 6 — Artifact Memory And Document Graph
 

@@ -911,6 +911,8 @@ class SofiSlackBot:
             upload_handler=self.upload_handler,
             explanation_handler=self.explanation_handler,
             study_handler=self.study_handler,
+            progress_handler=self.progress_handler,
+            curriculum_handler=self.curriculum_handler,
             source="slack",
             include_debug=False,
         )
@@ -928,19 +930,8 @@ class SofiSlackBot:
         return output
 
     def _should_use_legacy_handler(self, text: str) -> bool:
-        """Keep older handlers for capabilities not yet executed by SessionController."""
-        lowered = text.lower().strip()
-        legacy_signals = (
-            "show progress",
-            "my progress",
-            "how am i doing",
-            "study plan",
-            "curriculum",
-            "plan my study",
-            "plan two weeks",
-            "make me a plan",
-        )
-        return any(signal in lowered for signal in legacy_signals)
+        """The Sofico session controller now owns text-turn execution."""
+        return False
 
     def _clean_message(self, text):
         """Remove bot mention from message"""

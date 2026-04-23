@@ -1,11 +1,7 @@
-"""Primary control surface for Sofi's future routing layer.
-
-This first version is intentionally small. It does not replace the live Slack
-flow yet. Its job is to establish the contract and the responsibilities of the
-orchestrator before we wire existing capabilities through it.
-"""
+"""Primary control surface for Sofico's agent loop."""
 
 import os
+from dataclasses import asdict, replace
 from pathlib import Path
 from typing import Any, Dict, Optional
 
@@ -13,8 +9,19 @@ from .bootstrap_loader import BootstrapLoader
 from .capability_registry import CapabilityRegistry
 from .context_engine import ActiveWorkflowContext, SoficoContextEngine
 from .context_view import ContextViewBuilder
+from .executors.artifact_executor import ArtifactExecutor
+from .executors.base import ExecutionResult
+from .executors.conversation_executor import ConversationExecutor
+from .executors.ingest_executor import IngestExecutor
+from .executors.onboarding_executor import OnboardingExecutor
+from .executors.plan_executor import PlanExecutor
+from .executors.progress_executor import ProgressExecutor
+from .executors.recall_executor import RecallExecutor
+from .executors.review_executor import ReviewExecutor
+from .executors.upload_confirmation_executor import UploadConfirmationExecutor
 from .models import ConversationState, CurrentFocus, OrchestratorResult, TurnContext
-from .turn_interpreter import TurnInterpreter
+from .reflection_engine import ReflectionEngine
+from .turn_interpreter import TurnDecision, TurnInterpreter
 
 
 class SofiOrchestrator:
@@ -44,58 +51,32 @@ class SofiOrchestrator:
             data_service=self.data_service,
             memory_service=self.memory_service,
         )
+        self.reflection_engine = ReflectionEngine()
         self.turn_interpreter = TurnInterpreter(self.session_response_service)
         self.turn_interpreter_mode = os.getenv("SOFICO_TURN_INTERPRETER_MODE", "shadow").lower()
+        self.executors = self._build_executor_registry()
 
     def handle_turn(
         self,
         turn: TurnContext,
         conversation_state: Optional[ConversationState] = None,
     ) -> OrchestratorResult:
-        """Main orchestration entry point.
-
-        Current milestone behavior:
-        - returns a structured placeholder result
-        - echoes the state/focus contract the future router will rely on
-
-        Later milestones will add:
-        - intent resolution
-        - current focus resolution
-        - capability selection
-        - state updates
-        - final response composition
-        """
+        """Return the current decision metadata without executing the capability."""
         state = conversation_state or ConversationState()
         focus = state.current_focus if state.current_focus else CurrentFocus()
         bootstrap = self.bootstrap_loader.load_context(turn.user_id)
-        capability_name = self._select_capability(turn, bootstrap.student_model)
+        active_workflows = self._active_workflows_from_state(state)
+        decision_bundle = self._decide_turn(turn, state, bootstrap, active_workflows)
+        capability_name = decision_bundle["capability"]
         action = capability_name if capability_name != "converse" else None
+        context_packet = decision_bundle["context_packet"]
+        turn_decision = decision_bundle["turn_decision"]
         stored_messages = state.metadata.get("stored_messages", [])
         context_view = self.context_view_builder.build(
             stored_messages=stored_messages,
             current_focus=focus,
             artifact_summaries=state.metadata.get("artifact_summaries", []),
         )
-        active_workflows = self._active_workflows_from_state(state)
-        context_packet = self.context_engine.assemble(
-            turn,
-            state,
-            bootstrap=bootstrap,
-            active_workflows=active_workflows,
-        )
-        turn_decision = None
-        if self.turn_interpreter_mode in {"shadow", "active"}:
-            turn_decision = self.turn_interpreter.interpret(
-                context_packet,
-                fallback_capability=capability_name,
-            )
-            if (
-                self.turn_interpreter_mode == "active"
-                and turn_decision.source == "llm"
-                and turn_decision.confidence >= 0.6
-            ):
-                capability_name = turn_decision.capability
-                action = capability_name if capability_name != "converse" else None
 
         return OrchestratorResult(
             reply="",
@@ -118,7 +99,7 @@ class SofiOrchestrator:
                 "teaching_fields": sorted(bootstrap.teaching_defaults.keys()),
                 "capability_names": sorted(self.capability_registry.summarize().keys()),
                 "selected_capability": capability_name,
-                "deterministic_capability": self._select_capability(turn, bootstrap.student_model),
+                "deterministic_capability": decision_bundle["fallback_capability"],
                 "turn_interpreter_mode": self.turn_interpreter_mode,
                 "turn_decision": self.turn_interpreter.to_dict(turn_decision) if turn_decision else {},
                 "context_view_message_count": len(context_view.recent_messages),
@@ -135,6 +116,57 @@ class SofiOrchestrator:
                 "student_model_path": str(self.bootstrap_loader.student_model_store.get_path(turn.user_id)),
             },
         )
+
+    def run_turn(
+        self,
+        turn: TurnContext,
+        conversation_state: Optional[ConversationState],
+        executor_context: Any,
+    ) -> ExecutionResult:
+        """Interpret, dispatch, and reflect for one learner turn."""
+        state = conversation_state or ConversationState()
+        bootstrap = getattr(executor_context, "bootstrap", None) or self.bootstrap_loader.load_context(turn.user_id)
+        if getattr(executor_context, "bootstrap", None) is None:
+            executor_context.bootstrap = bootstrap
+
+        active_workflows = self._active_workflows_from_state(state)
+        decision_bundle = self._decide_turn(turn, state, bootstrap, active_workflows)
+        effective_capability = self._effective_capability(
+            decision_bundle["turn_decision"],
+            active_workflows,
+            bootstrap.student_model,
+        )
+        executor = self.executors.get(effective_capability)
+        if not executor:
+            return ExecutionResult(
+                capability=effective_capability,
+                messages=[f"Capability `{effective_capability}` is registered but not executable in this runtime yet."],
+                messages_recorded=False,
+                metadata={
+                    "selected_capability": effective_capability,
+                    "turn_decision": self.turn_interpreter.to_dict(decision_bundle["turn_decision"]),
+                },
+            )
+
+        executor_context.active_workflows = asdict(active_workflows)
+        routed_decision = replace(decision_bundle["turn_decision"], capability=effective_capability)
+        result = executor.execute(executor_context, routed_decision)
+
+        applied_updates = self._apply_reflection(
+            turn.user_id,
+            bootstrap.student_model,
+            result.reflection_input,
+        )
+        result.metadata.update(
+            {
+                "selected_capability": effective_capability,
+                "fallback_capability": decision_bundle["fallback_capability"],
+                "turn_decision": self.turn_interpreter.to_dict(routed_decision),
+                "active_workflows": asdict(active_workflows),
+                "reflection_updates_applied": len(applied_updates),
+            }
+        )
+        return result
 
     def _active_workflows_from_state(self, state: ConversationState) -> ActiveWorkflowContext:
         """Read active workflow state supplied by the controller/transport layer."""
@@ -220,6 +252,119 @@ class SofiOrchestrator:
         if self._matches_any(text, ["explain", "teach me", "walk me through", "i don't understand", "help me understand"]):
             return "explain"
         return "converse"
+
+    def _decide_turn(
+        self,
+        turn: TurnContext,
+        state: ConversationState,
+        bootstrap: Any,
+        active_workflows: ActiveWorkflowContext,
+    ) -> Dict[str, Any]:
+        """Build the packet and select the first capability for this turn."""
+        fallback_capability = self._select_capability(turn, bootstrap.student_model)
+        capability_name = fallback_capability
+        context_packet = self.context_engine.assemble(
+            turn,
+            state,
+            bootstrap=bootstrap,
+            active_workflows=active_workflows,
+        )
+        turn_decision = None
+        if self.turn_interpreter_mode in {"shadow", "active"}:
+            turn_decision = self.turn_interpreter.interpret(
+                context_packet,
+                fallback_capability=fallback_capability,
+            )
+            if (
+                self.turn_interpreter_mode == "active"
+                and turn_decision.source == "llm"
+                and turn_decision.confidence >= 0.6
+            ):
+                capability_name = turn_decision.capability
+
+        if turn_decision is None:
+            turn_decision = TurnDecision(
+                capability=fallback_capability,
+                intent="fallback_no_interpreter",
+                target={},
+                continue_active_mode=True,
+                needs_clarification=False,
+                clarification_question="",
+                confidence=0.0,
+                debug_note="LLM interpreter disabled or not used for this turn.",
+                source="fallback",
+                error="Turn interpreter did not run.",
+            )
+
+        return {
+            "fallback_capability": fallback_capability,
+            "capability": capability_name,
+            "turn_decision": turn_decision,
+            "context_packet": context_packet,
+        }
+
+    def _effective_capability(
+        self,
+        decision: Any,
+        active_workflows: ActiveWorkflowContext,
+        student_model: Any,
+    ) -> str:
+        """Resolve workflow-first routing before executor dispatch."""
+        requested = str(getattr(decision, "capability", "converse") or "converse")
+        if active_workflows.pending_upload:
+            return "upload_confirmation"
+        if active_workflows.onboarding_active or self._needs_onboarding(student_model):
+            return "onboard_user"
+        if active_workflows.curriculum_active and decision.continue_active_mode and requested in {"plan_study", "converse"}:
+            return "plan_study"
+        if active_workflows.review_active and requested in {"show_artifacts", "recall_context", "ingest_material", "plan_study", "show_progress", "explain"}:
+            return requested
+        if active_workflows.review_active and decision.continue_active_mode and requested in {"review", "converse"}:
+            return "review"
+        if active_workflows.explanation_active and requested in {"review", "show_artifacts", "recall_context", "ingest_material", "plan_study", "show_progress"}:
+            return requested
+        if active_workflows.explanation_active and decision.continue_active_mode and requested in {"explain", "converse"}:
+            return "explain"
+        if str(getattr(decision, "intent", "")) == "answer_from_saved_document":
+            return "explain"
+        return requested
+
+    def _build_executor_registry(self) -> Dict[str, Any]:
+        """Return the executor instances used by the live agent loop."""
+        conversation = ConversationExecutor()
+        return {
+            "onboard_user": OnboardingExecutor(),
+            "upload_confirmation": UploadConfirmationExecutor(),
+            "ingest_material": IngestExecutor(),
+            "create_study_artifacts": IngestExecutor(),
+            "converse": conversation,
+            "explain": conversation,
+            "review": ReviewExecutor(),
+            "show_artifacts": ArtifactExecutor(),
+            "recall_context": RecallExecutor(),
+            "plan_study": PlanExecutor(),
+            "show_progress": ProgressExecutor(),
+        }
+
+    def _apply_reflection(
+        self,
+        user_id: str,
+        student_model: Any,
+        reflection_input: Any,
+    ) -> list[Any]:
+        """Apply reflection-driven student-model updates after meaningful turns."""
+        if not reflection_input:
+            return []
+        updates = self.reflection_engine.reflect(student_model, reflection_input)
+        if not updates:
+            return []
+        updated_model = self.bootstrap_loader.student_model_store.apply_updates(
+            user_id,
+            updates,
+            model=student_model,
+        )
+        self.bootstrap_loader.student_model_store.save(user_id, updated_model)
+        return updates
 
     def _needs_onboarding(self, student_model: Any) -> bool:
         """Return True when the learner model lacks the minimum live-slice setup."""

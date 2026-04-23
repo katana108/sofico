@@ -5,6 +5,7 @@ Manages quiz sessions with spaced repetition and interleaving
 
 import json
 import logging
+import copy
 from datetime import date
 from pathlib import Path
 from typing import List, Dict, Any, Optional
@@ -23,6 +24,7 @@ class StudyHandler:
         self.response_service = session_response_service
         self.active_sessions = {}  # user_id -> session state
         self.last_completed_topic = {}  # user_id -> topic_slug of most recently completed session
+        self.last_completed_sessions = {}  # user_id -> completed session snapshot
         self.personality = self._load_personality()
 
     def _load_personality(self) -> Dict[str, Any]:
@@ -239,6 +241,11 @@ class StudyHandler:
         session.pop("pending_question", None)
         session.pop("pending_answer", None)
         del self.active_sessions[user]
+
+    def take_last_completed_session(self, user: str) -> Optional[Dict[str, Any]]:
+        """Return and clear the most recent completed study session snapshot."""
+        session = self.last_completed_sessions.pop(user, None)
+        return copy.deepcopy(session) if session else None
 
     def _ask_next_question(self, user: str, say):
         """Ask the next question in the session"""
@@ -518,6 +525,7 @@ class StudyHandler:
         topics_in_session = list(set(q["topic"] for q in session.get("questions", [])))
         if len(topics_in_session) == 1:
             self.last_completed_topic[user] = topics_in_session[0]
+        self.last_completed_sessions[user] = copy.deepcopy(session)
         del self.active_sessions[user]
 
     def _generate_study_guide(self, user: str, session: dict, weak_answers: list, say):

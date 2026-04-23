@@ -7,6 +7,7 @@ Sofi has the full content and follows the learner's lead — no chunks, no navig
 import json
 import logging
 import re
+import copy
 from datetime import date
 from typing import Dict, Any, Optional
 
@@ -34,6 +35,7 @@ class ExplanationHandler:
         self.client = session_response_service.client
         self.model = session_response_service.model
         self.active_explanations: Dict[str, Dict[str, Any]] = {}
+        self.last_completed_explanations: Dict[str, Dict[str, Any]] = {}
 
     def is_active(self, user_id: str) -> bool:
         return user_id in self.active_explanations
@@ -41,6 +43,11 @@ class ExplanationHandler:
     def cancel(self, user_id: str):
         """Drop an explanation session without saving notes."""
         self.active_explanations.pop(user_id, None)
+
+    def take_last_completed_explanation(self, user_id: str) -> Optional[Dict[str, Any]]:
+        """Return and clear the most recent completed explanation snapshot."""
+        session = self.last_completed_explanations.pop(user_id, None)
+        return copy.deepcopy(session) if session else None
 
     def start(
         self,
@@ -114,12 +121,14 @@ class ExplanationHandler:
 
         if action == "end":
             topic = session["topic"]
+            self.last_completed_explanations[user_id] = copy.deepcopy(session)
             self._save_notes(user_id, say, include_quiz_prompt=not session.get("from_curriculum", False))
             del self.active_explanations[user_id]
             return {"action": "end", "topic": topic}
 
         if action in ("quiz", "customize"):
             topic = session["topic"]
+            self.last_completed_explanations[user_id] = copy.deepcopy(session)
             del self.active_explanations[user_id]
             return {"action": action, "topic": topic}
 

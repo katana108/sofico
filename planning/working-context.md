@@ -630,6 +630,68 @@ Example scenarios:
 - Smoke tests run: `look into ward paper and see what he says about my question` answered from the Ward document, not a catalog; `can you explain how exactly electromagnetic field gives rise to valanced experience?` answered from the Ward document and excluded Lerchner from the prompt.
 - Design rule: the LLM interpreter is not enough by itself. Every interpreted intent needs a real executor that loads the right files and performs the requested action.
 
+## 2026-04-23 Canonical Agent Loop V1 Agreement
+
+- Created canonical architecture spec: `planning/sofico-agent-loop-v1-spec.md`.
+- Agreed target split:
+  - `SessionController` = runtime stage manager
+  - `SofiOrchestrator` = main dispatcher
+  - `TurnInterpreter` = LLM intent router
+  - capability executors = validated read/write owners
+- Agreed that onboarding and pending upload confirmation should not remain permanent special-case routing in `SessionController`; both should become capability executors in the same loop.
+- Agreed that teacher bootstrap should be loaded once per turn and passed into executors via preloaded context, not read from disk inside each executor.
+- Agreed write boundary:
+  - the LLM may author explanations, notes, cards, structured memory observations, and artifact-update proposals
+  - validated code performs the actual persistence
+- Agreed near-term implementation order:
+  1. executor contract
+  2. after-turn reflection wiring for review/explain/ingest
+  3. `OnboardingExecutor`
+ 4. move dispatch into `SofiOrchestrator` and thin `SessionController`
+ 5. `UploadConfirmationExecutor`
+
+## 2026-04-23 Agent Loop V1 Runtime Wiring
+
+- Implemented the executor-based turn loop in the live runtime.
+- `SessionController` now acts as a thin runtime shell:
+  - capture-buffer handling
+  - timeout + message persistence
+  - preloading bootstrap once per turn
+  - building executor context
+  - rendering executor output back to CLI/Slack
+- `SofiOrchestrator` now owns real dispatch through executors, not just capability prediction.
+- Added/used executors for:
+  - onboarding
+  - upload confirmation
+  - ingest
+  - explain/converse
+  - review
+  - artifact listing
+  - recall context
+  - progress
+  - study planning
+- Added after-turn reflection application inside the orchestrator. Reflection now writes student-model updates after meaningful ingest, explanation, and review completions.
+- Added completed-session snapshots to `StudyHandler` and `ExplanationHandler` so reflection can use structured session data instead of scraping chat text.
+- Added curriculum workflow state into the context packet, so the interpreter/runtime can see when a study-plan flow is active.
+- Slack text handling now routes through the Sofico session controller for progress and study-plan turns as well; the old text-turn legacy bypass is disabled.
+
+Smoke test:
+
+- isolated temp-learner smoke run in `/tmp/sofico-smoke`
+- verified one path through:
+  - onboarding
+  - `show progress`
+  - `plan my study for python`
+- result: all three executed through the new loop and returned the expected capability labels and learner-facing responses
+
+Remaining risks / next checks:
+
+- real-material test for ingest -> pending upload confirmation -> explanation handoff
+- real-material test for explanation -> quiz switch while an explanation is active
+- real-material test for quiz -> explanation escape when the learner switches away from an active review
+- `research` still has no executor; currently it will surface as registered-but-not-executable if selected
+- `create_study_artifacts` is currently aliased to the ingest executor and should later become its own explicit artifact-regeneration executor
+
 ## Update Template
 
 When updating this file in future sessions, add:

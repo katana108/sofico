@@ -11,7 +11,9 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
+from handlers.curriculum_handler import CurriculumHandler
 from handlers.explanation_handler import ExplanationHandler
+from handlers.progress_handler import ProgressHandler
 from handlers.study_handler import StudyHandler
 from handlers.upload_handler import UploadHandler
 from services.sm2_service import SM2Service
@@ -21,6 +23,8 @@ from services.profile_service import ProfileService
 from services.session_response_service import SessionResponseService
 
 from .artifact_store import ArtifactStore
+from .bootstrap_loader import OrchestratorBootstrapContext
+from .executors.base import ControllerHooks, ExecutorContext
 from .models import ConversationState, CurrentFocus, FocusKind, TurnContext
 from .onboarding_flow import SoficoOnboardingFlow
 from .orchestrator import SofiOrchestrator
@@ -52,6 +56,8 @@ class SessionController:
         upload_handler: Optional[UploadHandler] = None,
         explanation_handler: Optional[ExplanationHandler] = None,
         study_handler: Optional[StudyHandler] = None,
+        progress_handler: Optional[ProgressHandler] = None,
+        curriculum_handler: Optional[CurriculumHandler] = None,
         source: str = "cli",
         include_debug: bool = True,
     ):
@@ -93,6 +99,15 @@ class SessionController:
             gitlab_service=self.data_service,
             sm2_service=SM2Service(),
             session_response_service=self.session_response_service,
+        )
+        self.progress_handler = progress_handler or ProgressHandler(
+            gitlab_service=self.data_service,
+        )
+        self.curriculum_handler = curriculum_handler or CurriculumHandler(
+            data_service=self.data_service,
+            session_response_service=self.session_response_service,
+            profile_service=self.profile_service,
+            artifact_store=self.artifact_store,
         )
 
         self.state = self._load_conversation_state()
@@ -157,19 +172,6 @@ class SessionController:
         self.memory_service.check_timeout(self.user_id)
         self.memory_service.add_message(self.user_id, "user", user_input)
 
-        student_model = self.orchestrator.bootstrap_loader.load_student_model(self.user_id)
-        needs_onboarding = self.onboarding_flow.needs_onboarding(student_model)
-        if not needs_onboarding:
-            self.onboarding_flow.clear(self.user_id)
-
-        if self.onboarding_flow.is_active(self.user_id):
-            result = self.onboarding_flow.handle(self.user_id, user_input)
-            self.memory_service.add_message(self.user_id, "assistant", result["reply"])
-            outputs = [f"Sofico: {result['reply']}"]
-            if result.get("completed"):
-                outputs.append("--- Onboarding done. Student model saved. ---")
-            return outputs
-
         turn = TurnContext(
             user_id=self.user_id,
             message=user_input,
@@ -178,92 +180,122 @@ class SessionController:
         )
         self.state.metadata["stored_messages"] = self.memory_service.get_history(self.user_id)
         self.state.metadata["active_workflows"] = self._active_workflow_context()
-        result = self.orchestrator.handle_turn(turn, self.state)
-        capability = (result.params or {}).get("capability", "converse")
+        bootstrap = self.orchestrator.bootstrap_loader.load_context(self.user_id)
+        if not self.onboarding_flow.needs_onboarding(bootstrap.student_model):
+            self.onboarding_flow.clear(self.user_id)
 
-        outputs = [f"[capability] {capability}"] if self.include_debug else []
+        executor_context = self._build_executor_context(turn, bootstrap)
+        execution = self.orchestrator.run_turn(turn, self.state, executor_context)
 
-        if self.upload_handler.has_pending(self.user_id):
-            return outputs + self._handle_pending_ingest_confirmation(user_input)
+        if not execution.messages_recorded:
+            for message in execution.messages:
+                clean = self._strip_transport_prefix(message)
+                if clean:
+                    self.memory_service.add_message(self.user_id, "assistant", clean)
 
-        document_answer = self._try_answer_from_matching_document(user_input, capability, result)
-        if document_answer:
-            return outputs + document_answer
+        self.state.metadata["stored_messages"] = self.memory_service.get_history(self.user_id)
+        self.state.metadata["active_workflows"] = self._active_workflow_context()
+        self._persist_conversation_state()
 
-        if capability == "converse" and self._should_show_artifact_context(user_input):
-            return outputs + self._show_artifacts(user_input)
-
-        if self.user_id in self.study_handler.active_sessions:
-            if capability in {"show_artifacts", "recall_context", "ingest_material"}:
-                self.study_handler.cancel_session(self.user_id)
-            elif capability == "review" and self._is_review_restart_request(user_input):
-                self.study_handler.cancel_session(self.user_id)
-                return outputs + self._start_review_session(user_input)
-            elif not self._should_escape_active_review(user_input):
-                return outputs + self._handle_active_review(user_input)
-
-        if self.explanation_handler.is_active(self.user_id):
-            if capability == "review":
-                self.explanation_handler.cancel(self.user_id)
-                return outputs + self._start_review_session(user_input)
-            if capability in {"show_artifacts", "recall_context", "ingest_material"}:
-                self.explanation_handler.cancel(self.user_id)
-            elif not self._should_escape_active_explanation(user_input):
-                return outputs + self._handle_active_explanation(user_input)
-
-        if capability == "onboard_user":
-            reply = self.onboarding_flow.start(self.user_id)
-            self.memory_service.add_message(self.user_id, "assistant", reply)
-            outputs.append(f"Sofico: {reply}")
-            return outputs
-
-        if capability == "ingest_material":
-            if self._should_auto_capture(user_input, capability):
-                inferred_intent = self._infer_capture_intent(user_input)
-                return outputs + self._start_capture(
-                    intent=inferred_intent,
-                    source_request=user_input,
-                    initial_lines=[user_input],
-                )
-            followup = "explain" if self._infer_capture_intent(user_input) == "explain" else None
-            return outputs + self._execute_ingest(user_input, requested_followup=followup)
-
-        if capability == "review":
-            return outputs + self._start_review_session(user_input)
-
-        if capability == "show_artifacts":
-            return outputs + self._show_artifacts(user_input)
-
-        if capability == "recall_context":
-            return outputs + [self._recall_recent_context()]
-
-        if capability in {"converse", "explain"}:
-            if self._should_start_capture(user_input, capability):
-                return outputs + self._start_capture(intent="explain", source_request=user_input)
-            if self._should_auto_capture(user_input, capability):
-                inferred_intent = "explain" if capability == "explain" else "ingest_material"
-                return outputs + self._start_capture(
-                    intent=inferred_intent,
-                    source_request=user_input,
-                    initial_lines=[user_input],
-                )
-            if capability == "explain":
-                explanation_outputs = self._try_start_explanation(user_input)
-                if explanation_outputs:
-                    return outputs + explanation_outputs
-            if capability == "converse" and self._should_continue_from_focus(user_input):
-                explanation_outputs = self._try_start_explanation(user_input)
-                if explanation_outputs:
-                    return outputs + explanation_outputs
-            self._refresh_focus_from_message(user_input)
-            reply = self._compose_teacher_reply(user_input, capability)
-            outputs.append(f"Sofico: {reply}")
-            return outputs
-
-        outputs.append(
-            "Sofico: That capability exists in the registry, but this local harness does not execute it yet."
-        )
+        outputs = [f"[capability] {execution.capability}"] if self.include_debug else []
+        outputs.extend(self._render_executor_messages(execution.messages))
+        outputs.extend(execution.extra_outputs)
         return outputs
+
+    def _build_executor_context(
+        self,
+        turn: TurnContext,
+        bootstrap: OrchestratorBootstrapContext,
+    ) -> ExecutorContext:
+        """Assemble the per-turn executor context for the agent loop."""
+        return ExecutorContext(
+            turn=turn,
+            state=self.state,
+            bootstrap=bootstrap,
+            active_workflows=self._active_workflow_context(),
+            data_service=self.data_service,
+            memory_service=self.memory_service,
+            session_response_service=self.session_response_service,
+            artifact_store=self.artifact_store,
+            onboarding_flow=self.onboarding_flow,
+            upload_handler=self.upload_handler,
+            explanation_handler=self.explanation_handler,
+            study_handler=self.study_handler,
+            progress_handler=self.progress_handler,
+            curriculum_handler=self.curriculum_handler,
+            hooks=self._build_controller_hooks(),
+        )
+
+    def _build_controller_hooks(self) -> ControllerHooks:
+        """Expose controller helpers without leaking transport formatting."""
+        return ControllerHooks(
+            start_capture=lambda intent, source_request, initial_lines=None: self._strip_transport_prefixes(
+                self._start_capture(intent, source_request, initial_lines)
+            ),
+            execute_ingest=lambda user_input, requested_followup=None: self._strip_transport_prefixes(
+                self._execute_ingest(user_input, requested_followup=requested_followup)
+            ),
+            handle_pending_ingest_confirmation=lambda user_input: self._strip_transport_prefixes(
+                self._handle_pending_ingest_confirmation(user_input)
+            ),
+            is_review_restart_request=self._is_review_restart_request,
+            should_escape_active_review=self._should_escape_active_review,
+            handle_active_review=lambda user_input: self._strip_transport_prefixes(
+                self._handle_active_review(user_input)
+            ),
+            start_review_session=lambda user_input: self._strip_transport_prefixes(
+                self._start_review_session(user_input)
+            ),
+            should_escape_active_explanation=self._should_escape_active_explanation,
+            handle_active_explanation=lambda user_input: self._strip_transport_prefixes(
+                self._handle_active_explanation(user_input)
+            ),
+            should_start_capture=self._should_start_capture,
+            should_auto_capture=self._should_auto_capture,
+            infer_capture_intent=self._infer_capture_intent,
+            try_start_explanation=lambda user_input: self._strip_transport_prefixes(
+                self._try_start_explanation(user_input)
+            ),
+            should_continue_from_focus=self._should_continue_from_focus,
+            compose_teacher_reply=self._compose_teacher_reply,
+            show_artifacts=lambda user_input: self._strip_transport_prefixes(
+                self._show_artifacts(user_input)
+            ),
+            recall_recent_context=lambda: self._strip_transport_prefix(
+                self._recall_recent_context()
+            ),
+            try_answer_from_matching_document=lambda user_input, capability, result, bootstrap: self._strip_transport_prefixes(
+                self._try_answer_from_matching_document(
+                    user_input,
+                    capability,
+                    result,
+                    bootstrap=bootstrap,
+                )
+            ),
+            refresh_focus_from_message=self._refresh_focus_from_message,
+        )
+
+    def _render_executor_messages(self, messages: List[str]) -> List[str]:
+        """Render raw executor messages into transport-ready output lines."""
+        return [self._render_assistant_message(message) for message in messages if message]
+
+    def _render_assistant_message(self, message: str) -> str:
+        """Apply the local harness label only when needed."""
+        if not message:
+            return ""
+        if message.startswith("Sofico: ") or message.startswith("---"):
+            return message
+        return f"Sofico: {message}"
+
+    def _strip_transport_prefixes(self, messages: List[str]) -> List[str]:
+        """Remove local harness prefixes from helper outputs."""
+        return [self._strip_transport_prefix(message) for message in messages if message]
+
+    def _strip_transport_prefix(self, message: str) -> str:
+        """Normalize one helper output into raw assistant text."""
+        if not message:
+            return ""
+        return message[len("Sofico: "):] if message.startswith("Sofico: ") else message
 
     def _is_review_restart_request(self, user_input: str) -> bool:
         """Return True when the learner asks for a new review session, not an answer."""
@@ -282,6 +314,8 @@ class SessionController:
 
     def _active_workflow_context(self) -> Dict[str, Any]:
         """Expose controller-owned workflow state to the context engine."""
+        curriculum_active = self.curriculum_handler.is_active(self.user_id)
+        curriculum = self.curriculum_handler.active_curricula.get(self.user_id, {})
         explanation = self.explanation_handler.active_explanations.get(self.user_id, {})
         review = self.study_handler.active_sessions.get(self.user_id, {})
         review_questions = review.get("questions", []) if isinstance(review, dict) else []
@@ -293,6 +327,8 @@ class SessionController:
         return {
             "onboarding_active": self.onboarding_flow.is_active(self.user_id),
             "pending_upload": self.upload_handler.has_pending(self.user_id),
+            "curriculum_active": curriculum_active,
+            "curriculum_subject": curriculum.get("subject", ""),
             "explanation_active": self.explanation_handler.is_active(self.user_id),
             "explanation_topic": explanation.get("topic", ""),
             "review_active": self.user_id in self.study_handler.active_sessions,
@@ -486,14 +522,18 @@ class SessionController:
         self,
         user_input: str,
         capability: str,
-        result: Any,
+        result: Any = None,
+        bootstrap: Optional[OrchestratorBootstrapContext] = None,
     ) -> List[str]:
         """Answer a content question from a specifically matched saved document."""
         if not self._should_answer_from_document(user_input, capability):
             return []
 
         query_text = user_input
-        turn_decision = (getattr(result, "metadata", {}) or {}).get("turn_decision", {}) or {}
+        if isinstance(result, dict):
+            turn_decision = result
+        else:
+            turn_decision = (getattr(result, "metadata", {}) or {}).get("turn_decision", {}) or {}
         target = turn_decision.get("target", {}) if isinstance(turn_decision, dict) else {}
         if isinstance(target, dict):
             target_hint = " ".join(str(value or "") for value in target.values())
@@ -509,7 +549,7 @@ class SessionController:
 
         self._clear_active_learning_modes()
         self._set_focus_artifact(artifact, user_input)
-        reply = self._compose_document_answer(user_input, artifact, notes)
+        reply = self._compose_document_answer(user_input, artifact, notes, bootstrap=bootstrap)
         self.memory_service.add_message(self.user_id, "assistant", reply)
         return [f"Sofico: {reply}"]
 
@@ -646,9 +686,15 @@ class SessionController:
             topic=topic,
         )
 
-    def _compose_document_answer(self, user_input: str, artifact: Any, notes: str) -> str:
+    def _compose_document_answer(
+        self,
+        user_input: str,
+        artifact: Any,
+        notes: str,
+        bootstrap: Optional[OrchestratorBootstrapContext] = None,
+    ) -> str:
         """Generate a natural answer grounded in one saved document."""
-        bootstrap = self.orchestrator.bootstrap_loader.load_context(self.user_id)
+        bootstrap = bootstrap or self.orchestrator.bootstrap_loader.load_context(self.user_id)
         history = self.memory_service.get_history(self.user_id)[-8:]
         student = bootstrap.student_model
         title = self._artifact_title(artifact)
@@ -746,10 +792,12 @@ If the learner misspells a technical term, infer the likely intended term.
         """Run pasted-text ingestion through the existing upload pipeline."""
         content = self._extract_ingest_content(user_input)
         if len(content.strip()) < 80:
-            return [
+            message = (
                 "Sofico: I need more text to turn that into notes and study questions. "
                 "Paste a larger block, or use /paste and finish with a line containing only END."
-            ]
+            )
+            self.memory_service.add_message(self.user_id, "assistant", self._strip_transport_prefix(message))
+            return [message]
 
         outputs = self._ingest_text(content)
         ingest_result = self.state.metadata.get("last_ingest_result")
@@ -770,9 +818,14 @@ If the learner misspells a technical term, infer the likely intended term.
             self.memory_service.add_message(self.user_id, "assistant", message)
         return [f"Sofico: {message}" for message in raw_outputs]
 
-    def _compose_teacher_reply(self, user_input: str, capability: str) -> str:
+    def _compose_teacher_reply(
+        self,
+        user_input: str,
+        capability: str,
+        bootstrap: Optional[OrchestratorBootstrapContext] = None,
+    ) -> str:
         """Generate a local Sofico reply using the teacher and learner context."""
-        bootstrap = self.orchestrator.bootstrap_loader.load_context(self.user_id)
+        bootstrap = bootstrap or self.orchestrator.bootstrap_loader.load_context(self.user_id)
         history = self.memory_service.get_history(self.user_id)[-10:]
         available_topics = self.data_service.get_available_topics(self.user_id)
         matched_topic = self._resolve_topic(user_input, available_topics)
@@ -1581,14 +1634,17 @@ Rules:
         if pending_followup:
             self.state.metadata["pending_ingest_followup"] = pending_followup
             self._persist_conversation_state()
-            return [
+            message = (
                 "Sofico: I still need to save this document first. "
                 "Say yes to merge, no to create a new topic, or tell me the folder name. "
                 "After that I’ll explain it."
-            ]
+            )
+            self.memory_service.add_message(self.user_id, "assistant", self._strip_transport_prefix(message))
+            return [message]
 
         pending_question = self._answer_pending_topic_question(user_input)
         if pending_question:
+            self.memory_service.add_message(self.user_id, "assistant", self._strip_transport_prefix(pending_question))
             return [pending_question]
 
         before_artifacts = self.artifact_store.list_artifacts(self.user_id)
