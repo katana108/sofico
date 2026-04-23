@@ -611,6 +611,17 @@ average_score: {avg_score:.2f}
             if not path.name.startswith("_")
         )
 
+    def get_study_document_notes(self, user_id: str, topic: str, doc_name: str) -> str:
+        """Load notes from one exact study document."""
+        filename = doc_name if doc_name.endswith(".md") else f"{doc_name}.md"
+        path = self.base_path / self._user_folder(user_id) / "topics" / topic / filename
+        if not path.exists():
+            return ""
+        try:
+            return self._extract_notes_section(path.read_text(encoding="utf-8"))
+        except Exception:
+            return ""
+
     def get_topic_index(self, user_id: str, topic: str) -> dict:
         """Load _index.yaml for a topic, or return empty structure."""
         index_path = self.base_path / self._user_folder(user_id) / "topics" / topic / "_index.yaml"
@@ -649,17 +660,22 @@ average_score: {avg_score:.2f}
                 continue
             try:
                 content = md_file.read_text(encoding="utf-8")
-                notes = content.split("## Anki Questions")[0].strip() if "## Anki Questions" in content else content.strip()
-                if notes.startswith("---"):
-                    frontmatter_parts = notes.split("---", 2)
-                    if len(frontmatter_parts) >= 3:
-                        notes = frontmatter_parts[2].strip()
+                notes = self._extract_notes_section(content)
                 if notes:
                     parts.append(f"### {md_file.stem}\n{notes}")
             except Exception:
                 continue
 
         return "\n\n".join(parts)
+
+    def _extract_notes_section(self, content: str) -> str:
+        """Return study notes without frontmatter or Anki questions."""
+        notes = content.split("## Anki Questions")[0].strip() if "## Anki Questions" in content else content.strip()
+        if notes.startswith("---"):
+            frontmatter_parts = notes.split("---", 2)
+            if len(frontmatter_parts) >= 3:
+                notes = frontmatter_parts[2].strip()
+        return notes
 
     def search_topics_by_keyword(self, user_id: str, query: str) -> str:
         """

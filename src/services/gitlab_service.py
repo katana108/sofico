@@ -391,6 +391,18 @@ average_score: {avg_score:.2f}
         except Exception:
             return []
 
+    def get_study_document_notes(self, user_id: str, topic: str, doc_name: str) -> str:
+        """Load notes from one exact study document."""
+        try:
+            project = self.gl.projects.get(self.base_project)
+            learner_path = f"{self.learners_path}/{self._user_folder(user_id)}"
+            filename = doc_name if doc_name.endswith(".md") else f"{doc_name}.md"
+            path = f"{learner_path}/topics/{topic}/{filename}"
+            content = self._read_file(project, path)
+            return self._extract_notes_section(content)
+        except Exception:
+            return ""
+
     def get_topic_index(self, user_id: str, topic: str) -> dict:
         """Load _index.yaml for a topic, or return empty structure."""
         try:
@@ -438,14 +450,7 @@ average_score: {avg_score:.2f}
                     continue
                 try:
                     content = self._read_file(project, f"{topic_path}/{filename}")
-                    notes = (
-                        content.split("## Anki Questions")[0].strip()
-                        if "## Anki Questions" in content else content.strip()
-                    )
-                    if notes.startswith("---"):
-                        parts_split = notes.split("---", 2)
-                        if len(parts_split) >= 3:
-                            notes = parts_split[2].strip()
+                    notes = self._extract_notes_section(content)
                     stem = filename.replace(".md", "")
                     if notes:
                         parts.append(f"### {stem}\n{notes}")
@@ -456,6 +461,18 @@ average_score: {avg_score:.2f}
         except Exception as e:
             logger.warning(f"Could not load topic notes for {user_id}/{topic}: {e}")
             return ""
+
+    def _extract_notes_section(self, content: str) -> str:
+        """Return study notes without frontmatter or Anki questions."""
+        notes = (
+            content.split("## Anki Questions")[0].strip()
+            if "## Anki Questions" in content else content.strip()
+        )
+        if notes.startswith("---"):
+            parts_split = notes.split("---", 2)
+            if len(parts_split) >= 3:
+                notes = parts_split[2].strip()
+        return notes
 
     def load_memory(self, user_id: str) -> dict:
         """Load learner memory.yaml from GitLab"""

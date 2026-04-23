@@ -186,6 +186,10 @@ class SessionController:
         if self.upload_handler.has_pending(self.user_id):
             return outputs + self._handle_pending_ingest_confirmation(user_input)
 
+        document_answer = self._try_answer_from_matching_document(user_input, capability, result)
+        if document_answer:
+            return outputs + document_answer
+
         if capability == "converse" and self._should_show_artifact_context(user_input):
             return outputs + self._show_artifacts(user_input)
 
@@ -477,6 +481,220 @@ class SessionController:
             ])
         lines.append("\nYou can ask me to `explain this paper`, `show notes on <topic>`, or `quiz me on <topic>`.")
         return "\n".join(lines)
+
+    def _try_answer_from_matching_document(
+        self,
+        user_input: str,
+        capability: str,
+        result: Any,
+    ) -> List[str]:
+        """Answer a content question from a specifically matched saved document."""
+        if not self._should_answer_from_document(user_input, capability):
+            return []
+
+        query_text = user_input
+        turn_decision = (getattr(result, "metadata", {}) or {}).get("turn_decision", {}) or {}
+        target = turn_decision.get("target", {}) if isinstance(turn_decision, dict) else {}
+        if isinstance(target, dict):
+            target_hint = " ".join(str(value or "") for value in target.values())
+            query_text = f"{user_input} {target_hint}".strip()
+
+        artifact = self._select_document_artifact(self._matching_artifacts(query_text))
+        if not artifact:
+            return []
+
+        notes = self._load_artifact_notes(artifact)
+        if not notes:
+            return []
+
+        self._clear_active_learning_modes()
+        self._set_focus_artifact(artifact, user_input)
+        reply = self._compose_document_answer(user_input, artifact, notes)
+        self.memory_service.add_message(self.user_id, "assistant", reply)
+        return [f"Sofico: {reply}"]
+
+    def _should_answer_from_document(self, user_input: str, capability: str) -> bool:
+        """Return True when a turn asks for content, not a material inventory."""
+        lowered = user_input.lower()
+        answer_signals = (
+            "according to",
+            "look into",
+            "look at",
+            "what does",
+            "what do they say",
+            "what he says",
+            "what she says",
+            "what it says",
+            "what does it say",
+            "see what",
+            "from the paper",
+            "from this paper",
+            "from the article",
+            "from this article",
+            "in the paper",
+            "in this paper",
+            "in the article",
+            "in this article",
+            "specifically asked",
+            "explain how",
+            "explain why",
+        )
+        wants_answer = self._looks_like_learning_question(user_input) or any(
+            signal in lowered for signal in answer_signals
+        )
+        if not wants_answer:
+            return False
+        if capability not in {"converse", "explain", "show_artifacts"}:
+            return False
+        if self.orchestrator.is_material_inventory_request(lowered) and not any(
+            signal in lowered for signal in answer_signals
+        ):
+            return False
+        return True
+
+    def _select_document_artifact(self, artifacts: List[Any]) -> Optional[Any]:
+        """Pick the best document-like artifact for answering."""
+        if not artifacts:
+            return None
+        type_rank = {
+            "uploaded_source": 0,
+            "notes": 1,
+            "lesson_material": 2,
+            "course_plan": 3,
+        }
+        candidates = [
+            artifact
+            for artifact in artifacts
+            if artifact.artifact_type.value in type_rank and self._artifact_doc_name(artifact)
+        ]
+        if not candidates:
+            return None
+        return sorted(
+            candidates,
+            key=lambda artifact: (
+                type_rank.get(artifact.artifact_type.value, 99),
+                -(len(artifact.title or "") + len(artifact.metadata.get("source_label", "") or "")),
+            ),
+        )[0]
+
+    def _load_artifact_notes(self, artifact: Any) -> str:
+        """Load notes for the exact document represented by an artifact."""
+        topic = (artifact.topic or "").strip()
+        doc_name = self._artifact_doc_name(artifact)
+        if not topic or not doc_name:
+            return ""
+        if hasattr(self.data_service, "get_study_document_notes"):
+            notes = self.data_service.get_study_document_notes(self.user_id, topic, doc_name)
+            if notes:
+                return notes
+
+        topic_notes = self.data_service.get_topic_notes(self.user_id, topic)
+        if not topic_notes:
+            return ""
+        marker = f"### {Path(doc_name).stem}"
+        if marker not in topic_notes:
+            return topic_notes
+        section = topic_notes.split(marker, 1)[1].strip()
+        next_section = section.find("\n### ")
+        return section[:next_section].strip() if next_section != -1 else section
+
+    def _artifact_doc_name(self, artifact: Any) -> str:
+        """Resolve the study document filename/stem from artifact metadata."""
+        raw = (
+            artifact.metadata.get("doc_name")
+            or artifact.source_path
+            or artifact.metadata.get("source_path")
+            or ""
+        )
+        if not raw:
+            return ""
+        name = Path(str(raw)).name
+        return name[:-3] if name.endswith(".md") else name
+
+    def _artifact_title(self, artifact: Any) -> str:
+        """Return a readable title for one artifact."""
+        return (
+            artifact.title
+            or artifact.metadata.get("source_label")
+            or self._artifact_doc_name(artifact)
+            or artifact.topic
+            or "the saved document"
+        )
+
+    def _set_focus_artifact(self, artifact: Any, source_message: str):
+        """Set current focus to the exact document used for an answer."""
+        topic = (artifact.topic or "").strip()
+        if not topic:
+            return
+        doc_name = self._artifact_doc_name(artifact)
+        self.state.current_focus = CurrentFocus(
+            kind=FocusKind.ARTIFACT,
+            artifact_id=artifact.artifact_id,
+            topic=topic,
+            source_message=source_message[:200],
+            updated_at=self._now_iso(),
+            metadata={
+                "document_title": self._artifact_title(artifact),
+                "doc_name": doc_name,
+                "source_path": artifact.source_path or f"{topic}/{doc_name}.md",
+                "matched_document_answer": True,
+            },
+        )
+        self._remember_activity(
+            kind="document_answer",
+            summary=f"Answered from {self._artifact_title(artifact)}.",
+            topic=topic,
+        )
+
+    def _compose_document_answer(self, user_input: str, artifact: Any, notes: str) -> str:
+        """Generate a natural answer grounded in one saved document."""
+        bootstrap = self.orchestrator.bootstrap_loader.load_context(self.user_id)
+        history = self.memory_service.get_history(self.user_id)[-8:]
+        student = bootstrap.student_model
+        title = self._artifact_title(artifact)
+        topic = artifact.topic or "unknown topic"
+
+        system_prompt = f"""
+{bootstrap.teacher_soul}
+
+## Identity Layer
+{bootstrap.identity_text}
+
+## Teaching Layer
+{bootstrap.teaching_text}
+
+## Learner Context
+{self._format_student_model_context(student)}
+
+You are answering from one saved study document.
+Document title: {title}
+Topic folder: {topic}
+
+Use the document notes below as the primary evidence.
+If the notes do not contain enough detail, say that plainly, then separate any reasonable inference from the saved notes.
+Answer the learner's exact question directly. Do not list files or tell the learner to ask again.
+If the learner misspells a technical term, infer the likely intended term.
+
+## Saved Document Notes
+{notes[:6500]}
+""".strip()
+
+        try:
+            response = self.session_response_service.client.messages.create(
+                model=self.session_response_service.model,
+                max_tokens=800,
+                system=system_prompt,
+                messages=history or [{"role": "user", "content": user_input}],
+            )
+            text = "".join(
+                block.text for block in response.content if hasattr(block, "text") and block.text
+            ).strip()
+            if text:
+                return text
+        except Exception as exc:
+            return f"I found the saved document, but hit a runtime error while answering from it: {exc}"
+
+        return "I found the saved document, but I could not generate a grounded answer from its notes."
 
     def _document_lines_for_artifacts(self, artifacts: List[Any]) -> List[str]:
         """Return readable document lines from uploaded-source and notes artifacts."""
@@ -889,21 +1107,36 @@ Rules:
         if not query_terms:
             return []
 
-        matches = []
+        searchable_types = {"uploaded_source", "notes", "lesson_material", "course_plan"}
+        scored_matches = []
         for artifact in self.artifact_store.list_artifacts(self.user_id):
-            haystack = " ".join(
-                str(value or "")
-                for value in [
-                    artifact.title,
-                    artifact.topic,
-                    artifact.source_path,
-                    artifact.metadata.get("source_label"),
-                    artifact.metadata.get("doc_name"),
-                ]
-            ).lower()
-            if any(term in haystack for term in query_terms):
-                matches.append(artifact)
-        return matches
+            if artifact.artifact_type.value not in searchable_types:
+                continue
+
+            weighted_fields = [
+                (artifact.title, 4),
+                (artifact.metadata.get("source_label"), 4),
+                (artifact.source_path, 3),
+                (artifact.metadata.get("doc_name"), 3),
+                (artifact.topic, 1),
+            ]
+            score = 0
+            for term in query_terms:
+                for value, weight in weighted_fields:
+                    if term in str(value or "").lower():
+                        score += weight
+                        break
+            if score:
+                scored_matches.append((score, artifact))
+
+        scored_matches.sort(
+            key=lambda item: (
+                -item[0],
+                item[1].artifact_type.value != "uploaded_source",
+                item[1].created_at or "",
+            )
+        )
+        return [artifact for _, artifact in scored_matches]
 
     def _artifact_query_terms(self, user_input: str) -> List[str]:
         """Extract content words useful for matching saved artifact titles."""
@@ -934,6 +1167,22 @@ Rules:
             "has",
             "with",
             "for",
+            "look",
+            "into",
+            "says",
+            "said",
+            "asked",
+            "ask",
+            "answer",
+            "answers",
+            "question",
+            "questions",
+            "exactly",
+            "give",
+            "gives",
+            "rise",
+            "arise",
+            "arises",
         }
         normalized = (
             user_input.lower()

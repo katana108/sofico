@@ -117,6 +117,12 @@ Fallback deterministic capability: {fallback_capability}
 Context packet:
 {json.dumps(context, ensure_ascii=False, indent=2)}
 
+Examples:
+- "what papers do you have?" -> capability "show_artifacts", intent "list_saved_materials".
+- "look into Ward paper and see what he says about my question" -> capability "explain", intent "answer_from_saved_document", target.document_hint "Ward".
+- "can you explain how electromagnetic fields give rise to valenced experience?" when a matching saved document exists -> capability "explain", intent "answer_from_saved_document".
+- "quiz me on Ward" -> capability "review", intent "start_quiz", target.document_hint "Ward".
+
 Return exactly this JSON shape:
 {{
   "capability": "one valid capability",

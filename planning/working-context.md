@@ -620,6 +620,16 @@ Example scenarios:
 - Active workflow bridge added: `SessionController` now supplies onboarding, pending upload, explanation, review, and paste-capture state to the context engine before interpretation.
 - Smoke tests run locally without API key: context packet includes both documents under `consciousness`; active explanation state reaches the context packet; interpreter falls back safely when no LLM key is configured.
 
+## 2026-04-22 Document-Grounded Answer Executor
+
+- Bug: with `SOFICO_TURN_INTERPRETER_MODE=active`, Sofico could still answer a Ward/electromagnetism question from the Lerchner notes, or just list matching artifacts. The LLM interpreter could choose a better capability, but the executor still lacked a path for "answer from this matched document."
+- Fix: `SessionController` now tries a document-grounded answer before active explanation/review continuation and before artifact listing. If the learner asks a content question and saved artifacts match the wording, Sofico loads that exact study document's notes and answers from them.
+- Fix: `LocalFileService` and `GitLabService` now expose `get_study_document_notes(user_id, topic, doc_name)` so execution can retrieve one document, not the whole topic folder.
+- Fix: artifact matching now ignores question-set artifacts for document lookup and scores uploaded sources/notes by title, source label, path, doc name, and topic. This prevents generic words like `questions` from pulling in unrelated test artifacts.
+- Fix: the turn interpreter prompt now includes examples separating inventory requests (`what papers do you have?`) from document-answer requests (`look into Ward paper...`).
+- Smoke tests run: `look into ward paper and see what he says about my question` answered from the Ward document, not a catalog; `can you explain how exactly electromagnetic field gives rise to valanced experience?` answered from the Ward document and excluded Lerchner from the prompt.
+- Design rule: the LLM interpreter is not enough by itself. Every interpreted intent needs a real executor that loads the right files and performs the requested action.
+
 ## Update Template
 
 When updating this file in future sessions, add:
