@@ -377,6 +377,20 @@ average_score: {avg_score:.2f}
         except Exception:
             return False
 
+    def list_topic_documents(self, user_id: str, topic: str) -> List[str]:
+        """Return Markdown study documents in a topic folder."""
+        try:
+            project = self.gl.projects.get(self.base_project)
+            learner_path = f"{self.learners_path}/{self._user_folder(user_id)}"
+            topic_path = f"{learner_path}/topics/{topic}"
+            return sorted(
+                filename
+                for filename in self._list_files(project, topic_path)
+                if filename.endswith(".md") and not filename.startswith("_")
+            )
+        except Exception:
+            return []
+
     def get_topic_index(self, user_id: str, topic: str) -> dict:
         """Load _index.yaml for a topic, or return empty structure."""
         try:

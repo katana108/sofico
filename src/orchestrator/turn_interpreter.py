@@ -1,0 +1,207 @@
+"""LLM turn interpreter for Sofico's OpenClaw-style agent loop."""
+
+from __future__ import annotations
+
+from dataclasses import asdict, dataclass, field
+import json
+import logging
+import os
+from typing import Any, Dict, Optional
+
+from .context_engine import SoficoContextPacket
+
+logger = logging.getLogger(__name__)
+
+
+VALID_CAPABILITIES = {
+    "onboard_user",
+    "converse",
+    "explain",
+    "ingest_material",
+    "create_study_artifacts",
+    "show_artifacts",
+    "recall_context",
+    "plan_study",
+    "review",
+    "show_progress",
+    "research",
+}
+
+
+@dataclass
+class TurnDecision:
+    """Structured interpretation of one learner turn."""
+
+    capability: str = "converse"
+    intent: str = "unknown"
+    target: Dict[str, Any] = field(default_factory=dict)
+    continue_active_mode: bool = True
+    needs_clarification: bool = False
+    clarification_question: str = ""
+    confidence: float = 0.0
+    debug_note: str = ""
+    source: str = "fallback"
+    error: str = ""
+
+
+class TurnInterpreter:
+    """Interpret learner intent from a context packet using an LLM."""
+
+    def __init__(self, session_response_service: Any = None, model: Optional[str] = None):
+        self.session_response_service = session_response_service
+        self.model = model or getattr(session_response_service, "model", "claude-sonnet-4-6")
+        self.client = getattr(session_response_service, "client", None)
+
+    def enabled(self) -> bool:
+        """Return True when an API-backed interpreter can run."""
+        return bool(self.client and os.getenv("ANTHROPIC_API_KEY"))
+
+    def interpret(self, packet: SoficoContextPacket, fallback_capability: str = "converse") -> TurnDecision:
+        """Return an LLM decision, falling back safely on errors."""
+        if not self.enabled():
+            return TurnDecision(
+                capability=fallback_capability,
+                intent="fallback_no_llm",
+                confidence=0.0,
+                source="fallback",
+                error="LLM interpreter is not configured.",
+            )
+
+        prompt = self._build_prompt(packet, fallback_capability)
+        try:
+            response = self.client.messages.create(
+                model=self.model,
+                max_tokens=700,
+                temperature=0,
+                messages=[{"role": "user", "content": prompt}],
+            )
+            text = "".join(
+                block.text for block in response.content if hasattr(block, "text") and block.text
+            ).strip()
+            return self._parse_decision(text, fallback_capability)
+        except Exception as exc:
+            logger.warning("Turn interpreter failed: %s", exc)
+            return TurnDecision(
+                capability=fallback_capability,
+                intent="fallback_error",
+                confidence=0.0,
+                source="fallback",
+                error=str(exc),
+            )
+
+    def to_dict(self, decision: TurnDecision) -> Dict[str, Any]:
+        """Serialize a decision for logs and metadata."""
+        return asdict(decision)
+
+    def _build_prompt(self, packet: SoficoContextPacket, fallback_capability: str) -> str:
+        """Build a compact intent-classification prompt."""
+        context = self._compact_packet(packet)
+        return f"""
+You are Sofico's turn interpreter.
+
+Your job is to understand what the learner means and select the next capability.
+You do not write the final learner-facing answer. You return JSON only.
+
+Important rule:
+- Interpret human speech fluidly.
+- Use saved documents, topics, current focus, and active workflows.
+- Do not invent files or capabilities.
+- If the learner is asking to switch tasks, set continue_active_mode=false.
+- If the learner is just continuing the current explanation or quiz, keep continue_active_mode=true.
+
+Valid capabilities:
+{", ".join(sorted(VALID_CAPABILITIES))}
+
+Fallback deterministic capability: {fallback_capability}
+
+Context packet:
+{json.dumps(context, ensure_ascii=False, indent=2)}
+
+Return exactly this JSON shape:
+{{
+  "capability": "one valid capability",
+  "intent": "short_snake_case_intent",
+  "target": {{
+    "topic": "",
+    "artifact_hint": "",
+    "document_hint": "",
+    "question_category": ""
+  }},
+  "continue_active_mode": true,
+  "needs_clarification": false,
+  "clarification_question": "",
+  "confidence": 0.0,
+  "debug_note": "brief private reason"
+}}
+""".strip()
+
+    def _compact_packet(self, packet: SoficoContextPacket) -> Dict[str, Any]:
+        """Keep the interpreter context small but document-aware."""
+        return {
+            "turn": packet.turn,
+            "focus": packet.focus,
+            "active_workflows": asdict(packet.active_workflows),
+            "learner": {
+                "identity": packet.learner.get("identity", {}),
+                "goals_and_constraints": packet.learner.get("goals_and_constraints", {}),
+                "preferences": packet.learner.get("stated_preferences_about_self", {}),
+            },
+            "recent_messages": packet.recent_messages[-6:],
+            "topics": [
+                {
+                    "name": topic.name,
+                    "question_count": topic.question_count,
+                    "notes_available": topic.notes_available,
+                    "documents": [
+                        {
+                            "title": doc.title,
+                            "source_path": doc.source_path,
+                            "artifact_type": doc.artifact_type,
+                            "question_count": doc.question_count,
+                            "tags": doc.tags,
+                        }
+                        for doc in topic.documents[:12]
+                    ],
+                }
+                for topic in packet.topics[:12]
+            ],
+            "capabilities": packet.capabilities,
+        }
+
+    def _parse_decision(self, text: str, fallback_capability: str) -> TurnDecision:
+        """Parse and validate the interpreter JSON."""
+        try:
+            start = text.find("{")
+            end = text.rfind("}")
+            if start == -1 or end == -1 or end <= start:
+                raise ValueError("No JSON object found.")
+            data = json.loads(text[start : end + 1])
+        except Exception as exc:
+            return TurnDecision(
+                capability=fallback_capability,
+                intent="fallback_parse_error",
+                confidence=0.0,
+                source="fallback",
+                error=str(exc),
+            )
+
+        capability = str(data.get("capability") or fallback_capability)
+        if capability not in VALID_CAPABILITIES:
+            capability = fallback_capability
+
+        try:
+            confidence = float(data.get("confidence", 0.0))
+        except Exception:
+            confidence = 0.0
+
+        return TurnDecision(
+            capability=capability,
+            intent=str(data.get("intent") or "unknown"),
+            target=dict(data.get("target") or {}),
+            continue_active_mode=bool(data.get("continue_active_mode", True)),
+            needs_clarification=bool(data.get("needs_clarification", False)),
+            clarification_question=str(data.get("clarification_question") or ""),
+            confidence=max(0.0, min(1.0, confidence)),
+            debug_note=str(data.get("debug_note") or ""),
+            source="llm",
+        )

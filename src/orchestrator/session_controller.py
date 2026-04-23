@@ -177,6 +177,7 @@ class SessionController:
             source=self.source,
         )
         self.state.metadata["stored_messages"] = self.memory_service.get_history(self.user_id)
+        self.state.metadata["active_workflows"] = self._active_workflow_context()
         result = self.orchestrator.handle_turn(turn, self.state)
         capability = (result.params or {}).get("capability", "converse")
 
@@ -184,6 +185,9 @@ class SessionController:
 
         if self.upload_handler.has_pending(self.user_id):
             return outputs + self._handle_pending_ingest_confirmation(user_input)
+
+        if capability == "converse" and self._should_show_artifact_context(user_input):
+            return outputs + self._show_artifacts(user_input)
 
         if self.user_id in self.study_handler.active_sessions:
             if capability in {"show_artifacts", "recall_context", "ingest_material"}:
@@ -271,6 +275,28 @@ class SessionController:
             "connect questions",
         )
         return any(signal in lowered for signal in restart_signals)
+
+    def _active_workflow_context(self) -> Dict[str, Any]:
+        """Expose controller-owned workflow state to the context engine."""
+        explanation = self.explanation_handler.active_explanations.get(self.user_id, {})
+        review = self.study_handler.active_sessions.get(self.user_id, {})
+        review_questions = review.get("questions", []) if isinstance(review, dict) else []
+        review_index = int(review.get("current_index", 0) or 0) if isinstance(review, dict) else 0
+        review_topic = ""
+        if review_questions and review_index < len(review_questions):
+            review_topic = review_questions[review_index].get("topic", "")
+
+        return {
+            "onboarding_active": self.onboarding_flow.is_active(self.user_id),
+            "pending_upload": self.upload_handler.has_pending(self.user_id),
+            "explanation_active": self.explanation_handler.is_active(self.user_id),
+            "explanation_topic": explanation.get("topic", ""),
+            "review_active": self.user_id in self.study_handler.active_sessions,
+            "review_topic": review_topic,
+            "review_question_index": review_index,
+            "review_question_count": len(review_questions),
+            "capture_active": bool(self.capture_state),
+        }
 
     def _clear_active_learning_modes(self):
         """Clear stale quiz/explanation modes when new material becomes the focus."""
@@ -369,7 +395,12 @@ class SessionController:
 
     def _show_artifacts(self, user_input: str) -> List[str]:
         """Describe saved notes/questions for the current or requested topic."""
-        topic = self._resolve_artifact_topic(user_input)
+        topic = self._explicit_topic_reference(user_input)
+        if not topic:
+            matching_artifacts = self._matching_artifacts(user_input)
+            if matching_artifacts:
+                return [self._show_matching_artifacts(matching_artifacts)]
+            topic = self._resolve_artifact_topic(user_input)
         if not topic:
             return [self._show_recent_artifacts(user_input)]
 
@@ -388,6 +419,10 @@ class SessionController:
                 artifact_counts[artifact.artifact_type.value] = artifact_counts.get(artifact.artifact_type.value, 0) + 1
             counts_text = ", ".join(f"{count} {kind.replace('_', ' ')}" for kind, count in sorted(artifact_counts.items()))
             lines.append(f"- Artifacts: {counts_text}.")
+            document_lines = self._document_lines_for_artifacts(artifacts)
+            if document_lines:
+                lines.append("- Documents:")
+                lines.extend(document_lines[:8])
 
         if notes:
             lines.append("- Notes: yes. Here are the first key pieces I can see:")
@@ -417,6 +452,57 @@ class SessionController:
             topic=topic,
         )
         return ["\n".join(lines)]
+
+    def _explicit_topic_reference(self, user_input: str) -> Optional[str]:
+        """Return a topic only when the learner explicitly names the topic folder."""
+        lowered = user_input.lower()
+        for topic in self.data_service.get_available_topics(self.user_id):
+            normalized_topic = topic.lower().replace("-", " ").replace("_", " ")
+            if topic.lower() in lowered or normalized_topic in lowered:
+                return topic
+        return None
+
+    def _show_matching_artifacts(self, artifacts: List[Any]) -> str:
+        """Show saved documents/artifacts that match the learner's wording."""
+        grouped: Dict[str, List[Any]] = {}
+        for artifact in artifacts:
+            grouped.setdefault(artifact.topic or "uncategorized", []).append(artifact)
+
+        lines = ["Sofico: I found saved material matching that:"]
+        for topic, topic_artifacts in sorted(grouped.items()):
+            lines.append(f"- Under *{topic}*:")
+            lines.extend(self._document_lines_for_artifacts(topic_artifacts) or [
+                f"  - {artifact.title or artifact.source_path or artifact.artifact_type.value}"
+                for artifact in topic_artifacts[:5]
+            ])
+        lines.append("\nYou can ask me to `explain this paper`, `show notes on <topic>`, or `quiz me on <topic>`.")
+        return "\n".join(lines)
+
+    def _document_lines_for_artifacts(self, artifacts: List[Any]) -> List[str]:
+        """Return readable document lines from uploaded-source and notes artifacts."""
+        by_source_path: Dict[str, Any] = {}
+        no_path: List[Any] = []
+        for artifact in artifacts:
+            if artifact.artifact_type.value not in {"uploaded_source", "notes"}:
+                continue
+            source_path = artifact.source_path or artifact.metadata.get("doc_name", "")
+            if not source_path:
+                no_path.append(artifact)
+                continue
+            existing = by_source_path.get(source_path)
+            if not existing or artifact.artifact_type.value == "uploaded_source":
+                by_source_path[source_path] = artifact
+
+        lines: List[str] = []
+        for source_path, artifact in by_source_path.items():
+            title = artifact.title or artifact.metadata.get("source_label") or source_path
+            suffix = f" (`{source_path}`)" if source_path else ""
+            lines.append(f"  - {title}{suffix}")
+        for artifact in no_path:
+            title = artifact.title or artifact.metadata.get("source_label")
+            if title:
+                lines.append(f"  - {title}")
+        return lines
 
     def _handle_active_explanation(self, user_input: str) -> List[str]:
         """Continue a real explanation session."""
@@ -745,6 +831,11 @@ Rules:
         if self.orchestrator.is_material_inventory_request(lowered):
             return None
 
+        if self._is_folder_document_followup(lowered):
+            focused_topic = self._focused_topic()
+            if focused_topic:
+                return focused_topic
+
         resolved_topic = self._resolve_topic(user_input, available_topics)
         if resolved_topic:
             return resolved_topic
@@ -769,6 +860,98 @@ Rules:
             if focused_topic:
                 return focused_topic
         return None
+
+    def _should_show_artifact_context(self, user_input: str) -> bool:
+        """Return True when a conversational turn is really about saved materials."""
+        lowered = user_input.lower()
+        if self._is_folder_document_followup(lowered):
+            return True
+        return bool(self._matching_artifacts(user_input))
+
+    def _is_folder_document_followup(self, lowered_input: str) -> bool:
+        """Return True for follow-ups about other documents in the current folder."""
+        folder_followups = (
+            "another paper",
+            "other paper",
+            "another document",
+            "other document",
+            "in that folder",
+            "in this folder",
+            "in the folder",
+            "do you not see",
+            "in the title",
+        )
+        return any(phrase in lowered_input for phrase in folder_followups)
+
+    def _matching_artifacts(self, user_input: str) -> List[Any]:
+        """Find saved artifacts whose title/path matches meaningful words in the turn."""
+        query_terms = self._artifact_query_terms(user_input)
+        if not query_terms:
+            return []
+
+        matches = []
+        for artifact in self.artifact_store.list_artifacts(self.user_id):
+            haystack = " ".join(
+                str(value or "")
+                for value in [
+                    artifact.title,
+                    artifact.topic,
+                    artifact.source_path,
+                    artifact.metadata.get("source_label"),
+                    artifact.metadata.get("doc_name"),
+                ]
+            ).lower()
+            if any(term in haystack for term in query_terms):
+                matches.append(artifact)
+        return matches
+
+    def _artifact_query_terms(self, user_input: str) -> List[str]:
+        """Extract content words useful for matching saved artifact titles."""
+        stop_words = {
+            "what",
+            "about",
+            "there",
+            "is",
+            "are",
+            "another",
+            "other",
+            "paper",
+            "papers",
+            "document",
+            "documents",
+            "folder",
+            "that",
+            "this",
+            "the",
+            "in",
+            "it",
+            "do",
+            "you",
+            "not",
+            "see",
+            "title",
+            "have",
+            "has",
+            "with",
+            "for",
+        }
+        normalized = (
+            user_input.lower()
+            .replace("-", " ")
+            .replace("_", " ")
+            .replace("?", " ")
+            .replace(",", " ")
+            .replace(".", " ")
+        )
+        terms: List[str] = []
+        for token in normalized.split():
+            if len(token) < 4 or token in stop_words:
+                continue
+            terms.append(token)
+            if len(token) >= 10:
+                terms.append(token[:12])
+                terms.append(token[:-3])
+        return list(dict.fromkeys(term for term in terms if len(term) >= 4))
 
     def _show_recent_artifacts(self, user_input: str = "") -> str:
         """Summarize recent saved artifacts when no specific topic is clear."""

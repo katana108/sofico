@@ -5,13 +5,16 @@ flow yet. Its job is to establish the contract and the responsibilities of the
 orchestrator before we wire existing capabilities through it.
 """
 
+import os
 from pathlib import Path
 from typing import Any, Dict, Optional
 
 from .bootstrap_loader import BootstrapLoader
 from .capability_registry import CapabilityRegistry
+from .context_engine import ActiveWorkflowContext, SoficoContextEngine
 from .context_view import ContextViewBuilder
 from .models import ConversationState, CurrentFocus, OrchestratorResult, TurnContext
+from .turn_interpreter import TurnInterpreter
 
 
 class SofiOrchestrator:
@@ -35,6 +38,14 @@ class SofiOrchestrator:
         self.bootstrap_loader = bootstrap_loader or BootstrapLoader(self.project_root)
         self.capability_registry = capability_registry or CapabilityRegistry()
         self.context_view_builder = ContextViewBuilder()
+        self.context_engine = SoficoContextEngine(
+            bootstrap_loader=self.bootstrap_loader,
+            capability_registry=self.capability_registry,
+            data_service=self.data_service,
+            memory_service=self.memory_service,
+        )
+        self.turn_interpreter = TurnInterpreter(self.session_response_service)
+        self.turn_interpreter_mode = os.getenv("SOFICO_TURN_INTERPRETER_MODE", "shadow").lower()
 
     def handle_turn(
         self,
@@ -65,6 +76,26 @@ class SofiOrchestrator:
             current_focus=focus,
             artifact_summaries=state.metadata.get("artifact_summaries", []),
         )
+        active_workflows = self._active_workflows_from_state(state)
+        context_packet = self.context_engine.assemble(
+            turn,
+            state,
+            bootstrap=bootstrap,
+            active_workflows=active_workflows,
+        )
+        turn_decision = None
+        if self.turn_interpreter_mode in {"shadow", "active"}:
+            turn_decision = self.turn_interpreter.interpret(
+                context_packet,
+                fallback_capability=capability_name,
+            )
+            if (
+                self.turn_interpreter_mode == "active"
+                and turn_decision.source == "llm"
+                and turn_decision.confidence >= 0.6
+            ):
+                capability_name = turn_decision.capability
+                action = capability_name if capability_name != "converse" else None
 
         return OrchestratorResult(
             reply="",
@@ -87,7 +118,11 @@ class SofiOrchestrator:
                 "teaching_fields": sorted(bootstrap.teaching_defaults.keys()),
                 "capability_names": sorted(self.capability_registry.summarize().keys()),
                 "selected_capability": capability_name,
+                "deterministic_capability": self._select_capability(turn, bootstrap.student_model),
+                "turn_interpreter_mode": self.turn_interpreter_mode,
+                "turn_decision": self.turn_interpreter.to_dict(turn_decision) if turn_decision else {},
                 "context_view_message_count": len(context_view.recent_messages),
+                "context_packet": self.context_engine.to_dict(context_packet),
                 "stored_message_count": context_view.notes.get("stored_message_count", 0),
                 "student_model_sections": [
                     "identity",
@@ -100,6 +135,13 @@ class SofiOrchestrator:
                 "student_model_path": str(self.bootstrap_loader.student_model_store.get_path(turn.user_id)),
             },
         )
+
+    def _active_workflows_from_state(self, state: ConversationState) -> ActiveWorkflowContext:
+        """Read active workflow state supplied by the controller/transport layer."""
+        raw = (state.metadata or {}).get("active_workflows", {}) or {}
+        allowed = set(ActiveWorkflowContext.__dataclass_fields__.keys())
+        filtered = {key: value for key, value in raw.items() if key in allowed}
+        return ActiveWorkflowContext(**filtered)
 
     def summarize_capabilities(self) -> Dict[str, str]:
         """Describe the capability areas this orchestrator is expected to manage."""

@@ -1,8 +1,15 @@
 # Sofico V2 Milestones
 
-Last updated: 2026-04-21
+Last updated: 2026-04-22
 
-This file is the checkpoint map for rebuilding Sofico's control layer in small, testable steps.
+This file is the checkpoint map for rebuilding Sofico around an OpenClaw-style agent architecture.
+
+Architecture direction:
+
+- Slack/Telegram/web are transports, not the core architecture
+- the core is an agent runtime + context engine + LLM turn interpreter + deterministic executors
+- deterministic routing rules are fallback and safety rails, not the main conversational brain
+- the LLM interprets human meaning; code executes concrete actions against real files/state
 
 Rule for this project:
 
@@ -25,14 +32,12 @@ Naming rule:
 - legacy internal names like `Sofi*` may remain temporarily where renaming would create churn
 - a future cleanup slice must align docs, strings, class names, module names, and deployment labels where practical
 
-## Milestone 1 — Orchestrator Foundation
+## Milestone 1 — Runtime Foundation
 
 Goal:
 
-- create a clean orchestration subsystem in `src/orchestrator/`
-- define the core data models
-- define the orchestrator interface
-- do not wire it into the live Slack flow yet
+- create the Sofico runtime shell: the environment that loads identity, learner state, capabilities, active session state, and transport metadata before each turn
+- keep it transport-independent so Slack is not the architecture
 
 Target pieces:
 
@@ -42,6 +47,7 @@ Target pieces:
 - `TurnContext`
 - `OrchestratorResult`
 - `SofiOrchestrator` interface/class shell
+- existing bootstrap loader and student model
 
 Test gate:
 
@@ -51,132 +57,214 @@ Test gate:
 
 Status:
 
-- foundation scaffold created and tested
+- foundation scaffold created and tested; needs upgrade into OpenClaw-style runtime contract
 
-## Milestone 2 — Capability Wrappers
+## Milestone 2 — Context Engine V1
 
 Goal:
 
-- wrap existing capabilities behind clean orchestration-facing interfaces
+- build the OpenClaw-style context engine for Sofico
+- decide what the model should see before each turn
 
-First wrappers to define:
+Lifecycle methods:
 
-- document parsing / upload artifact creation
-- explanation
-- curriculum / study plan
-- review / quiz
+- `ingest`: record the incoming message and transport metadata
+- `assemble`: build the context packet for one model call
+- `compact`: later summarize/reduce old context
+- `after_turn`: persist focus, memory, and decision traces
+
+Context packet should include:
+
+- recent conversation
+- active workflow state
+- current focus
+- student model summary
+- teacher bootstrap summary
+- available topics
+- document/artifact titles and source paths
+- capability registry summary
 
 Test gate:
 
-- wrappers can be called directly in isolation
-- no behavior change to the live Slack path yet
+- context packet can be printed for a learner
+- packet includes all documents in a topic, not just the current note
+- no API call required for this milestone
 
 Status:
 
-- pending
+- V1 implemented: `SoficoContextEngine` assembles learner, teacher, focus, active workflows, recent messages, capabilities, topics, documents, and artifacts into an inspectable context packet
 
-## Milestone 1B — Teacher And Student Bootstrap
+## Milestone 3 — LLM Turn Interpreter
 
 Goal:
 
-- add a stable teacher bootstrap file
-- add an explicit student model schema and persistence layer
-- let the orchestrator load both before live routing exists
+- add the LLM-first interpreter that reads the context packet and returns a structured turn decision
+- replace phrase-exception routing as the main brain
 
 Target pieces:
 
-- `src/orchestrator/bootstrap/SOUL.md`
-- `src/orchestrator/student_model.py`
-- `src/orchestrator/bootstrap_loader.py`
-- orchestrator bootstrap loading hooks
+- `TurnDecision`
+- `TurnInterpreter`
+- strict JSON schema for decisions
+- fallback to deterministic router when LLM fails or confidence is too low
+
+Decision fields:
+
+- capability
+- intent
+- target topic/artifact/document hint
+- continue or exit active mode
+- clarification question if needed
+- confidence
+- short reasoning/debug note for logs only
 
 Test gate:
 
-- code compiles
-- bootstrap file loads
-- default student model loads for a learner with no file yet
-- student-model save/apply APIs behave sanely
+- transcript tests for natural phrases:
+  - `how about Ward`
+  - `there is another paper in that folder`
+  - `give me recall questions`
+  - `first explain`
+  - `what do you think, same topic?`
+- LLM decision is logged separately from executor result
 
 Status:
 
-- completed
+- shadow-mode scaffold implemented: `TurnInterpreter` returns strict `TurnDecision` JSON when LLM is configured and safe fallback when unavailable; live comparison on pod still pending
 
-## Milestone 3 — Focus Resolution
+## Milestone 4 — Agent Loop V1
 
 Goal:
 
-- teach the new layer how to decide what “this”, “it”, and “explain” refer to
+- implement the full OpenClaw-style turn loop in Sofico
 
-Focus sources:
+Loop:
 
-- active artifact
-- active lesson
-- active curriculum
-- recent explicit topic
+- intake
+- context assembly
+- LLM turn interpretation
+- deterministic execution
+- response composition
+- persistence
 
 Test gate:
 
-- focus resolution works on representative transcripts
-- ambiguous cases return a clarification requirement instead of guessing
+- every incoming text turn passes through the same loop
+- active modes no longer own messages before interpretation
+- old deterministic router is fallback only
+- local CLI can run the loop without Slack
 
 Status:
 
 - pending
 
-## Milestone 4 — Intent Routing
+## Milestone 5 — Capability Executors
 
 Goal:
 
-- add a new orchestrator decision path that classifies each turn and selects the right capability
+- convert existing handlers into clean executors that the agent loop can call
 
-Important requirement:
+Executors:
 
-- preserve natural conversational handling
-- explicit switches must work
-- ambiguous intent must trigger a short clarifier
+- onboarding executor
+- artifact/material executor
+- ingest/material parser executor
+- explain executor
+- review/quiz executor
+- progress executor
+- later: study plan executor
+- later: research executor
 
 Test gate:
 
-- transcript-based routing tests for chat / explain / quiz / plan / upload / switch
+- each executor has a simple input/output contract
+- executors return state deltas and user-facing messages
+- executors do not directly decide global routing
 
 Status:
 
 - pending
 
-## Milestone 5 — Slack Integration
+## Milestone 6 — Artifact Memory And Document Graph
 
 Goal:
 
-- route the live Slack message flow through the orchestrator
-- keep old handlers behind the new control layer
+- make uploaded sources, learning notes, question sets, lessons, and plans first-class graph-like objects
+
+Target pieces:
+
+- artifact registry cleanup
+- duplicate/source identity handling
+- document-level lookup
+- links:
+  - uploaded source -> notes
+  - notes -> question set
+  - course plan -> lesson material
+  - lesson material -> question set
 
 Test gate:
 
-- live Slack smoke tests
-- no duplicate messages
-- no stale handler traps
+- Sofico can answer `what papers are in this folder?`
+- Sofico can distinguish two papers under one topic
+- duplicate source uploads are flagged, not repeated
+- old test artifacts can be cleaned safely
 
 Status:
 
 - pending
 
-## Milestone 6 — Artifact-Aware Tutoring
+## Milestone 7 — Learning Notes And Review Cards
 
 Goal:
 
-- make Sofi reliably aware of notes, cards, parsed documents, lessons, and review material she already has
+- implement the intended learning-note schema and card structure as runtime source of truth
+
+Target pieces:
+
+- `## Learning Notes`
+- key concepts
+- argument/structure
+- examples/metaphors
+- connections
+- watchpoints/open questions
+- `## Anki Questions` / card section
+- category-aware review: Recall, Explain, Apply, Connect
 
 Test gate:
 
-- Sofi does not deny capabilities that exist
-- Sofi can explain what was created from an uploaded file
-- Sofi can refer to saved notes/cards/lessons as first-class objects
+- new uploads follow the learning-note schema
+- existing docs can be reprocessed or migrated intentionally
+- recall-only / apply-only quiz requests work
+- SM-2 scheduling persists after review
 
 Status:
 
 - pending
 
-## Milestone 7 — Inner Continuity
+## Milestone 8 — Transport Adapters
+
+Goal:
+
+- connect transports after the agent loop works locally
+
+Transports:
+
+- CLI/local demo
+- Slack
+- later: Telegram
+- later: web/API
+
+Test gate:
+
+- same core loop handles all transports
+- Slack adapter does not contain learning logic
+- local CLI and Slack behave consistently
+
+Status:
+
+- pending
+
+## Milestone 9 — Inner Continuity
 
 Goal:
 
@@ -209,6 +297,23 @@ Test gate:
 Status:
 
 - docs created; integration pending
+
+## Completed / Existing Foundation To Preserve
+
+Already built and still useful:
+
+- teacher bootstrap files: `SOUL.md`, `IDENTITY.md`, `TEACHING.md`, `teacher_model.yaml`
+- student model persistence
+- capability registry
+- artifact store
+- current focus
+- conversation memory
+- upload parser
+- explanation handler
+- SM-2 review handler
+- progress handler
+
+These should be refactored into the OpenClaw-style runtime, not thrown away.
 
 ## Cross-Cutting Slice — Sofico Name Cleanup
 

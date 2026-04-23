@@ -600,6 +600,17 @@ average_score: {avg_score:.2f}
         path = self.base_path / self._user_folder(user_id) / "topics" / topic / f"{doc_name}.md"
         return path.exists()
 
+    def list_topic_documents(self, user_id: str, topic: str) -> List[str]:
+        """Return Markdown study documents in a topic folder."""
+        topic_path = self.base_path / self._user_folder(user_id) / "topics" / topic
+        if not topic_path.exists():
+            return []
+        return sorted(
+            path.name
+            for path in topic_path.glob("*.md")
+            if not path.name.startswith("_")
+        )
+
     def get_topic_index(self, user_id: str, topic: str) -> dict:
         """Load _index.yaml for a topic, or return empty structure."""
         index_path = self.base_path / self._user_folder(user_id) / "topics" / topic / "_index.yaml"

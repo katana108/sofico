@@ -581,6 +581,45 @@ Example scenarios:
 - Smoke test run: orchestrator selected `review` for `can you give me recall questions?`, `show_artifacts` for `what questions did you make?`, and a fake active explanation no longer captured a recall-question request.
 - Design rule: the orchestrator is the front door. Active workflows are rooms; they should not own a message until the front door has checked whether the learner is asking to switch rooms.
 
+## 2026-04-22 Document-Level Artifact Lookup Fix
+
+- Bug: Sofico could list a saved paper in `show_artifacts`, then deny seeing it in normal conversation because conversation prompts only received topic names and truncated topic notes.
+- Example: `how about electromagnetism` should resolve to the saved Ward & Guevara electromagnetic-field paper, not ask whether this is a new direction.
+- Fix: `SessionController` now checks saved artifact titles, source paths, source labels, and doc names for meaningful query terms before letting ordinary conversation or active explanation continue.
+- Fix: long technical words get lightweight prefix matching, so `electromagnetism` can match `Electromagnetic`.
+- Fix: folder follow-ups like `there is another paper in that folder` use the current focused topic and show document-level entries in that topic.
+- Smoke test run: `how about electromagnetism` and `ward is it do you not see in the title` both found the Ward & Guevara artifact; `there is another paper in that folder` listed both Ward & Guevara and Abstraction Fallacy under `consciousness`.
+
+## 2026-04-22 OpenClaw-Style Architecture Pivot
+
+- Decision: stop treating Slack behavior as the core architecture. Slack is only a transport adapter.
+- Direction: rebuild Sofico around an OpenClaw-style runtime, context engine, LLM turn interpreter, deterministic executors, and persistence loop.
+- Reason: deterministic keyword routing cannot provide Claude-like conversational fluidity. It creates endless exceptions for natural human speech.
+- Principle: the LLM interprets the learner's meaning; deterministic code executes reality against files, memory, cards, uploads, and safety checks.
+- Updated `planning/sofi-v2-milestones.md` so the next milestones are:
+  - Runtime Foundation
+  - Context Engine V1
+  - LLM Turn Interpreter
+  - Agent Loop V1
+  - Capability Executors
+  - Artifact Memory And Document Graph
+  - Learning Notes And Review Cards
+  - Transport Adapters
+  - Inner Continuity
+- Existing pieces to preserve: bootstrap files, student model, capability registry, artifact store, current focus, memory, upload parser, explanation handler, SM-2 review handler, progress handler.
+- Next implementation target: Context Engine V1 followed immediately by LLM Turn Interpreter in shadow mode.
+
+## 2026-04-22 Context Engine And Turn Interpreter V1
+
+- Built: `src/orchestrator/context_engine.py` with OpenClaw-style lifecycle methods: `ingest`, `assemble`, `compact`, and `after_turn`.
+- Context packet now includes: turn, runtime metadata, learner summary, teacher summary, focus, active workflows, recent messages, topics, document/artifact titles, capabilities, and summary notes.
+- Added document listing support to both `LocalFileService` and `GitLabService` so the context engine can see all Markdown documents in a topic folder.
+- Built: `src/orchestrator/turn_interpreter.py` with `TurnDecision` and `TurnInterpreter`.
+- Interpreter mode is controlled by `SOFICO_TURN_INTERPRETER_MODE`: `shadow` by default, `active` to let high-confidence LLM decisions override deterministic routing, or any other value to avoid calling it.
+- Shadow mode stores both deterministic capability and LLM turn decision in orchestrator metadata. It does not change execution yet.
+- Active workflow bridge added: `SessionController` now supplies onboarding, pending upload, explanation, review, and paste-capture state to the context engine before interpretation.
+- Smoke tests run locally without API key: context packet includes both documents under `consciousness`; active explanation state reaches the context packet; interpreter falls back safely when no LLM key is configured.
+
 ## Update Template
 
 When updating this file in future sessions, add:

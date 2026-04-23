@@ -8,6 +8,13 @@ models and the orchestrator contract before wiring live Slack traffic through it
 from .bootstrap_loader import BootstrapLoader, OrchestratorBootstrapContext
 from .artifact_store import ArtifactStore
 from .capability_registry import CapabilityRegistry, CapabilitySpec
+from .context_engine import (
+    ActiveWorkflowContext,
+    DocumentContext,
+    SoficoContextEngine,
+    SoficoContextPacket,
+    TopicContext,
+)
 from .context_view import ContextView, ContextViewBuilder
 from .models import (
     ConversationState,
@@ -28,16 +35,19 @@ from .student_model import (
     StudentModel,
     StudentModelStore,
 )
+from .turn_interpreter import TurnDecision, TurnInterpreter
 
 __all__ = [
     "ArtifactStore",
     "BootstrapLoader",
     "CapabilityRegistry",
     "CapabilitySpec",
+    "ActiveWorkflowContext",
     "ContextView",
     "ContextViewBuilder",
     "ConversationState",
     "CurrentFocus",
+    "DocumentContext",
     "FocusKind",
     "OnboardingSession",
     "OrchestratorBootstrapContext",
@@ -47,11 +57,16 @@ __all__ = [
     "StudyArtifact",
     "StudyArtifactType",
     "SoficoOnboardingFlow",
+    "SoficoContextEngine",
+    "SoficoContextPacket",
     "StudentMemoryDecision",
     "StudentMemoryEntry",
     "StudentMemoryUpdate",
     "StudentModel",
     "StudentModelStore",
     "TurnContext",
+    "TurnDecision",
+    "TurnInterpreter",
+    "TopicContext",
     "SofiOrchestrator",
 ]
