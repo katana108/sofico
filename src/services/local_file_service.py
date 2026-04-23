@@ -595,6 +595,11 @@ average_score: {avg_score:.2f}
         (topic_path / f"{doc_name}.md").write_text(content, encoding="utf-8")
         logger.info(f"Saved study document {topic}/{doc_name}.md for {user_id}")
 
+    def study_document_exists(self, user_id: str, topic: str, doc_name: str) -> bool:
+        """Return True when the exact study document already exists."""
+        path = self.base_path / self._user_folder(user_id) / "topics" / topic / f"{doc_name}.md"
+        return path.exists()
+
     def get_topic_index(self, user_id: str, topic: str) -> dict:
         """Load _index.yaml for a topic, or return empty structure."""
         index_path = self.base_path / self._user_folder(user_id) / "topics" / topic / "_index.yaml"

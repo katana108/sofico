@@ -366,6 +366,17 @@ average_score: {avg_score:.2f}
             logger.error(f"Could not save study document for {user_id}: {e}")
             raise
 
+    def study_document_exists(self, user_id: str, topic: str, doc_name: str) -> bool:
+        """Return True when the exact study document already exists."""
+        try:
+            project = self.gl.projects.get(self.base_project)
+            learner_path = f"{self.learners_path}/{self._user_folder(user_id)}"
+            path = f"{learner_path}/topics/{topic}/{doc_name}.md"
+            project.files.get(file_path=path, ref=self.branch)
+            return True
+        except Exception:
+            return False
+
     def get_topic_index(self, user_id: str, topic: str) -> dict:
         """Load _index.yaml for a topic, or return empty structure."""
         try:

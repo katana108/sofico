@@ -213,15 +213,38 @@ tags: ["tag1", "tag2", "tag3"]
 
 # [Title]
 
-[Write comprehensive notes summarizing key concepts from the material.
-Organize them logically. Include definitions. Note relationships between concepts.
-Adapt depth and complexity to the learner's {level} level.]
+## Learning Notes
+
+### Core Idea
+
+[State the central claim or purpose of the material in 2-4 clear sentences.]
+
+### Why It Matters
+
+[Explain why this material matters for understanding, practice, or future learning.]
 
 ## Key Concepts
 
-- Concept 1: clear explanation
-- Concept 2: clear explanation
-[Continue as needed]
+- **Concept 1:** clear explanation
+- **Concept 2:** clear explanation
+[Continue as needed. Define important terms, not just list them.]
+
+## Argument / Structure
+
+[Show how the material is organized. For an argument, give the reasoning chain.
+For a technical/procedural source, give the process or system structure.]
+
+## Examples
+
+[Include concrete examples, metaphors, or mini-scenarios that make the ideas easier to remember.]
+
+## Connections
+
+[Connect this material to related ideas, prior knowledge, or likely adjacent topics.]
+
+## Open Questions / Watchpoints
+
+[List ambiguities, assumptions, possible objections, or places the learner may need extra care.]
 
 ---
 

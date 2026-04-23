@@ -170,15 +170,6 @@ class SessionController:
                 outputs.append("--- Onboarding done. Student model saved. ---")
             return outputs
 
-        if self.upload_handler.has_pending(self.user_id):
-            return self._handle_pending_ingest_confirmation(user_input)
-
-        if self.user_id in self.study_handler.active_sessions and not self._should_escape_active_review(user_input):
-            return self._handle_active_review(user_input)
-
-        if self.explanation_handler.is_active(self.user_id) and not self._should_escape_active_explanation(user_input):
-            return self._handle_active_explanation(user_input)
-
         turn = TurnContext(
             user_id=self.user_id,
             message=user_input,
@@ -190,6 +181,27 @@ class SessionController:
         capability = (result.params or {}).get("capability", "converse")
 
         outputs = [f"[capability] {capability}"] if self.include_debug else []
+
+        if self.upload_handler.has_pending(self.user_id):
+            return outputs + self._handle_pending_ingest_confirmation(user_input)
+
+        if self.user_id in self.study_handler.active_sessions:
+            if capability in {"show_artifacts", "recall_context", "ingest_material"}:
+                self.study_handler.cancel_session(self.user_id)
+            elif capability == "review" and self._is_review_restart_request(user_input):
+                self.study_handler.cancel_session(self.user_id)
+                return outputs + self._start_review_session(user_input)
+            elif not self._should_escape_active_review(user_input):
+                return outputs + self._handle_active_review(user_input)
+
+        if self.explanation_handler.is_active(self.user_id):
+            if capability == "review":
+                self.explanation_handler.cancel(self.user_id)
+                return outputs + self._start_review_session(user_input)
+            if capability in {"show_artifacts", "recall_context", "ingest_material"}:
+                self.explanation_handler.cancel(self.user_id)
+            elif not self._should_escape_active_explanation(user_input):
+                return outputs + self._handle_active_explanation(user_input)
 
         if capability == "onboard_user":
             reply = self.onboarding_flow.start(self.user_id)
@@ -244,6 +256,21 @@ class SessionController:
             "Sofico: That capability exists in the registry, but this local harness does not execute it yet."
         )
         return outputs
+
+    def _is_review_restart_request(self, user_input: str) -> bool:
+        """Return True when the learner asks for a new review session, not an answer."""
+        lowered = user_input.lower()
+        restart_signals = (
+            "quiz me",
+            "test me",
+            "give me",
+            "ask me",
+            "recall questions",
+            "explain questions",
+            "apply questions",
+            "connect questions",
+        )
+        return any(signal in lowered for signal in restart_signals)
 
     def _clear_active_learning_modes(self):
         """Clear stale quiz/explanation modes when new material becomes the focus."""
@@ -405,10 +432,10 @@ class SessionController:
 
         if post_action and post_action.get("action") == "end":
             self._set_focus_topic(post_action.get("topic", ""), source_message=user_input)
-        elif post_action and post_action.get("action") in {"quiz", "customize"}:
-            rendered.append(
-                f"Sofico: I finished the explanation and returned an action handoff: {post_action['action']}."
-            )
+        elif post_action and post_action.get("action") == "quiz":
+            rendered.extend(self._start_review_session(f"quiz me on {post_action.get('topic') or self._focused_topic() or ''}"))
+        elif post_action and post_action.get("action") == "customize":
+            rendered.append("Sofico: Tell me what you want me to change about how I teach.")
         return rendered
 
     def _execute_ingest(self, user_input: str, requested_followup: Optional[str] = None) -> List[str]:
@@ -753,9 +780,13 @@ Rules:
 
         lines = ["Sofico: Here is what I can see in your study workspace:"]
         if topics:
-            requested_label = self._requested_material_label(user_input, topics)
+            requested_label = (
+                self._requested_material_label(user_input, topics)
+                if self._looks_like_specific_material_lookup(user_input)
+                else ""
+            )
             if requested_label:
-                lines.append(f"- I do not see a saved topic matching `{requested_label}`.")
+                lines.append(f"- I do not see an exact saved topic matching `{requested_label}`.")
             lines.append("- Saved topics:")
             visible_topics = topics[:12]
             for topic in visible_topics:
@@ -777,6 +808,40 @@ Rules:
 
         lines.append("\nAsk `show notes on <topic>` or `what questions did you make for <topic>` for details.")
         return "\n".join(lines)
+
+    def _looks_like_specific_material_lookup(self, user_input: str) -> bool:
+        """Return True when the learner is asking whether one named material exists."""
+        lowered = user_input.lower()
+        general_inventory_phrases = (
+            "any materials",
+            "materials already",
+            "materials do i have",
+            "what materials",
+            "which materials",
+            "what other papers",
+            "what papers",
+            "papers you have",
+            "what documents",
+            "what files",
+            "what topics",
+            "list materials",
+            "list topics",
+        )
+        if any(phrase in lowered for phrase in general_inventory_phrases):
+            return False
+
+        lookup_phrases = (
+            "what about",
+            "do you have",
+            "have you saved",
+            "did i upload",
+            "i uploaded",
+            "i have uploaded",
+        )
+        material_terms = ("paper", "article", "document", "file", "topic", "material")
+        return any(phrase in lowered for phrase in lookup_phrases) and any(
+            term in lowered for term in material_terms
+        )
 
     def _requested_material_label(self, user_input: str, topics: List[str]) -> str:
         """Extract a likely missing material name from a material inventory question."""
@@ -818,6 +883,8 @@ Rules:
             "for",
             "the",
             "and",
+            "already",
+            "any",
         }
         candidates = [
             token

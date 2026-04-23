@@ -265,28 +265,50 @@ class UploadHandler:
             questions = result["questions"]
             tags = result["tags"]
             is_new_folder = folder_topic == doc_name
+            duplicate = self._is_duplicate_document(user, folder_topic, doc_name, questions)
+
+            if duplicate:
+                say(
+                    f"I already have *{doc_name}* under *{folder_topic}*, "
+                    "so I did not create duplicate notes or review questions."
+                )
+                logger.info("Skipped duplicate study doc for %s: folder=%s, doc=%s", user, folder_topic, doc_name)
+                return {
+                    "status": "duplicate",
+                    "topic": folder_topic,
+                    "doc_name": doc_name,
+                    "question_count": 0,
+                    "is_new_folder": is_new_folder,
+                    "duplicate": True,
+                }
 
             # Save the .md file
             self.data_service.save_study_document(user, folder_topic, doc_name, study_doc)
 
             # Update index
-            self._update_index_via_service(user, folder_topic, questions, tags)
+            added_count = self._update_index_via_service(user, folder_topic, questions, tags)
             self._register_saved_artifacts(
                 user=user,
                 folder_topic=folder_topic,
                 doc_name=doc_name,
                 result=result,
                 is_new_folder=is_new_folder,
+                question_count=added_count,
             )
 
             if is_new_folder:
                 say(
-                    f"*Done!* Created {len(questions)} study questions across Recall, Explain, Apply, and Connect.\n\n"
+                    f"*Done!* Created {added_count} study questions across Recall, Explain, Apply, and Connect.\n\n"
                     f"Say *quiz me* to start, or *explain it* to walk through it."
+                )
+            elif added_count == 0:
+                say(
+                    f"*Done!* Saved the notes under *{folder_topic}*, but I did not add duplicate questions.\n\n"
+                    f"Say *quiz me* to review what is already there, or *explain it* to walk through it."
                 )
             else:
                 say(
-                    f"*Done!* Added {len(questions)} new questions to your notes.\n\n"
+                    f"*Done!* Added {added_count} new questions to your notes.\n\n"
                     f"Say *quiz me* to start, or *explain it* to walk through it."
                 )
 
@@ -295,7 +317,7 @@ class UploadHandler:
                 "status": "saved",
                 "topic": folder_topic,
                 "doc_name": doc_name,
-                "question_count": len(questions),
+                "question_count": added_count,
                 "is_new_folder": is_new_folder,
             }
 
@@ -316,10 +338,14 @@ class UploadHandler:
         doc_name: str,
         result: Dict[str, Any],
         is_new_folder: bool,
+        question_count: int,
     ):
         """Register notes and question outputs in the artifact store."""
         source_label = result.get("source") or "uploaded material"
         source_path = f"{folder_topic}/{doc_name}.md"
+        if self._artifact_exists(user, source_path):
+            logger.info("Skipped duplicate artifact registration for %s", source_path)
+            return
 
         self.artifact_store.add_artifact(
             user_id=user,
@@ -342,7 +368,7 @@ class UploadHandler:
             source_path=source_path,
             metadata={
                 "tags": result.get("tags", []),
-                "question_count": len(result.get("questions", [])),
+                "question_count": question_count,
             },
         )
 
@@ -354,10 +380,35 @@ class UploadHandler:
             source_path=source_path,
             source_artifact_id=notes_artifact.artifact_id,
             metadata={
-                "question_count": len(result.get("questions", [])),
+                "question_count": question_count,
                 "tags": result.get("tags", []),
             },
         )
+
+    def _is_duplicate_document(self, user: str, folder_topic: str, doc_name: str, questions: list) -> bool:
+        """Return True for exact re-uploads that would only duplicate existing review data."""
+        if not hasattr(self.data_service, "study_document_exists"):
+            return False
+        try:
+            if not self.data_service.study_document_exists(user, folder_topic, doc_name):
+                return False
+        except Exception:
+            return False
+
+        index_data = self.data_service.get_topic_index(user, folder_topic)
+        existing_ids = {q.get("id") for q in index_data.get("questions", []) if q.get("id")}
+        incoming_ids = {q.get("id") for q in questions if q.get("id")}
+        return bool(incoming_ids) and incoming_ids.issubset(existing_ids)
+
+    def _artifact_exists(self, user: str, source_path: str) -> bool:
+        """Return True when this source path is already registered as an artifact."""
+        try:
+            return any(
+                artifact.source_path == source_path
+                for artifact in self.artifact_store.list_artifacts(user)
+            )
+        except Exception:
+            return False
 
     def _save_pending_state(self, user_id: str):
         """Persist pending upload confirmation state if the data service supports it."""
@@ -388,7 +439,7 @@ class UploadHandler:
             except Exception as e:
                 logger.warning(f"Could not clear pending upload state for {user_id}: {e}")
 
-    def _update_index_via_service(self, user: str, topic: str, questions: list, tags: list):
+    def _update_index_via_service(self, user: str, topic: str, questions: list, tags: list) -> int:
         """Load, update, and save the topic index via data service."""
         index_data = self.data_service.get_topic_index(user, topic)
 
@@ -403,10 +454,14 @@ class UploadHandler:
             q["tags"] = tags
 
         existing_ids = {q["id"] for q in index_data.get("questions", [])}
+        added_count = 0
         for q in questions:
             if q["id"] not in existing_ids:
                 index_data["questions"].append(q)
+                existing_ids.add(q["id"])
+                added_count += 1
 
         index_data["last_updated"] = date.today().isoformat()
         self.data_service.update_topic_index(user, topic, index_data)
-        logger.info(f"Updated index for {user}/{topic}: {len(questions)} new questions")
+        logger.info(f"Updated index for {user}/{topic}: {added_count} new questions")
+        return added_count

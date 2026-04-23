@@ -145,7 +145,25 @@ class SofiOrchestrator:
             ],
         ):
             return "recall_context"
-        if self._matches_any(text, ["quiz me", "test me", "review", "practice this topic"]):
+        if self._matches_any(
+            text,
+            [
+                "quiz me",
+                "test me",
+                "review",
+                "practice this topic",
+                "give me recall questions",
+                "recall questions",
+                "ask me recall questions",
+                "give me explain questions",
+                "explain questions",
+                "give me apply questions",
+                "apply questions",
+                "give me connect questions",
+                "connect questions",
+                "ask me questions",
+            ],
+        ):
             return "review"
         if self._matches_any(text, ["study plan", "curriculum", "plan my study", "plan two weeks", "make me a plan"]):
             return "plan_study"

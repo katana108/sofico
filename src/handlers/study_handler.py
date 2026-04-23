@@ -84,6 +84,22 @@ class StudyHandler:
 
         return None
 
+    def _extract_category_filter(self, text: str) -> str:
+        """Extract a requested question category like Recall or Apply."""
+        lowered = text.lower()
+        category_map = {
+            "recall": "Recall",
+            "explain": "Explain",
+            "apply": "Apply",
+            "connect": "Connect",
+        }
+        if "question" not in lowered and "quiz" not in lowered and "test" not in lowered:
+            return ""
+        for token, category in category_map.items():
+            if token in lowered:
+                return category
+        return ""
+
     def _start_session(
         self,
         user: str,
@@ -94,15 +110,23 @@ class StudyHandler:
         """Start a new study session"""
         # Check for topic filter
         topic_filter = self._extract_topic_filter(text)
+        category_filter = self._extract_category_filter(text)
 
         if topic_filter:
             say(f"Looking for questions on *{topic_filter}*...")
+        elif category_filter:
+            say(f"Looking for *{category_filter}* questions...")
         else:
             say("Let me find your due questions...")
 
         try:
             # Get due questions, optionally filtered by topic
             questions = self.gitlab.get_due_questions(user, topic_filter=topic_filter)
+            if category_filter:
+                questions = [
+                    q for q in questions
+                    if str(q.get("category", "")).lower() == category_filter.lower()
+                ]
 
             if not questions:
                 if topic_filter:
@@ -121,6 +145,12 @@ class StudyHandler:
                             f"Available topics: {topics_list}"
                         )
                         return
+                elif category_filter:
+                    say(
+                        f"No *{category_filter}* questions are due right now. "
+                        "You can ask for another category or say `quiz me` for all due questions."
+                    )
+                    return
                 else:
                     say(
                         "No questions due for review today! "

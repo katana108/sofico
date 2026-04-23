@@ -560,6 +560,27 @@ Example scenarios:
 - Smoke test run: temporary pod-like `SOFI_LEARNERS_PATH`, stale `profile.yaml` with `Anita`, completed onboarding with `Anna`, stale unversioned onboarding state, and four topic folders. Confirmed onboarding runs, both V2 and legacy profile use `Anna`, stale state is deleted, all four topics list, and missing `electromagnetism` is reported as not found.
 - Design rule: imported legacy state may be used as seed data, but it must never be treated as proof that V2 onboarding is complete.
 
+## 2026-04-22 Duplicate Upload And Quiz Handoff Fix
+
+- Bug: exact re-upload of the same study document could overwrite the Markdown file, leave the question index unchanged, and still register duplicate artifact entries. The learner then saw the same paper listed multiple times.
+- Bug: upload completion text always said `Created/Added N questions` based on generated questions, not the actual number inserted into `_index.yaml`.
+- Bug: while an explanation session was active, `quiz me` could leak a backend handoff message instead of cleanly starting review.
+- Fix: `UploadHandler` now treats an exact existing `topic/doc_name.md` plus already-indexed question IDs as a duplicate and skips saving notes, adding questions, and registering artifacts.
+- Fix: `_update_index_via_service` now returns the actual inserted question count, so messages and artifact metadata reflect what was really added.
+- Fix: explanation action `quiz` now starts the review session through `StudyHandler` instead of reporting the handoff.
+- Smoke test run: first upload of `consciousness/em-field-consciousness.md` created one indexed question and three artifact records; second exact upload stayed at one question and three artifacts and returned `status: duplicate`.
+- Design rule: `_index.yaml` is the internal Anki-style card source of truth. Markdown stores readable notes and answers; `_index.yaml` stores review scheduling fields used by SM-2.
+
+## 2026-04-22 Orchestrator-First Active Mode Fix
+
+- Bug: active explanation/quiz modes could capture a learner message before the orchestrator classified it. Example: `can you give me recall questions?` during explanation was treated as an explanation follow-up instead of a quiz request.
+- Fix: `SessionController.handle_input` now asks the orchestrator for capability first, then lets active modes continue only when the new message is ordinary conversation for that mode.
+- Fix: review-category requests such as `recall questions`, `apply questions`, `explain questions`, and `connect questions` route to `review`.
+- Fix: `StudyHandler` can filter a new quiz session by question category, so `can you give me recall questions?` starts a Recall-only review when due Recall cards exist.
+- Fix: document ingestion now generates a `## Learning Notes` section before `## Anki Questions`, preserving the existing parsing boundary while making notes more structured and learner-readable.
+- Smoke test run: orchestrator selected `review` for `can you give me recall questions?`, `show_artifacts` for `what questions did you make?`, and a fake active explanation no longer captured a recall-question request.
+- Design rule: the orchestrator is the front door. Active workflows are rooms; they should not own a message until the front door has checked whether the learner is asking to switch rooms.
+
 ## Update Template
 
 When updating this file in future sessions, add:
