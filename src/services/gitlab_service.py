@@ -5,6 +5,7 @@ Reads and writes learner data from GitLab repos
 
 import os
 import logging
+import copy
 import yaml
 from datetime import date, datetime
 from typing import List, Dict, Any, Optional
@@ -366,6 +367,77 @@ average_score: {avg_score:.2f}
             logger.error(f"Could not save study document for {user_id}: {e}")
             raise
 
+    def save_document_bundle(
+        self,
+        user_id: str,
+        manifest: dict,
+        source_content: str,
+        notes_content: str,
+        questions: list,
+    ):
+        """Persist the canonical per-document bundle to GitLab."""
+        try:
+            project = self.gl.projects.get(self.base_project)
+            learner_path = f"{self.learners_path}/{self._user_folder(user_id)}"
+            doc_id = manifest.get("doc_id", "")
+            base = f"{learner_path}/documents/{doc_id}"
+            existing = self.get_document_manifest(user_id, doc_id)
+            merged_manifest = self._merge_document_manifest(existing, manifest)
+            self._write_file(
+                project,
+                f"{base}/manifest.yaml",
+                yaml.dump(merged_manifest, default_flow_style=False, allow_unicode=True),
+            )
+            self._write_file(project, f"{base}/source.md", source_content or "")
+            self._write_file(project, f"{base}/notes.md", notes_content or "")
+            self._write_file(
+                project,
+                f"{base}/questions.yaml",
+                yaml.dump({"questions": questions or []}, default_flow_style=False, allow_unicode=True),
+            )
+        except Exception as e:
+            logger.error(f"Could not save document bundle for {user_id}: {e}")
+            raise
+
+    def get_document_manifest(self, user_id: str, doc_id: str) -> dict:
+        """Load one document manifest from GitLab, or return empty dict."""
+        try:
+            if not doc_id:
+                return {}
+            project = self.gl.projects.get(self.base_project)
+            learner_path = f"{self.learners_path}/{self._user_folder(user_id)}"
+            content = self._read_file(project, f"{learner_path}/documents/{doc_id}/manifest.yaml")
+            return yaml.safe_load(content) or {}
+        except Exception:
+            return {}
+
+    def list_document_manifests(self, user_id: str) -> List[dict]:
+        """List all document manifests for a learner."""
+        try:
+            project = self.gl.projects.get(self.base_project)
+            learner_path = f"{self.learners_path}/{self._user_folder(user_id)}"
+            doc_ids = self._list_folders(project, f"{learner_path}/documents")
+            manifests = []
+            for doc_id in sorted(doc_ids):
+                manifest = self.get_document_manifest(user_id, doc_id)
+                if manifest:
+                    manifests.append(manifest)
+            return manifests
+        except Exception:
+            return []
+
+    def get_topic_document_manifests(self, user_id: str, topic: str) -> List[dict]:
+        """Return manifests whose classification includes the requested topic."""
+        topic_lower = topic.lower().strip()
+        return [
+            manifest
+            for manifest in self.list_document_manifests(user_id)
+            if topic_lower in {
+                str(item).lower().strip()
+                for item in ((manifest.get("classification") or {}).get("topics", []) or [])
+            }
+        ]
+
     def study_document_exists(self, user_id: str, topic: str, doc_name: str) -> bool:
         """Return True when the exact study document already exists."""
         try:
@@ -708,3 +780,24 @@ average_score: {avg_score:.2f}
                 "content": content,
                 "commit_message": f"Create {path}"
             })
+
+    def _merge_document_manifest(self, existing: dict, new: dict) -> dict:
+        """Merge topic memberships and preserve existing timestamps when rewriting."""
+        if not existing:
+            return copy.deepcopy(new)
+
+        merged = copy.deepcopy(existing)
+        merged.update(copy.deepcopy(new))
+        merged["created_at"] = existing.get("created_at", new.get("created_at", ""))
+
+        existing_topics = list((((existing.get("classification") or {}).get("topics")) or []))
+        new_topics = list((((new.get("classification") or {}).get("topics")) or []))
+        merged.setdefault("classification", {})
+        merged["classification"]["topics"] = list(dict.fromkeys(existing_topics + new_topics))
+
+        existing_memberships = list((((existing.get("storage") or {}).get("topic_memberships")) or []))
+        new_memberships = list((((new.get("storage") or {}).get("topic_memberships")) or []))
+        merged.setdefault("storage", {})
+        merged["storage"]["topic_memberships"] = list(dict.fromkeys(existing_memberships + new_memberships))
+        merged["updated_at"] = new.get("updated_at", existing.get("updated_at", ""))
+        return merged

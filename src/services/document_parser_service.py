@@ -52,7 +52,8 @@ class DocumentParserService:
                 "study_document": "markdown content",
                 "topic": "topic-name",
                 "questions": [...],  # for index update
-                "tags": [...]
+                "tags": [...],
+                "metadata": {...}
             }
         """
         try:
@@ -95,7 +96,9 @@ class DocumentParserService:
                 "topic": metadata["topic"],
                 "questions": questions,
                 "tags": metadata["tags"],
-                "source": metadata.get("source", "uploaded document")
+                "source": metadata.get("source", "uploaded document"),
+                "metadata": metadata,
+                "raw_source_content": content,
             }
 
         except Exception as e:
@@ -207,8 +210,19 @@ Create a study document following this exact format:
 ---
 topic: "[identify the main topic - use lowercase with hyphens, e.g., 'portuguese-verbs' or 'ai-consciousness']"
 source: "[title or description of source material]"
+doc_type: "[paper | book | article | blog_post | note_set | lesson | transcript | other]"
+authors: ["Author One", "Author Two"]
+year: 2022
+venue: "[journal / site / publisher / source venue if known]"
 created: {date.today().isoformat()}
 tags: ["tag1", "tag2", "tag3"]
+subtopics: ["subtopic-1", "subtopic-2"]
+disciplines: ["discipline-1", "discipline-2"]
+schools_of_thought: ["school-1"]
+theories: ["theory-1"]
+key_concepts: ["concept-1", "concept-2", "concept-3"]
+keywords: ["keyword-1", "keyword-2", "keyword-3"]
+summary_short: "[one sentence summary of the core claim or contribution]"
 ---
 
 # [Title]
@@ -331,6 +345,11 @@ For a technical/procedural source, give the process or system structure.]
    - Be specific but concise (2-4 words max)
    - Should work well as a folder name
 
+5. **Metadata filling:**
+   - Fill what you can from the text
+   - If a field is not clearly supported, leave it empty or use an empty list
+   - Do not invent authors, year, venue, school, or theory
+
 5. **Adapt difficulty to learner level ({level})**
 
 Output ONLY the markdown study document. No other text."""
@@ -340,7 +359,19 @@ Output ONLY the markdown study document. No other text."""
         metadata = {
             "topic": "unknown",
             "tags": [],
-            "source": "uploaded document"
+            "source": "uploaded document",
+            "doc_type": "",
+            "authors": [],
+            "year": None,
+            "venue": "",
+            "subtopics": [],
+            "disciplines": [],
+            "schools_of_thought": [],
+            "theories": [],
+            "key_concepts": [],
+            "keywords": [],
+            "summary_short": "",
+            "title": "",
         }
 
         try:
@@ -351,12 +382,24 @@ Output ONLY the markdown study document. No other text."""
                     frontmatter = yaml.safe_load(parts[1])
                     metadata.update({
                         "topic": frontmatter.get("topic", "unknown"),
-                        "tags": frontmatter.get("tags", []),
-                        "source": frontmatter.get("source", "uploaded document")
+                        "tags": self._clean_list(frontmatter.get("tags", [])),
+                        "source": frontmatter.get("source", "uploaded document"),
+                        "doc_type": str(frontmatter.get("doc_type", "") or "").strip(),
+                        "authors": self._clean_list(frontmatter.get("authors", [])),
+                        "year": self._coerce_int(frontmatter.get("year")),
+                        "venue": str(frontmatter.get("venue", "") or "").strip(),
+                        "subtopics": self._clean_list(frontmatter.get("subtopics", [])),
+                        "disciplines": self._clean_list(frontmatter.get("disciplines", [])),
+                        "schools_of_thought": self._clean_list(frontmatter.get("schools_of_thought", [])),
+                        "theories": self._clean_list(frontmatter.get("theories", [])),
+                        "key_concepts": self._clean_list(frontmatter.get("key_concepts", [])),
+                        "keywords": self._clean_list(frontmatter.get("keywords", [])),
+                        "summary_short": str(frontmatter.get("summary_short", "") or "").strip(),
                     })
         except Exception as e:
             logger.warning(f"Could not parse frontmatter: {e}")
 
+        metadata["title"] = self._extract_title(study_doc)
         return metadata
 
     def _extract_questions(self, study_doc: str, topic: str) -> list:
@@ -368,6 +411,7 @@ Output ONLY the markdown study document. No other text."""
             current_category = None
             current_q_num = None
             current_q_text = None
+            current_answer = None
 
             for line in lines:
                 line = line.strip()
@@ -382,13 +426,16 @@ Output ONLY the markdown study document. No other text."""
                     # Start tracking new question (saved only when its answer is found)
                     current_q_num = line.split(':**')[0].replace('**', '')
                     current_q_text = line.split(':**', 1)[1].strip()
+                    current_answer = None
 
                 elif line.startswith('**A') and ':**' in line:
                     # Save the question when we hit its answer
+                    current_answer = line.split(':**', 1)[1].strip()
                     if current_q_num and current_q_text and current_category:
                         questions.append({
                             "id": f"{topic}.md#{current_q_num}",
                             "text": current_q_text,
+                            "answer": current_answer,
                             "category": current_category,
                             "tags": [],
                             "mastery": 0.0,
@@ -401,12 +448,42 @@ Output ONLY the markdown study document. No other text."""
                         })
                         current_q_num = None
                         current_q_text = None
+                        current_answer = None
 
         except Exception as e:
             logger.warning(f"Could not extract questions: {e}")
 
         logger.info(f"Extracted {len(questions)} questions from study document")
         return questions
+
+    def _extract_title(self, study_doc: str) -> str:
+        """Extract the first markdown H1 title from the study document."""
+        for raw_line in study_doc.splitlines():
+            line = raw_line.strip()
+            if line.startswith("# "):
+                return line[2:].strip()
+        return ""
+
+    def _clean_list(self, value: Any) -> list[str]:
+        """Normalize frontmatter scalars/lists into a string list."""
+        if not value:
+            return []
+        raw_items = value if isinstance(value, list) else [value]
+        cleaned = []
+        for item in raw_items:
+            text = str(item or "").strip()
+            if text:
+                cleaned.append(text)
+        return list(dict.fromkeys(cleaned))
+
+    def _coerce_int(self, value: Any) -> Optional[int]:
+        """Convert optional numeric frontmatter fields."""
+        if value in (None, ""):
+            return None
+        try:
+            return int(str(value).strip())
+        except Exception:
+            return None
 
     def find_matching_topic(self, topic: str, tags: list, existing_topics: list) -> dict:
         """

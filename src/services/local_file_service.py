@@ -5,6 +5,7 @@ Reads learner data from local filesystem (for testing without GitLab)
 
 import os
 import logging
+import copy
 import yaml
 from pathlib import Path
 from datetime import date
@@ -595,6 +596,70 @@ average_score: {avg_score:.2f}
         (topic_path / f"{doc_name}.md").write_text(content, encoding="utf-8")
         logger.info(f"Saved study document {topic}/{doc_name}.md for {user_id}")
 
+    def save_document_bundle(
+        self,
+        user_id: str,
+        manifest: dict,
+        source_content: str,
+        notes_content: str,
+        questions: list,
+    ):
+        """Persist the canonical per-document bundle."""
+        document_path = self._document_path(user_id, manifest.get("doc_id", ""))
+        document_path.mkdir(parents=True, exist_ok=True)
+
+        existing = self.get_document_manifest(user_id, manifest.get("doc_id", ""))
+        merged_manifest = self._merge_document_manifest(existing, manifest)
+
+        (document_path / "manifest.yaml").write_text(
+            yaml.dump(merged_manifest, default_flow_style=False, allow_unicode=True),
+            encoding="utf-8",
+        )
+        (document_path / "source.md").write_text(source_content or "", encoding="utf-8")
+        (document_path / "notes.md").write_text(notes_content or "", encoding="utf-8")
+        (document_path / "questions.yaml").write_text(
+            yaml.dump({"questions": questions or []}, default_flow_style=False, allow_unicode=True),
+            encoding="utf-8",
+        )
+
+    def get_document_manifest(self, user_id: str, doc_id: str) -> dict:
+        """Load one document manifest, or return empty dict."""
+        if not doc_id:
+            return {}
+        path = self._document_path(user_id, doc_id) / "manifest.yaml"
+        if not path.exists():
+            return {}
+        try:
+            return yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+        except Exception:
+            return {}
+
+    def list_document_manifests(self, user_id: str) -> List[dict]:
+        """Load all known document manifests for one learner."""
+        documents_path = self.base_path / self._user_folder(user_id) / "documents"
+        if not documents_path.exists():
+            return []
+        manifests = []
+        for item in sorted(documents_path.iterdir()):
+            if not item.is_dir():
+                continue
+            manifest = self.get_document_manifest(user_id, item.name)
+            if manifest:
+                manifests.append(manifest)
+        return manifests
+
+    def get_topic_document_manifests(self, user_id: str, topic: str) -> List[dict]:
+        """Return manifests whose classification includes the requested topic."""
+        topic_lower = topic.lower().strip()
+        return [
+            manifest
+            for manifest in self.list_document_manifests(user_id)
+            if topic_lower in {
+                str(item).lower().strip()
+                for item in ((manifest.get("classification") or {}).get("topics", []) or [])
+            }
+        ]
+
     def study_document_exists(self, user_id: str, topic: str, doc_name: str) -> bool:
         """Return True when the exact study document already exists."""
         path = self.base_path / self._user_folder(user_id) / "topics" / topic / f"{doc_name}.md"
@@ -723,3 +788,28 @@ average_score: {avg_score:.2f}
             return notes
 
         return ""
+
+    def _document_path(self, user_id: str, doc_id: str) -> Path:
+        """Return the canonical storage path for one document bundle."""
+        return self.base_path / self._user_folder(user_id) / "documents" / doc_id
+
+    def _merge_document_manifest(self, existing: dict, new: dict) -> dict:
+        """Merge topic memberships and preserve existing timestamps when rewriting."""
+        if not existing:
+            return copy.deepcopy(new)
+
+        merged = copy.deepcopy(existing)
+        merged.update(copy.deepcopy(new))
+        merged["created_at"] = existing.get("created_at", new.get("created_at", ""))
+
+        existing_topics = list((((existing.get("classification") or {}).get("topics")) or []))
+        new_topics = list((((new.get("classification") or {}).get("topics")) or []))
+        merged.setdefault("classification", {})
+        merged["classification"]["topics"] = list(dict.fromkeys(existing_topics + new_topics))
+
+        existing_memberships = list((((existing.get("storage") or {}).get("topic_memberships")) or []))
+        new_memberships = list((((new.get("storage") or {}).get("topic_memberships")) or []))
+        merged.setdefault("storage", {})
+        merged["storage"]["topic_memberships"] = list(dict.fromkeys(existing_memberships + new_memberships))
+        merged["updated_at"] = new.get("updated_at", existing.get("updated_at", ""))
+        return merged

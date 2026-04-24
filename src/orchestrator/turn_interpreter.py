@@ -122,6 +122,7 @@ Examples:
 - "look into Ward paper and see what he says about my question" -> capability "explain", intent "answer_from_saved_document", target.document_hint "Ward".
 - "can you explain how electromagnetic fields give rise to valenced experience?" when a matching saved document exists -> capability "explain", intent "answer_from_saved_document".
 - "quiz me on Ward" -> capability "review", intent "start_quiz", target.document_hint "Ward".
+- "make notes for the Ward paper" -> capability "create_study_artifacts", intent "create_notes_from_existing", target.document_hint "Ward".
 
 Return exactly this JSON shape:
 {{
@@ -160,11 +161,16 @@ Return exactly this JSON shape:
                     "notes_available": topic.notes_available,
                     "documents": [
                         {
+                            "doc_id": doc.doc_id,
                             "title": doc.title,
                             "source_path": doc.source_path,
                             "artifact_type": doc.artifact_type,
+                            "doc_type": doc.doc_type,
+                            "authors": doc.authors,
+                            "year": doc.year,
                             "question_count": doc.question_count,
                             "tags": doc.tags,
+                            "summary_short": doc.summary_short,
                         }
                         for doc in topic.documents[:12]
                     ],

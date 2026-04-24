@@ -24,12 +24,17 @@ class DocumentContext:
 
     title: str
     topic: str
+    doc_id: str = ""
     source_path: str = ""
     artifact_id: str = ""
     artifact_type: str = ""
+    doc_type: str = ""
+    authors: List[str] = field(default_factory=list)
+    year: int | None = None
     question_count: int = 0
     tags: List[str] = field(default_factory=list)
     source_label: str = ""
+    summary_short: str = ""
 
 
 @dataclass
@@ -233,6 +238,7 @@ class SoficoContextEngine:
         questions: List[Dict[str, Any]],
     ) -> List[DocumentContext]:
         docs_by_path: Dict[str, DocumentContext] = {}
+        docs_by_id: Dict[str, DocumentContext] = {}
 
         for artifact in artifacts:
             source_path = artifact.source_path or artifact.metadata.get("doc_name", "")
@@ -244,12 +250,17 @@ class SoficoContextEngine:
             docs_by_path[key] = DocumentContext(
                 title=title,
                 topic=topic,
+                doc_id=str(artifact.metadata.get("doc_id", "") or ""),
                 source_path=source_path,
                 artifact_id=artifact.artifact_id,
                 artifact_type=artifact.artifact_type.value,
+                doc_type=str(artifact.metadata.get("doc_type", "") or ""),
+                authors=list(artifact.metadata.get("authors", []) or []),
+                year=artifact.metadata.get("year"),
                 question_count=int(artifact.metadata.get("question_count", 0) or 0),
                 tags=list(artifact.metadata.get("tags", []) or []),
                 source_label=artifact.metadata.get("source_label", ""),
+                summary_short=str(artifact.metadata.get("summary_short", "") or ""),
             )
 
         for filename in self._topic_document_names(user_id, topic):
@@ -265,7 +276,39 @@ class SoficoContextEngine:
                 ),
             )
 
-        return list(docs_by_path.values())
+        for manifest in self._topic_document_manifests(user_id, topic):
+            doc_id = str(manifest.get("doc_id", "") or "")
+            storage = manifest.get("storage", {}) or {}
+            bibliography = manifest.get("bibliography", {}) or {}
+            learning = manifest.get("learning", {}) or {}
+            knowledge = manifest.get("knowledge", {}) or {}
+            source = manifest.get("source", {}) or {}
+            primary_path = str(storage.get("legacy_topic_document_path", "") or "")
+            source_path = primary_path.replace("topics/", "", 1) if primary_path.startswith("topics/") else primary_path
+            enriched = DocumentContext(
+                title=str(manifest.get("display_title") or manifest.get("title") or doc_id),
+                topic=topic,
+                doc_id=doc_id,
+                source_path=source_path,
+                artifact_type="document_manifest",
+                doc_type=str(manifest.get("doc_type", "") or ""),
+                authors=list(bibliography.get("authors", []) or []),
+                year=bibliography.get("year"),
+                question_count=int(learning.get("question_count", 0) or 0),
+                tags=list(knowledge.get("keywords", []) or []),
+                source_label=str(source.get("source_label", "") or ""),
+                summary_short=str(learning.get("summary_short", "") or ""),
+            )
+            if doc_id:
+                docs_by_id[doc_id] = enriched
+            if source_path:
+                docs_by_path[source_path] = enriched
+
+        merged: List[DocumentContext] = list(docs_by_path.values())
+        for doc_id, document in docs_by_id.items():
+            if doc_id and all(existing.doc_id != doc_id for existing in merged):
+                merged.append(document)
+        return merged
 
     def _artifacts_by_topic(self, user_id: str) -> Dict[str, List[StudyArtifact]]:
         grouped: Dict[str, List[StudyArtifact]] = {}
@@ -282,6 +325,14 @@ class SoficoContextEngine:
             return []
         try:
             return list(self.data_service.list_topic_documents(user_id, topic))
+        except Exception:
+            return []
+
+    def _topic_document_manifests(self, user_id: str, topic: str) -> List[Dict[str, Any]]:
+        if not self.data_service or not hasattr(self.data_service, "get_topic_document_manifests"):
+            return []
+        try:
+            return list(self.data_service.get_topic_document_manifests(user_id, topic))
         except Exception:
             return []
 

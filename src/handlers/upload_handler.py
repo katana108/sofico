@@ -11,6 +11,11 @@ from datetime import date
 from typing import Dict, Any, Optional
 
 from orchestrator.artifact_store import ArtifactStore
+from orchestrator.document_manifest import (
+    build_document_manifest,
+    build_topic_document_entry,
+    extract_learning_notes,
+)
 from orchestrator.models import StudyArtifactType
 from services.document_parser_service import DocumentParserService
 from services.file_extraction_service import FileExtractionService
@@ -268,6 +273,40 @@ class UploadHandler:
             duplicate = self._is_duplicate_document(user, folder_topic, doc_name, questions)
 
             if duplicate:
+                manifest = self._resolve_canonical_manifest(
+                    user,
+                    build_document_manifest(
+                        parsed_result=result,
+                        raw_source_content=str(result.get("raw_source_content") or ""),
+                        folder_topic=folder_topic,
+                        doc_name=doc_name,
+                    ),
+                )
+                notes_content = extract_learning_notes(study_doc)
+                if hasattr(self.data_service, "save_document_bundle"):
+                    self.data_service.save_document_bundle(
+                        user,
+                        manifest,
+                        str(result.get("raw_source_content") or ""),
+                        notes_content,
+                        questions,
+                    )
+                self._update_index_via_service(
+                    user,
+                    folder_topic,
+                    [],
+                    tags,
+                    document_entry=build_topic_document_entry(manifest),
+                )
+                self._register_saved_artifacts(
+                    user=user,
+                    folder_topic=folder_topic,
+                    doc_name=doc_name,
+                    result=result,
+                    is_new_folder=is_new_folder,
+                    question_count=0,
+                    manifest=manifest,
+                )
                 say(
                     f"I already have *{doc_name}* under *{folder_topic}*, "
                     "so I did not create duplicate notes or review questions."
@@ -280,13 +319,39 @@ class UploadHandler:
                     "question_count": 0,
                     "is_new_folder": is_new_folder,
                     "duplicate": True,
+                    "doc_id": manifest.get("doc_id", ""),
                 }
 
             # Save the .md file
             self.data_service.save_study_document(user, folder_topic, doc_name, study_doc)
 
+            manifest = self._resolve_canonical_manifest(
+                user,
+                build_document_manifest(
+                    parsed_result=result,
+                    raw_source_content=str(result.get("raw_source_content") or ""),
+                    folder_topic=folder_topic,
+                    doc_name=doc_name,
+                ),
+            )
+            notes_content = extract_learning_notes(study_doc)
+            if hasattr(self.data_service, "save_document_bundle"):
+                self.data_service.save_document_bundle(
+                    user,
+                    manifest,
+                    str(result.get("raw_source_content") or ""),
+                    notes_content,
+                    questions,
+                )
+
             # Update index
-            added_count = self._update_index_via_service(user, folder_topic, questions, tags)
+            added_count = self._update_index_via_service(
+                user,
+                folder_topic,
+                questions,
+                tags,
+                document_entry=build_topic_document_entry(manifest),
+            )
             self._register_saved_artifacts(
                 user=user,
                 folder_topic=folder_topic,
@@ -294,6 +359,7 @@ class UploadHandler:
                 result=result,
                 is_new_folder=is_new_folder,
                 question_count=added_count,
+                manifest=manifest,
             )
 
             if is_new_folder:
@@ -319,6 +385,7 @@ class UploadHandler:
                 "doc_name": doc_name,
                 "question_count": added_count,
                 "is_new_folder": is_new_folder,
+                "doc_id": manifest.get("doc_id", ""),
             }
 
         except Exception as e:
@@ -339,6 +406,7 @@ class UploadHandler:
         result: Dict[str, Any],
         is_new_folder: bool,
         question_count: int,
+        manifest: Optional[Dict[str, Any]] = None,
     ):
         """Register notes and question outputs in the artifact store."""
         source_label = result.get("source") or "uploaded material"
@@ -352,11 +420,15 @@ class UploadHandler:
             artifact_type=StudyArtifactType.UPLOADED_SOURCE,
             title=source_label,
             topic=folder_topic,
-            source_path=source_path if is_new_folder else "",
+            source_path=source_path,
             metadata={
                 "source_label": source_label,
                 "source_kind": "ingested_material",
                 "doc_name": doc_name,
+                "doc_id": (manifest or {}).get("doc_id", ""),
+                "doc_type": (manifest or {}).get("doc_type", ""),
+                "authors": ((((manifest or {}).get("bibliography") or {}).get("authors")) or []),
+                "year": (((manifest or {}).get("bibliography") or {}).get("year")),
             },
         )
 
@@ -369,6 +441,11 @@ class UploadHandler:
             metadata={
                 "tags": result.get("tags", []),
                 "question_count": question_count,
+                "doc_id": (manifest or {}).get("doc_id", ""),
+                "summary_short": (((manifest or {}).get("learning") or {}).get("summary_short", "")),
+                "authors": ((((manifest or {}).get("bibliography") or {}).get("authors")) or []),
+                "year": (((manifest or {}).get("bibliography") or {}).get("year")),
+                "doc_type": (manifest or {}).get("doc_type", ""),
             },
         )
 
@@ -382,6 +459,8 @@ class UploadHandler:
             metadata={
                 "question_count": question_count,
                 "tags": result.get("tags", []),
+                "doc_id": (manifest or {}).get("doc_id", ""),
+                "doc_type": (manifest or {}).get("doc_type", ""),
             },
         )
 
@@ -409,6 +488,44 @@ class UploadHandler:
             )
         except Exception:
             return False
+
+    def _resolve_canonical_manifest(self, user: str, manifest: Dict[str, Any]) -> Dict[str, Any]:
+        """Reuse an existing content-backed document identity when the source hash matches."""
+        source_hash = str((((manifest.get("source") or {}).get("source_hash")) or "")).strip()
+        if not source_hash or not hasattr(self.data_service, "list_document_manifests"):
+            return manifest
+
+        try:
+            existing = next(
+                (
+                    item
+                    for item in self.data_service.list_document_manifests(user)
+                    if str((((item.get("source") or {}).get("source_hash")) or "")).strip() == source_hash
+                ),
+                {},
+            )
+        except Exception:
+            existing = {}
+
+        if not existing or not existing.get("doc_id"):
+            return manifest
+
+        resolved = dict(manifest)
+        resolved["doc_id"] = existing["doc_id"]
+
+        classification = dict(resolved.get("classification") or {})
+        existing_topics = list((((existing.get("classification") or {}).get("topics")) or []))
+        new_topics = list((classification.get("topics")) or [])
+        classification["topics"] = list(dict.fromkeys(existing_topics + new_topics))
+        resolved["classification"] = classification
+
+        storage = dict(resolved.get("storage") or {})
+        existing_memberships = list((((existing.get("storage") or {}).get("topic_memberships")) or []))
+        new_memberships = list((storage.get("topic_memberships")) or [])
+        storage["topic_memberships"] = list(dict.fromkeys(existing_memberships + new_memberships))
+        storage["document_root"] = f"documents/{existing['doc_id']}"
+        resolved["storage"] = storage
+        return resolved
 
     def _save_pending_state(self, user_id: str):
         """Persist pending upload confirmation state if the data service supports it."""
@@ -439,7 +556,14 @@ class UploadHandler:
             except Exception as e:
                 logger.warning(f"Could not clear pending upload state for {user_id}: {e}")
 
-    def _update_index_via_service(self, user: str, topic: str, questions: list, tags: list) -> int:
+    def _update_index_via_service(
+        self,
+        user: str,
+        topic: str,
+        questions: list,
+        tags: list,
+        document_entry: Optional[Dict[str, Any]] = None,
+    ) -> int:
         """Load, update, and save the topic index via data service."""
         index_data = self.data_service.get_topic_index(user, topic)
 
@@ -447,8 +571,11 @@ class UploadHandler:
             index_data = {
                 "topic": topic,
                 "last_updated": date.today().isoformat(),
-                "questions": []
+                "questions": [],
+                "documents": [],
             }
+        index_data.setdefault("questions", [])
+        index_data.setdefault("documents", [])
 
         for q in questions:
             q["tags"] = tags
@@ -460,6 +587,15 @@ class UploadHandler:
                 index_data["questions"].append(q)
                 existing_ids.add(q["id"])
                 added_count += 1
+
+        if document_entry and document_entry.get("doc_id"):
+            existing_doc_ids = {
+                str(doc.get("doc_id", ""))
+                for doc in index_data.get("documents", [])
+                if isinstance(doc, dict)
+            }
+            if document_entry["doc_id"] not in existing_doc_ids:
+                index_data["documents"].append(document_entry)
 
         index_data["last_updated"] = date.today().isoformat()
         self.data_service.update_topic_index(user, topic, index_data)
