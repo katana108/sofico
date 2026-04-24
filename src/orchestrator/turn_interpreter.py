@@ -130,6 +130,7 @@ Examples:
 - "what were we working on?" -> capability "recall_context", intent "recall_recent_activity".
 - "how am I doing?" -> capability "show_progress", intent "show_learning_progress".
 - "make me a study plan" -> capability "plan_study", intent "create_study_plan".
+- "notes please" or "show me the notes" when a paper is in focus -> capability "explain", intent "show_saved_notes".
 - "tell me more about that" -> capability "converse", intent "continue_discussion".
 - "find me papers on consciousness" -> capability "research", intent "find_external_sources".
 
