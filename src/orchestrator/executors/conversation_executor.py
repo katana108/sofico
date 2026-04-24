@@ -68,7 +68,7 @@ class ConversationExecutor:
             )
 
         if capability == "explain":
-            explanation_outputs = ctx.hooks.try_start_explanation(ctx.turn.message)
+            explanation_outputs = ctx.hooks.try_start_explanation(ctx.turn.message, decision.target)
             if explanation_outputs:
                 return ExecutionResult(
                     capability=capability,
@@ -77,7 +77,7 @@ class ConversationExecutor:
                 )
 
         if capability == "converse" and ctx.hooks.should_continue_from_focus(ctx.turn.message):
-            explanation_outputs = ctx.hooks.try_start_explanation(ctx.turn.message)
+            explanation_outputs = ctx.hooks.try_start_explanation(ctx.turn.message, decision.target)
             if explanation_outputs:
                 return ExecutionResult(
                     capability=capability,

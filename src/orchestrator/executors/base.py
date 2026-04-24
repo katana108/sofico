@@ -27,7 +27,7 @@ class ControllerHooks:
     should_start_capture: Callable[[str, str], bool]
     should_auto_capture: Callable[[str, str], bool]
     infer_capture_intent: Callable[[str], str]
-    try_start_explanation: Callable[[str], List[str]]
+    try_start_explanation: Callable[[str, Optional[Dict[str, Any]]], List[str]]
     should_continue_from_focus: Callable[[str], bool]
     compose_teacher_reply: Callable[[str, str, OrchestratorBootstrapContext], str]
     show_artifacts: Callable[[str], List[str]]

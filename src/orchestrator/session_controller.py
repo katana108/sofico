@@ -253,8 +253,8 @@ class SessionController:
             should_start_capture=self._should_start_capture,
             should_auto_capture=self._should_auto_capture,
             infer_capture_intent=self._infer_capture_intent,
-            try_start_explanation=lambda user_input: self._strip_transport_prefixes(
-                self._try_start_explanation(user_input)
+            try_start_explanation=lambda user_input, target=None: self._strip_transport_prefixes(
+                self._try_start_explanation(user_input, target=target)
             ),
             should_continue_from_focus=self._should_continue_from_focus,
             compose_teacher_reply=self._compose_teacher_reply,
@@ -1184,10 +1184,16 @@ Rules:
         )
         return any(signal in lowered_input for signal in current_signals)
 
-    def _try_start_explanation(self, user_input: str) -> List[str]:
+    def _try_start_explanation(self, user_input: str, target: dict = None) -> List[str]:
         """Start explanation from explicit topic or current focus when possible."""
         available_topics = self.data_service.get_available_topics(self.user_id)
         resolved_topic = self._resolve_topic(user_input, available_topics)
+
+        if not resolved_topic and target:
+            hint = str((target.get("topic") or target.get("document_hint") or "")).strip()
+            if hint:
+                resolved_topic = self._resolve_topic(hint, available_topics)
+
         lowered = user_input.lower()
         if not resolved_topic and (
             any(token in lowered for token in ("this", "it", "that", "article", "paper", "text", "notes"))
