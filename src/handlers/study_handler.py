@@ -219,6 +219,76 @@ class StudyHandler:
             logger.error(f"Error starting session: {e}")
             say(f"Sorry, I couldn't start the session. Error: {str(e)}")
 
+    def start_document_session(
+        self,
+        user: str,
+        *,
+        artifact_title: str,
+        topic: str,
+        doc_name: str,
+        questions: List[Dict[str, Any]],
+        say,
+        preference_overrides: Optional[Dict[str, Any]] = None,
+    ):
+        """Start a document-scoped review session from one exact saved paper."""
+        if not questions:
+            say(f"I do not see saved questions for *{artifact_title}* yet.")
+            return
+
+        prepared_questions = [copy.deepcopy(question) for question in questions]
+        for question in prepared_questions:
+            question.setdefault("topic", topic)
+            question.setdefault("category", question.get("type", "Recall"))
+
+        try:
+            profile = self.response_service.profile_service.load_profile(user)
+            archetype = profile.get("character", {}).get("archetype", "sophia")
+            persona_description = profile.get("character", {}).get("persona_description")
+            communication_style = self.response_service.profile_service.get_communication_style(user)
+        except Exception:
+            archetype = "sophia"
+            persona_description = None
+            communication_style = {}
+
+        if preference_overrides:
+            communication_style = {
+                **communication_style,
+                **preference_overrides.get("communication", {}),
+                **preference_overrides.get("interaction_preferences", {}),
+            }
+
+        self.active_sessions[user] = {
+            "questions": prepared_questions,
+            "current_index": 0,
+            "results": [],
+            "started_at": date.today().isoformat(),
+            "archetype": archetype,
+            "preference_overrides": preference_overrides or {},
+            "communication_style": communication_style,
+            "scope_type": "document",
+            "scope_label": artifact_title,
+            "scope_topic": topic,
+            "scope_doc_name": doc_name,
+        }
+
+        start_msg = self.response_service.generate_session_opening(
+            artifact_title,
+            archetype,
+            persona_description=persona_description,
+            communication_style=communication_style,
+        )
+
+        say(
+            f"*Starting study session* - {len(prepared_questions)} questions\n"
+            f"Document: {artifact_title}\n"
+            f"Topic: {topic}\n\n"
+            f"{start_msg}\n\n"
+            f"---\n"
+            f"_Say `end` to stop · `customize` to change my style · `show progress` · `help`_"
+        )
+
+        self._ask_next_question(user, say)
+
     def repeat_current_question(self, user: str, say):
         """Re-ask the current question after a side conversation."""
         session = self.active_sessions.get(user)
@@ -230,7 +300,8 @@ class StudyHandler:
             return
         q = questions[idx]
         total = len(questions)
-        say(f"_Back to your quiz —_ _{idx + 1}/{total}_ — *{q['topic']}*\n\n{q['text']}")
+        scope_label = session.get("scope_label") or q.get("topic", "")
+        say(f"_Back to your quiz —_ _{idx + 1}/{total}_ — *{scope_label}*\n\n{q['text']}")
 
     def cancel_session(self, user: str):
         """Drop an active quiz session without sending the normal closing flow."""
@@ -262,7 +333,8 @@ class StudyHandler:
 
         q = questions[idx]
         total = len(questions)
-        say(f"_{idx + 1}/{total}_ — *{q['topic']}*\n\n{q['text']}")
+        scope_label = session.get("scope_label") or q.get("topic", "")
+        say(f"_{idx + 1}/{total}_ — *{scope_label}*\n\n{q['text']}")
 
     def _handle_message(
         self,
@@ -291,7 +363,14 @@ class StudyHandler:
         # Load topic notes for RAG context (lets Claude give richer hints)
         notes_context = ""
         try:
-            notes_context = self.gitlab.get_topic_notes(user, q.get("topic", ""))
+            if session.get("scope_type") == "document" and session.get("scope_topic") and session.get("scope_doc_name"):
+                notes_context = self.gitlab.get_study_document_notes(
+                    user,
+                    session.get("scope_topic", ""),
+                    session.get("scope_doc_name", ""),
+                )
+            if not notes_context:
+                notes_context = self.gitlab.get_topic_notes(user, q.get("topic", ""))
         except Exception:
             pass
 

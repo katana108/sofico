@@ -305,6 +305,9 @@ class SessionController:
             "test me",
             "give me",
             "ask me",
+            "ask questions",
+            "now ask questions",
+            "now questions",
             "recall questions",
             "explain questions",
             "apply questions",
@@ -333,6 +336,8 @@ class SessionController:
             "explanation_topic": explanation.get("topic", ""),
             "review_active": self.user_id in self.study_handler.active_sessions,
             "review_topic": review_topic,
+            "review_scope_type": review.get("scope_type", "") if isinstance(review, dict) else "",
+            "review_scope_label": review.get("scope_label", "") if isinstance(review, dict) else "",
             "review_question_index": review_index,
             "review_question_count": len(review_questions),
             "capture_active": bool(self.capture_state),
@@ -380,6 +385,16 @@ class SessionController:
             return False
         lowered = user_input.lower()
         escape_signals = (
+            "only this paper",
+            "only about this paper",
+            "just this paper",
+            "just this document",
+            "not all topics",
+            "not this topic",
+            "now ask questions",
+            "ask questions about this",
+            "questions for this paper",
+            "quiz me on this",
             "first explain",
             "explain it",
             "explain this",
@@ -410,7 +425,36 @@ class SessionController:
         return rendered
 
     def _start_review_session(self, user_input: str) -> List[str]:
-        """Start a quiz, preferring the currently focused uploaded topic."""
+        """Start a quiz, preferring a focused/matched document when the learner asks for one paper."""
+        artifact = self._resolve_review_artifact(user_input)
+        if artifact:
+            questions = self._load_artifact_questions(artifact)
+            if questions:
+                raw_outputs: List[str] = []
+                title = self._artifact_title(artifact)
+                topic = (artifact.topic or "").strip()
+                doc_name = self._artifact_doc_name(artifact)
+                self.study_handler.start_document_session(
+                    self.user_id,
+                    artifact_title=title,
+                    topic=topic,
+                    doc_name=doc_name,
+                    questions=questions,
+                    say=self._collector(raw_outputs),
+                )
+                rendered = [f"Sofico: {message}" for message in raw_outputs]
+                for message in raw_outputs:
+                    self.memory_service.add_message(self.user_id, "assistant", message)
+                self._set_focus_artifact(artifact, user_input)
+                self._remember_activity(
+                    kind="review",
+                    summary=f"Started a quiz on {title}.",
+                    topic=topic,
+                )
+                if self.user_id not in self.study_handler.active_sessions:
+                    self.memory_service.end_session(self.user_id)
+                return rendered
+
         topic = self._resolve_review_topic(user_input)
         event_text = f"quiz me on {topic}" if topic else user_input
 
@@ -432,6 +476,49 @@ class SessionController:
         if self.user_id not in self.study_handler.active_sessions:
             self.memory_service.end_session(self.user_id)
         return rendered
+
+    def _resolve_review_artifact(self, user_input: str) -> Optional[Any]:
+        """Resolve a document-scoped quiz target from the learner turn or current focus."""
+        lowered = user_input.lower()
+        review_signals = (
+            "quiz",
+            "question",
+            "questions",
+            "ask me",
+            "test me",
+            "review",
+        )
+        document_narrowing_signals = (
+            "only this paper",
+            "only about this paper",
+            "just this paper",
+            "just this document",
+            "questions for this paper",
+            "ask questions about this",
+        )
+
+        matching_artifacts = self._matching_artifacts(user_input)
+        selected = self._select_document_artifact(matching_artifacts)
+        if selected and (any(signal in lowered for signal in review_signals) or any(signal in lowered for signal in document_narrowing_signals)):
+            return selected
+
+        focused = self._focused_artifact()
+        if not focused:
+            return None
+
+        document_signals = (
+            "this paper",
+            "this document",
+            "this article",
+            "this",
+            "it",
+            "only",
+            "just",
+            "now",
+        )
+        if any(signal in lowered for signal in review_signals) or any(signal in lowered for signal in document_narrowing_signals) or any(signal in lowered for signal in document_signals):
+            return focused
+        return None
 
     def _show_artifacts(self, user_input: str) -> List[str]:
         """Describe saved notes/questions for the current or requested topic."""
