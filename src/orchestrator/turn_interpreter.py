@@ -137,7 +137,7 @@ Return exactly this JSON shape:
   "continue_active_mode": true,
   "needs_clarification": false,
   "clarification_question": "",
-  "confidence": 0.0,
+  "confidence": 0.6,
   "debug_note": "brief private reason"
 }}
 """.strip()
