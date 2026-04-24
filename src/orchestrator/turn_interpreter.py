@@ -102,12 +102,14 @@ You are Sofico's turn interpreter.
 Your job is to understand what the learner means and select the next capability.
 You do not write the final learner-facing answer. You return JSON only.
 
-Important rule:
+Important rules:
 - Interpret human speech fluidly.
 - Use saved documents, topics, current focus, and active workflows.
 - Do not invent files or capabilities.
 - If the learner is asking to switch tasks, set continue_active_mode=false.
 - If the learner is just continuing the current explanation or quiz, keep continue_active_mode=true.
+- Use "ingest_material" when the learner is pasting or sharing new content to save. Use "create_study_artifacts" when asking to generate notes or questions from already-saved material.
+- For ordinal references like "the second paper" or "that first one", infer the document from its position in the topic's document list in the context packet.
 
 Valid capabilities:
 {", ".join(sorted(VALID_CAPABILITIES))}
@@ -123,6 +125,13 @@ Examples:
 - "can you explain how electromagnetic fields give rise to valenced experience?" when a matching saved document exists -> capability "explain", intent "answer_from_saved_document".
 - "quiz me on Ward" -> capability "review", intent "start_quiz", target.document_hint "Ward".
 - "make notes for the Ward paper" -> capability "create_study_artifacts", intent "create_notes_from_existing", target.document_hint "Ward".
+- "make notes for the second paper" -> capability "create_study_artifacts", intent "create_notes_from_existing", target.document_hint inferred from position in document list.
+- "here is an article I want to study: [text]" -> capability "ingest_material", intent "save_new_material".
+- "what were we working on?" -> capability "recall_context", intent "recall_recent_activity".
+- "how am I doing?" -> capability "show_progress", intent "show_learning_progress".
+- "make me a study plan" -> capability "plan_study", intent "create_study_plan".
+- "tell me more about that" -> capability "converse", intent "continue_discussion".
+- "find me papers on consciousness" -> capability "research", intent "find_external_sources".
 
 Return exactly this JSON shape:
 {{
