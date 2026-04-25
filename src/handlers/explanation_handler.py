@@ -82,6 +82,9 @@ class ExplanationHandler:
             "profile": profile,
             "preference_overrides": preference_overrides or {},
             "from_curriculum": from_curriculum,
+            "scope_type": "topic",
+            "scope_label": resolved,
+            "doc_name": "",
         }
 
         opening = self._get_explanation_response(
@@ -93,6 +96,88 @@ class ExplanationHandler:
         self.active_explanations[user_id]["history"].append(
             {"role": "assistant", "content": opening["message"]}
         )
+
+    def start_document(
+        self,
+        user_id: str,
+        *,
+        artifact_title: str,
+        topic: str,
+        doc_name: str,
+        notes_only: str,
+        say,
+        initial_user_message: str = "",
+        preference_overrides: Optional[Dict[str, Any]] = None,
+    ):
+        """Start an explanation session grounded in one exact saved document."""
+        if not notes_only or len(notes_only.strip()) < 50:
+            say(f"The notes for *{artifact_title}* are too thin to explain yet.")
+            return
+
+        profile = self.profile_service.load_profile(user_id)
+
+        self.active_explanations[user_id] = {
+            "topic": topic,
+            "full_content": notes_only.strip(),
+            "history": [],
+            "started_at": date.today().isoformat(),
+            "profile": profile,
+            "preference_overrides": preference_overrides or {},
+            "from_curriculum": False,
+            "scope_type": "document",
+            "scope_label": artifact_title,
+            "doc_name": doc_name,
+        }
+
+        if initial_user_message.strip():
+            self.active_explanations[user_id]["history"].append(
+                {"role": "user", "content": initial_user_message}
+            )
+            opening = self._get_explanation_response(
+                user_id,
+                user_message=initial_user_message,
+                is_opening=False,
+            )
+        else:
+            opening = self._get_explanation_response(
+                user_id,
+                user_message=f"Please introduce and begin explaining {artifact_title}.",
+                is_opening=True,
+            )
+
+        say(opening["message"])
+        self.active_explanations[user_id]["history"].append(
+            {"role": "assistant", "content": opening["message"]}
+        )
+
+    def activate_document_session(
+        self,
+        user_id: str,
+        *,
+        artifact_title: str,
+        topic: str,
+        doc_name: str,
+        notes_only: str,
+        history: Optional[list[Dict[str, Any]]] = None,
+        preference_overrides: Optional[Dict[str, Any]] = None,
+    ):
+        """Seed an active document explanation session without sending a fresh opening."""
+        if not notes_only or len(notes_only.strip()) < 50:
+            return
+
+        profile = self.profile_service.load_profile(user_id)
+        self.active_explanations[user_id] = {
+            "topic": topic,
+            "full_content": notes_only.strip(),
+            "history": copy.deepcopy(history or []),
+            "started_at": date.today().isoformat(),
+            "profile": profile,
+            "preference_overrides": preference_overrides or {},
+            "from_curriculum": False,
+            "scope_type": "document",
+            "scope_label": artifact_title,
+            "doc_name": doc_name,
+        }
 
     def handle(
         self,
@@ -121,16 +206,22 @@ class ExplanationHandler:
 
         if action == "end":
             topic = session["topic"]
+            scope_type = session.get("scope_type", "topic")
+            scope_label = session.get("scope_label", topic)
+            doc_name = session.get("doc_name", "")
             self.last_completed_explanations[user_id] = copy.deepcopy(session)
             self._save_notes(user_id, say, include_quiz_prompt=not session.get("from_curriculum", False))
             del self.active_explanations[user_id]
-            return {"action": "end", "topic": topic}
+            return {"action": "end", "topic": topic, "scope_type": scope_type, "scope_label": scope_label, "doc_name": doc_name}
 
         if action in ("quiz", "customize"):
             topic = session["topic"]
+            scope_type = session.get("scope_type", "topic")
+            scope_label = session.get("scope_label", topic)
+            doc_name = session.get("doc_name", "")
             self.last_completed_explanations[user_id] = copy.deepcopy(session)
             del self.active_explanations[user_id]
-            return {"action": action, "topic": topic}
+            return {"action": action, "topic": topic, "scope_type": scope_type, "scope_label": scope_label, "doc_name": doc_name}
 
         return None
 
@@ -148,6 +239,8 @@ class ExplanationHandler:
         session = self.active_explanations[user_id]
         profile = session["profile"]
         topic = session["topic"]
+        scope_type = session.get("scope_type", "topic")
+        scope_label = session.get("scope_label", topic)
         full_content = session["full_content"]
         history = session["history"]
         preference_overrides = session.get("preference_overrides") or {}
@@ -226,9 +319,10 @@ class ExplanationHandler:
 
         system_prompt = f"""{voice_block}
 
-You are walking {name or 'a learner'} through their study notes on *{topic}*.
+You are walking {name or 'a learner'} through their study notes on *{scope_label}*.
 You have the full notes as context. You don't narrate sections sequentially — you follow the learner's lead.
 The learner can ask questions, go deeper, change direction, or wrap up whenever they want.
+The study scope is: {scope_type}. The topic folder is: {topic}.
 
 {style_hints.get(style, '')}
 {metaphor_hint}
@@ -299,12 +393,13 @@ action options:
             return
 
         topic = session["topic"]
+        scope_label = session.get("scope_label", topic)
         profile = session["profile"]
         name = profile.get("metadata", {}).get("learner_name", "Learner")
 
         try:
             notes_prompt = (
-                f"You just walked {name} through {topic}. "
+                f"You just walked {name} through {scope_label}. "
                 f"Write concise study notes (200-300 words) based on the content below:\n"
                 f"- Capture the key concepts clearly with headers\n"
                 f"- Use clean markdown formatting\n"
@@ -330,4 +425,4 @@ action options:
             logger.error(f"Error generating explanation notes: {e}")
 
         if include_quiz_prompt:
-            say(f"\n---\nWant to quiz yourself on *{topic}*? Say `quiz me on {topic}`.")
+            say(f"\n---\nWant to quiz yourself on *{scope_label}*? Say `quiz me on this`.")

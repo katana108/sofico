@@ -357,13 +357,23 @@ class SessionController:
             return False
         active = self.explanation_handler.active_explanations.get(self.user_id, {})
         active_topic = (active.get("topic") or "").strip()
-        if active_topic == focused_topic:
+        active_scope_type = active.get("scope_type", "topic")
+        active_doc_name = str(active.get("doc_name", "") or "").strip()
+        resolved_artifact = self._resolve_explanation_artifact(user_input)
+        if active_scope_type == "document" and resolved_artifact:
+            resolved_doc_name = self._artifact_doc_name(resolved_artifact)
+            if resolved_doc_name and resolved_doc_name != active_doc_name:
+                self.explanation_handler.cancel(self.user_id)
+                return True
+        if active_topic == focused_topic and active_scope_type != "document":
             return False
         lowered = user_input.lower()
         escape_signals = (
             "first explain",
             "explain it",
             "explain this",
+            "wrong paper",
+            "wrong document",
             "from the article",
             "from this article",
             "article i just gave",
@@ -733,6 +743,17 @@ class SessionController:
         self._clear_active_learning_modes()
         self._set_focus_artifact(artifact, user_input)
         reply = self._compose_document_answer(user_input, artifact, notes, bootstrap=bootstrap)
+        self.explanation_handler.activate_document_session(
+            self.user_id,
+            artifact_title=self._artifact_title(artifact),
+            topic=(artifact.topic or "").strip(),
+            doc_name=self._artifact_doc_name(artifact),
+            notes_only=notes,
+            history=[
+                {"role": "user", "content": user_input},
+                {"role": "assistant", "content": reply},
+            ],
+        )
         self.memory_service.add_message(self.user_id, "assistant", reply)
         return [f"Sofico: {reply}"]
 
@@ -1035,7 +1056,10 @@ If the learner misspells a technical term, infer the likely intended term.
         if post_action and post_action.get("action") == "end":
             self._set_focus_topic(post_action.get("topic", ""), source_message=user_input)
         elif post_action and post_action.get("action") == "quiz":
-            rendered.extend(self._start_review_session(f"quiz me on {post_action.get('topic') or self._focused_topic() or ''}"))
+            if post_action.get("scope_type") == "document":
+                rendered.extend(self._start_review_session("quiz me on this paper"))
+            else:
+                rendered.extend(self._start_review_session(f"quiz me on {post_action.get('topic') or self._focused_topic() or ''}"))
         elif post_action and post_action.get("action") == "customize":
             rendered.append("Sofico: Tell me what you want me to change about how I teach.")
         return rendered
@@ -1273,6 +1297,10 @@ Rules:
 
     def _try_start_explanation(self, user_input: str, target: dict = None) -> List[str]:
         """Start explanation from explicit topic or current focus when possible."""
+        artifact = self._resolve_explanation_artifact(user_input, target)
+        if artifact:
+            return self._start_document_explanation_session(artifact, user_input)
+
         available_topics = self.data_service.get_available_topics(self.user_id)
         resolved_topic = self._resolve_topic(user_input, available_topics)
 
@@ -1292,6 +1320,33 @@ Rules:
             return []
 
         return self._start_explanation_session(resolved_topic)
+
+    def _resolve_explanation_artifact(self, user_input: str, target: dict = None) -> Optional[Any]:
+        """Resolve a document-scoped explanation target from the learner turn or current focus."""
+        matching_artifacts = self._matching_artifacts(user_input)
+        selected = self._select_document_artifact(matching_artifacts)
+        if selected:
+            return selected
+
+        if target:
+            hint = str((target.get("document_hint") or target.get("artifact_hint") or target.get("topic") or "")).strip()
+            if hint:
+                hinted = self._select_document_artifact(self._matching_artifacts(hint))
+                if hinted:
+                    return hinted
+
+        focused = self._focused_artifact()
+        if not focused:
+            return None
+
+        lowered = user_input.lower()
+        if (
+            self._is_bare_explain_request(lowered)
+            or self._references_current_material(lowered)
+            or any(token in lowered for token in ("this", "it", "that", "article", "paper", "text", "notes", "yes", "go on", "continue", "say more"))
+        ):
+            return focused
+        return None
 
     def _is_bare_explain_request(self, lowered_input: str) -> bool:
         """Return True when the learner asks to explain the current focus without naming it."""
@@ -1321,6 +1376,39 @@ Rules:
         self._remember_activity(
             kind="explain",
             summary=f"Started explaining {topic}.",
+            topic=topic,
+        )
+        rendered = [f"Sofico: {message}" for message in raw_outputs]
+        for message in raw_outputs:
+            self.memory_service.add_message(self.user_id, "assistant", message)
+        return rendered
+
+    def _start_document_explanation_session(self, artifact: Any, user_input: str) -> List[str]:
+        """Start an explanation session grounded in one exact saved document."""
+        notes = self._load_artifact_notes(artifact)
+        if not notes:
+            return []
+
+        raw_outputs: List[str] = []
+        title = self._artifact_title(artifact)
+        topic = (artifact.topic or "").strip()
+        doc_name = self._artifact_doc_name(artifact)
+        lowered = user_input.lower().strip()
+        initial_message = "" if self._is_bare_explain_request(lowered) else user_input
+
+        self.explanation_handler.start_document(
+            self.user_id,
+            artifact_title=title,
+            topic=topic,
+            doc_name=doc_name,
+            notes_only=notes,
+            say=self._collector(raw_outputs),
+            initial_user_message=initial_message,
+        )
+        self._set_focus_artifact(artifact, user_input)
+        self._remember_activity(
+            kind="explain",
+            summary=f"Started explaining {title}.",
             topic=topic,
         )
         rendered = [f"Sofico: {message}" for message in raw_outputs]
