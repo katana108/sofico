@@ -1011,6 +1011,8 @@ Rules:
         lowered = user_input.lower()
         if capability != "explain":
             return False
+        if self.document_resolver.matching_artifacts(self.user_id, user_input):
+            return False
         if self._focused_topic() and self._references_current_material(lowered):
             return False
         article_signals = (
@@ -1500,6 +1502,8 @@ Rules:
             return False
         if lowered.startswith("/"):
             return False
+        if self.document_resolver.matching_artifacts(self.user_id, user_input):
+            return False
 
         truncated_endings = (
             text.endswith(",")
@@ -1513,14 +1517,14 @@ Rules:
             "introduction:",
             "part i",
             "part ii",
-            "abstract",
+            "abstract:",
             "this article",
             "looking back",
             "the results were remarkable",
         )
 
         article_heading = (
-            any(lowered.startswith(cue) for cue in ("introduction:", "part i", "part ii", "abstract", "conclusion:"))
+            any(lowered.startswith(cue) for cue in ("introduction:", "part i", "part ii", "abstract:", "conclusion:"))
             or (
                 len(text) >= 20
                 and len(text) <= 120

@@ -1,9 +1,12 @@
 """Primary control surface for Sofico's agent loop."""
 
+import logging
 import os
 from dataclasses import asdict, replace
 from pathlib import Path
 from typing import Any, Dict, Optional
+
+logger = logging.getLogger(__name__)
 
 from .bootstrap_loader import BootstrapLoader
 from .capability_registry import CapabilityRegistry
@@ -283,6 +286,14 @@ class SofiOrchestrator:
                 and turn_decision.confidence >= 0.6
             ):
                 capability_name = turn_decision.capability
+
+        logger.info(
+            "TurnDecision: capability=%s intent=%s confidence=%.2f source=%s",
+            turn_decision.capability if turn_decision else "none",
+            turn_decision.intent if turn_decision else "none",
+            turn_decision.confidence if turn_decision else 0.0,
+            turn_decision.source if turn_decision else "none",
+        )
 
         if turn_decision is None:
             turn_decision = TurnDecision(
