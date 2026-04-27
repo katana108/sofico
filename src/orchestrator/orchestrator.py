@@ -17,7 +17,9 @@ from .executors.onboarding_executor import OnboardingExecutor
 from .executors.plan_executor import PlanExecutor
 from .executors.progress_executor import ProgressExecutor
 from .executors.recall_executor import RecallExecutor
+from .executors.research_executor import ResearchExecutor
 from .executors.review_executor import ReviewExecutor
+from .executors.study_artifacts_executor import StudyArtifactsExecutor
 from .executors.upload_confirmation_executor import UploadConfirmationExecutor
 from .models import ConversationState, CurrentFocus, OrchestratorResult, TurnContext
 from .reflection_engine import ReflectionEngine
@@ -336,7 +338,7 @@ class SofiOrchestrator:
             "onboard_user": OnboardingExecutor(),
             "upload_confirmation": UploadConfirmationExecutor(),
             "ingest_material": IngestExecutor(),
-            "create_study_artifacts": IngestExecutor(),
+            "create_study_artifacts": StudyArtifactsExecutor(),
             "converse": conversation,
             "explain": conversation,
             "review": ReviewExecutor(),
@@ -344,6 +346,7 @@ class SofiOrchestrator:
             "recall_context": RecallExecutor(),
             "plan_study": PlanExecutor(),
             "show_progress": ProgressExecutor(),
+            "research": ResearchExecutor(),
         }
 
     def _apply_reflection(

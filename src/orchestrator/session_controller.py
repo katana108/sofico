@@ -18,8 +18,12 @@ from handlers.study_handler import StudyHandler
 from handlers.upload_handler import UploadHandler
 from services.sm2_service import SM2Service
 from services.conversation_memory_service import ConversationMemoryService
+from services.artifact_view_service import ArtifactViewService
+from services.document_resolver_service import DocumentResolverService
+from services.artifact_generation_service import ArtifactGenerationService
 from services.local_file_service import LocalFileService
 from services.profile_service import ProfileService
+from services.research_service import ResearchService
 from services.session_response_service import SessionResponseService
 
 from .artifact_store import ArtifactStore
@@ -108,6 +112,19 @@ class SessionController:
             session_response_service=self.session_response_service,
             profile_service=self.profile_service,
             artifact_store=self.artifact_store,
+        )
+        self.document_resolver = DocumentResolverService(self.artifact_store)
+        self.artifact_view_service = ArtifactViewService(
+            data_service=self.data_service,
+            artifact_store=self.artifact_store,
+            document_resolver=self.document_resolver,
+        )
+        self.artifact_generation_service = ArtifactGenerationService(
+            data_service=self.data_service,
+            artifact_store=self.artifact_store,
+        )
+        self.research_service = ResearchService(
+            model=self.session_response_service.model,
         )
 
         self.state = self._load_conversation_state()
@@ -223,6 +240,9 @@ class SessionController:
             study_handler=self.study_handler,
             progress_handler=self.progress_handler,
             curriculum_handler=self.curriculum_handler,
+            document_resolver_service=self.document_resolver,
+            artifact_generation_service=self.artifact_generation_service,
+            research_service=self.research_service,
             hooks=self._build_controller_hooks(),
         )
 
@@ -489,227 +509,49 @@ class SessionController:
 
     def _resolve_review_artifact(self, user_input: str) -> Optional[Any]:
         """Resolve a document-scoped quiz target from the learner turn or current focus."""
-        lowered = user_input.lower()
-        review_signals = (
-            "quiz",
-            "question",
-            "questions",
-            "ask me",
-            "test me",
-            "review",
+        return self.document_resolver.resolve_for_review(
+            self.user_id,
+            user_input,
+            self.state.current_focus,
         )
-        document_narrowing_signals = (
-            "only this paper",
-            "only about this paper",
-            "just this paper",
-            "just this document",
-            "questions for this paper",
-            "ask questions about this",
-        )
-
-        matching_artifacts = self._matching_artifacts(user_input)
-        selected = self._select_document_artifact(matching_artifacts)
-        if selected and (any(signal in lowered for signal in review_signals) or any(signal in lowered for signal in document_narrowing_signals)):
-            return selected
-
-        focused = self._focused_artifact()
-        if not focused:
-            return None
-
-        document_signals = (
-            "this paper",
-            "this document",
-            "this article",
-            "this",
-            "it",
-            "only",
-            "just",
-            "now",
-        )
-        if any(signal in lowered for signal in review_signals) or any(signal in lowered for signal in document_narrowing_signals) or any(signal in lowered for signal in document_signals):
-            return focused
-        return None
 
     def _show_artifacts(self, user_input: str) -> List[str]:
         """Describe saved notes/questions for the current or requested topic."""
         explicit_topic = self._explicit_topic_reference(user_input)
-        matching_artifacts = self._matching_artifacts(user_input)
-        exact_artifact = self._resolve_requested_artifact(
-            user_input,
-            matching_artifacts=matching_artifacts,
+        outcome = self.artifact_view_service.show_artifacts(
+            user_id=self.user_id,
+            user_input=user_input,
+            current_focus=self.state.current_focus,
             explicit_topic=explicit_topic,
+            resolved_topic=self._resolve_artifact_topic(user_input),
+            references_current_material=self._references_current_material(user_input.lower()),
+            inventory_request=self.orchestrator.is_material_inventory_request(user_input.lower()),
         )
 
-        if self._is_exact_notes_request(user_input) and exact_artifact:
-            return [self._show_exact_artifact_notes(exact_artifact, user_input)]
-
-        if self._is_exact_question_request(user_input) and exact_artifact:
-            return [self._show_exact_artifact_questions(exact_artifact, user_input)]
-
-        topic = explicit_topic
-        if not topic:
-            if matching_artifacts:
-                return [self._show_matching_artifacts(matching_artifacts, source_message=user_input)]
-            topic = self._resolve_artifact_topic(user_input)
-        if not topic:
-            return [self._show_recent_artifacts(user_input)]
-
-        notes = self.data_service.get_topic_notes(self.user_id, topic)
-        index_data = self.data_service.get_topic_index(self.user_id, topic)
-        questions = index_data.get("questions", []) if isinstance(index_data, dict) else []
-        artifacts = self.artifact_store.find_by_topic(self.user_id, topic)
-
-        if not notes and not questions and not artifacts:
-            return [f"Sofico: I do not see saved notes or questions for *{topic}* yet."]
-
-        lines = [f"Sofico: For *{topic}*, I have:"]
-        if artifacts:
-            artifact_counts: Dict[str, int] = {}
-            for artifact in artifacts:
-                artifact_counts[artifact.artifact_type.value] = artifact_counts.get(artifact.artifact_type.value, 0) + 1
-            counts_text = ", ".join(f"{count} {kind.replace('_', ' ')}" for kind, count in sorted(artifact_counts.items()))
-            lines.append(f"- Artifacts: {counts_text}.")
-            document_lines = self._document_lines_for_artifacts(artifacts)
-            if document_lines:
-                lines.append("- Documents:")
-                lines.extend(document_lines[:8])
-
-        if notes:
-            lines.append("- Notes: yes. Here are the first key pieces I can see:")
-            lines.extend(self._note_preview_lines(notes))
-        else:
-            lines.append("- Notes: I do not see readable notes for this topic.")
-
-        if questions:
-            categories: Dict[str, int] = {}
-            for question in questions:
-                category = question.get("category", "uncategorized")
-                categories[category] = categories.get(category, 0) + 1
-            category_text = ", ".join(f"{category}: {count}" for category, count in sorted(categories.items()))
-            lines.append(f"- Questions: {len(questions)} total ({category_text}).")
-            for question in questions[:3]:
-                text = (question.get("text") or "").strip()
-                if text:
-                    lines.append(f"  - {text}")
-        else:
-            lines.append("- Questions: I do not see a question index for this topic.")
-
-        lines.append("\nYou can say `explain it` or `quiz me` and I’ll use this topic.")
-        self._set_focus_topic(topic, source_message=user_input)
-        self._remember_activity(
-            kind="artifact_review",
-            summary=f"Reviewed saved notes and questions for {topic}.",
-            topic=topic,
-        )
-        return ["\n".join(lines)]
+        if outcome.clear_learning_modes:
+            self._clear_active_learning_modes()
+        if outcome.focus_artifact:
+            self._set_focus_artifact(outcome.focus_artifact, user_input)
+        elif outcome.focus_topic:
+            self._set_focus_topic(outcome.focus_topic, source_message=user_input)
+        if outcome.activity_kind:
+            self._remember_activity(
+                kind=outcome.activity_kind,
+                summary=outcome.activity_summary,
+                topic=outcome.activity_topic,
+            )
+        return [outcome.message]
 
     def _explicit_topic_reference(self, user_input: str) -> Optional[str]:
         """Return a topic only when the learner explicitly names the topic folder."""
-        lowered = user_input.lower()
-        for topic in self.data_service.get_available_topics(self.user_id):
-            normalized_topic = topic.lower().replace("-", " ").replace("_", " ")
-            if topic.lower() in lowered or normalized_topic in lowered:
-                return topic
-        return None
-
-    def _show_matching_artifacts(self, artifacts: List[Any], source_message: str = "") -> str:
-        """Show saved documents/artifacts that match the learner's wording."""
-        selected = self._select_document_artifact(artifacts)
-        unique_documents = {
-            (
-                str(artifact.metadata.get("doc_id", "") or "").strip(),
-                str(artifact.source_path or artifact.metadata.get("doc_name", "") or "").strip(),
-            )
-            for artifact in artifacts
-            if artifact.artifact_type.value in {"uploaded_source", "notes"}
-        }
-        if selected and len(unique_documents) == 1:
-            self._set_focus_artifact(selected, source_message or self._artifact_title(selected))
-
-        grouped: Dict[str, List[Any]] = {}
-        for artifact in artifacts:
-            grouped.setdefault(artifact.topic or "uncategorized", []).append(artifact)
-
-        lines = ["Sofico: I found saved material matching that:"]
-        for topic, topic_artifacts in sorted(grouped.items()):
-            lines.append(f"- Under *{topic}*:")
-            lines.extend(self._document_lines_for_artifacts(topic_artifacts) or [
-                f"  - {artifact.title or artifact.source_path or artifact.artifact_type.value}"
-                for artifact in topic_artifacts[:5]
-            ])
-        lines.append("\nYou can ask me to `explain this paper`, `show notes on <topic>`, or `quiz me on <topic>`.")
-        return "\n".join(lines)
-
-    def _is_exact_notes_request(self, user_input: str) -> bool:
-        """Return True when the learner is asking to read saved notes for one document."""
-        lowered = user_input.lower().strip()
-        direct_phrases = (
-            "show notes",
-            "show me notes",
-            "give me notes",
-            "give me the notes",
-            "notes on",
-            "notes for",
-            "summary of",
-            "give me a summary",
-            "show summary",
-            "show me the summary",
-            "give me summary",
+        return self.document_resolver.extract_topic_reference(
+            user_input,
+            self.data_service.get_available_topics(self.user_id),
         )
-        return any(phrase in lowered for phrase in direct_phrases)
-
-    def _is_exact_question_request(self, user_input: str) -> bool:
-        """Return True when the learner is asking to inspect saved questions for one document."""
-        lowered = user_input.lower().strip()
-        direct_phrases = (
-            "what questions did you make",
-            "show questions",
-            "show me questions",
-            "show quiz questions",
-            "show the questions",
-            "what cards did you make",
-            "show cards",
-            "show me cards",
-        )
-        return any(phrase in lowered for phrase in direct_phrases)
-
-    def _resolve_requested_artifact(
-        self,
-        user_input: str,
-        matching_artifacts: Optional[List[Any]] = None,
-        explicit_topic: Optional[str] = None,
-    ) -> Optional[Any]:
-        """Resolve the exact document artifact implied by the learner request."""
-        selected = self._select_document_artifact(matching_artifacts or self._matching_artifacts(user_input))
-        if selected:
-            return selected
-
-        if explicit_topic:
-            return None
-
-        focused = self._focused_artifact()
-        if not focused:
-            return None
-
-        lowered = user_input.lower()
-        if (
-            self._is_exact_notes_request(user_input)
-            or self._is_exact_question_request(user_input)
-            or self._references_current_material(lowered)
-            or lowered in {"show notes", "show notes on", "show me notes", "show questions", "show questions on"}
-        ):
-            return focused
-        return None
 
     def _focused_artifact(self) -> Optional[Any]:
         """Return the currently focused artifact, if it still exists."""
-        focus = self.state.current_focus
-        if focus.kind != FocusKind.ARTIFACT or not focus.artifact_id:
-            return None
-        for artifact in self.artifact_store.list_artifacts(self.user_id):
-            if artifact.artifact_id == focus.artifact_id:
-                return artifact
-        return None
+        return self.document_resolver.focused_artifact(self.user_id, self.state.current_focus)
 
     def _try_answer_from_matching_document(
         self,
@@ -732,7 +574,9 @@ class SessionController:
             target_hint = " ".join(str(value or "") for value in target.values())
             query_text = f"{user_input} {target_hint}".strip()
 
-        artifact = self._select_document_artifact(self._matching_artifacts(query_text))
+        artifact = self.document_resolver.select_document_artifact(
+            self.document_resolver.matching_artifacts(self.user_id, query_text)
+        )
         if not artifact:
             return []
 
@@ -798,31 +642,16 @@ class SessionController:
 
     def _select_document_artifact(self, artifacts: List[Any]) -> Optional[Any]:
         """Pick the best document-like artifact for answering."""
-        if not artifacts:
-            return None
-        type_rank = {
-            "uploaded_source": 0,
-            "notes": 1,
-            "lesson_material": 2,
-            "course_plan": 3,
-        }
-        candidates = [
-            artifact
-            for artifact in artifacts
-            if artifact.artifact_type.value in type_rank and self._artifact_doc_name(artifact)
-        ]
-        if not candidates:
-            return None
-        return sorted(
-            candidates,
-            key=lambda artifact: (
-                type_rank.get(artifact.artifact_type.value, 99),
-                -(len(artifact.title or "") + len(artifact.metadata.get("source_label", "") or "")),
-            ),
-        )[0]
+        return self.document_resolver.select_document_artifact(artifacts)
 
     def _load_artifact_notes(self, artifact: Any) -> str:
         """Load notes for the exact document represented by an artifact."""
+        doc_id = str((artifact.metadata or {}).get("doc_id", "") or "").strip()
+        if doc_id and hasattr(self.data_service, "get_document_notes"):
+            notes = self.data_service.get_document_notes(self.user_id, doc_id) or ""
+            if notes:
+                return notes
+
         topic = (artifact.topic or "").strip()
         doc_name = self._artifact_doc_name(artifact)
         if not topic or not doc_name:
@@ -844,6 +673,12 @@ class SessionController:
 
     def _load_artifact_questions(self, artifact: Any) -> List[Dict[str, Any]]:
         """Load indexed questions for one exact document represented by an artifact."""
+        doc_id = str((artifact.metadata or {}).get("doc_id", "") or "").strip()
+        if doc_id and hasattr(self.data_service, "get_document_questions"):
+            questions = self.data_service.get_document_questions(self.user_id, doc_id) or []
+            if questions:
+                return questions
+
         topic = (artifact.topic or "").strip()
         doc_name = self._artifact_doc_name(artifact)
         if not topic or not doc_name:
@@ -866,26 +701,11 @@ class SessionController:
 
     def _artifact_doc_name(self, artifact: Any) -> str:
         """Resolve the study document filename/stem from artifact metadata."""
-        raw = (
-            artifact.metadata.get("doc_name")
-            or artifact.source_path
-            or artifact.metadata.get("source_path")
-            or ""
-        )
-        if not raw:
-            return ""
-        name = Path(str(raw)).name
-        return name[:-3] if name.endswith(".md") else name
+        return self.document_resolver.artifact_doc_name(artifact)
 
     def _artifact_title(self, artifact: Any) -> str:
         """Return a readable title for one artifact."""
-        return (
-            artifact.title
-            or artifact.metadata.get("source_label")
-            or self._artifact_doc_name(artifact)
-            or artifact.topic
-            or "the saved document"
-        )
+        return self.document_resolver.artifact_title(artifact)
 
     def _set_focus_artifact(self, artifact: Any, source_message: str):
         """Set current focus to the exact document used for an answer."""
@@ -967,79 +787,6 @@ If the learner misspells a technical term, infer the likely intended term.
             return f"I found the saved document, but hit a runtime error while answering from it: {exc}"
 
         return "I found the saved document, but I could not generate a grounded answer from its notes."
-
-    def _show_exact_artifact_notes(self, artifact: Any, user_input: str) -> str:
-        """Return saved notes for one exact matched document."""
-        notes = self._load_artifact_notes(artifact)
-        if not notes:
-            title = self._artifact_title(artifact)
-            return f"Sofico: I found *{title}*, but I do not see saved notes for it yet."
-
-        self._clear_active_learning_modes()
-        self._set_focus_artifact(artifact, user_input)
-        title = self._artifact_title(artifact)
-        rendered_notes = notes.strip()
-        if len(rendered_notes) > 5000:
-            rendered_notes = rendered_notes[:5000].rstrip() + "\n\n[Notes truncated for Slack. Ask me to explain a specific part.]"
-
-        return (
-            f"Sofico: Here are my notes on *{title}*:\n\n"
-            f"{rendered_notes}\n\n"
-            "You can say `explain this paper`, `quiz me on this`, or `what questions did you make for this paper`."
-        )
-
-    def _show_exact_artifact_questions(self, artifact: Any, user_input: str) -> str:
-        """Return saved questions for one exact matched document."""
-        questions = self._load_artifact_questions(artifact)
-        title = self._artifact_title(artifact)
-        if not questions:
-            return f"Sofico: I found *{title}*, but I do not see saved review questions for it yet."
-
-        self._clear_active_learning_modes()
-        self._set_focus_artifact(artifact, user_input)
-
-        categories: Dict[str, int] = {}
-        for question in questions:
-            category = str(question.get("category") or question.get("type") or "uncategorized")
-            categories[category] = categories.get(category, 0) + 1
-        category_text = ", ".join(f"{category}: {count}" for category, count in sorted(categories.items()))
-
-        lines = [f"Sofico: Here are the saved questions for *{title}*:"]
-        lines.append(f"- {len(questions)} total ({category_text}).")
-        for question in questions[:8]:
-            text = str(question.get("text") or "").strip()
-            if text:
-                lines.append(f"  - {text}")
-        if len(questions) > 8:
-            lines.append(f"  - ...and {len(questions) - 8} more.")
-        lines.append("\nYou can say `quiz me on this` and I’ll use this document.")
-        return "\n".join(lines)
-
-    def _document_lines_for_artifacts(self, artifacts: List[Any]) -> List[str]:
-        """Return readable document lines from uploaded-source and notes artifacts."""
-        by_source_path: Dict[str, Any] = {}
-        no_path: List[Any] = []
-        for artifact in artifacts:
-            if artifact.artifact_type.value not in {"uploaded_source", "notes"}:
-                continue
-            source_path = artifact.source_path or artifact.metadata.get("doc_name", "")
-            if not source_path:
-                no_path.append(artifact)
-                continue
-            existing = by_source_path.get(source_path)
-            if not existing or artifact.artifact_type.value == "uploaded_source":
-                by_source_path[source_path] = artifact
-
-        lines: List[str] = []
-        for source_path, artifact in by_source_path.items():
-            title = artifact.title or artifact.metadata.get("source_label") or source_path
-            suffix = f" (`{source_path}`)" if source_path else ""
-            lines.append(f"  - {title}{suffix}")
-        for artifact in no_path:
-            title = artifact.title or artifact.metadata.get("source_label")
-            if title:
-                lines.append(f"  - {title}")
-        return lines
 
     def _handle_active_explanation(self, user_input: str) -> List[str]:
         """Continue a real explanation session."""
@@ -1323,30 +1070,14 @@ Rules:
 
     def _resolve_explanation_artifact(self, user_input: str, target: dict = None) -> Optional[Any]:
         """Resolve a document-scoped explanation target from the learner turn or current focus."""
-        matching_artifacts = self._matching_artifacts(user_input)
-        selected = self._select_document_artifact(matching_artifacts)
-        if selected:
-            return selected
-
-        if target:
-            hint = str((target.get("document_hint") or target.get("artifact_hint") or target.get("topic") or "")).strip()
-            if hint:
-                hinted = self._select_document_artifact(self._matching_artifacts(hint))
-                if hinted:
-                    return hinted
-
-        focused = self._focused_artifact()
-        if not focused:
-            return None
-
-        lowered = user_input.lower()
-        if (
-            self._is_bare_explain_request(lowered)
-            or self._references_current_material(lowered)
-            or any(token in lowered for token in ("this", "it", "that", "article", "paper", "text", "notes", "yes", "go on", "continue", "say more"))
-        ):
-            return focused
-        return None
+        return self.document_resolver.resolve_for_explanation(
+            self.user_id,
+            user_input,
+            self.state.current_focus,
+            target=target,
+            references_current_material=self._references_current_material(user_input.lower()),
+            bare_explain_request=self._is_bare_explain_request(user_input.lower()),
+        )
 
     def _is_bare_explain_request(self, lowered_input: str) -> bool:
         """Return True when the learner asks to explain the current focus without naming it."""
@@ -1509,40 +1240,7 @@ Rules:
 
     def _matching_artifacts(self, user_input: str) -> List[Any]:
         """Find saved artifacts whose title/path matches meaningful words in the turn."""
-        query_terms = self._artifact_query_terms(user_input)
-        if not query_terms:
-            return []
-
-        searchable_types = {"uploaded_source", "notes", "lesson_material", "course_plan"}
-        scored_matches = []
-        for artifact in self.artifact_store.list_artifacts(self.user_id):
-            if artifact.artifact_type.value not in searchable_types:
-                continue
-
-            weighted_fields = [
-                (artifact.title, 4),
-                (artifact.metadata.get("source_label"), 4),
-                (artifact.source_path, 3),
-                (artifact.metadata.get("doc_name"), 3),
-                (artifact.topic, 1),
-            ]
-            score = 0
-            for term in query_terms:
-                for value, weight in weighted_fields:
-                    if term in str(value or "").lower():
-                        score += weight
-                        break
-            if score:
-                scored_matches.append((score, artifact))
-
-        scored_matches.sort(
-            key=lambda item: (
-                -item[0],
-                item[1].artifact_type.value != "uploaded_source",
-                item[1].created_at or "",
-            )
-        )
-        return [artifact for _, artifact in scored_matches]
+        return self.document_resolver.matching_artifacts(self.user_id, user_input)
 
     def _artifact_query_terms(self, user_input: str) -> List[str]:
         """Extract content words useful for matching saved artifact titles."""
@@ -1608,129 +1306,6 @@ Rules:
                 terms.append(token[:-3])
         return list(dict.fromkeys(term for term in terms if len(term) >= 4))
 
-    def _show_recent_artifacts(self, user_input: str = "") -> str:
-        """Summarize recent saved artifacts when no specific topic is clear."""
-        artifacts = self.artifact_store.list_artifacts(self.user_id)
-        topics = self.data_service.get_available_topics(self.user_id)
-
-        if not artifacts and not topics:
-            return "Sofico: I do not see saved study materials for you yet."
-
-        lines = ["Sofico: Here is what I can see in your study workspace:"]
-        if topics:
-            requested_label = (
-                self._requested_material_label(user_input, topics)
-                if self._looks_like_specific_material_lookup(user_input)
-                else ""
-            )
-            if requested_label:
-                lines.append(f"- I do not see an exact saved topic matching `{requested_label}`.")
-            lines.append("- Saved topics:")
-            visible_topics = topics[:12]
-            for topic in visible_topics:
-                index_data = self.data_service.get_topic_index(self.user_id, topic)
-                questions = index_data.get("questions", []) if isinstance(index_data, dict) else []
-                notes = self.data_service.get_topic_notes(self.user_id, topic)
-                notes_text = "notes" if notes else "no readable notes"
-                question_text = f"{len(questions)} questions" if questions else "no indexed questions"
-                lines.append(f"  - {topic}: {notes_text}, {question_text}")
-            if len(topics) > len(visible_topics):
-                lines.append(f"  - ...and {len(topics) - len(visible_topics)} more topics.")
-
-        if artifacts:
-            for artifact in artifacts[-6:]:
-                kind = artifact.artifact_type.value.replace("_", " ")
-                title = artifact.title or artifact.topic or "untitled"
-                topic = f" under *{artifact.topic}*" if artifact.topic else ""
-                lines.append(f"- {kind}: {title}{topic}")
-
-        lines.append("\nAsk `show notes on <topic>` or `what questions did you make for <topic>` for details.")
-        return "\n".join(lines)
-
-    def _looks_like_specific_material_lookup(self, user_input: str) -> bool:
-        """Return True when the learner is asking whether one named material exists."""
-        lowered = user_input.lower()
-        general_inventory_phrases = (
-            "any materials",
-            "materials already",
-            "materials do i have",
-            "what materials",
-            "which materials",
-            "what other papers",
-            "what papers",
-            "papers you have",
-            "what documents",
-            "what files",
-            "what topics",
-            "list materials",
-            "list topics",
-        )
-        if any(phrase in lowered for phrase in general_inventory_phrases):
-            return False
-
-        lookup_phrases = (
-            "what about",
-            "do you have",
-            "have you saved",
-            "did i upload",
-            "i uploaded",
-            "i have uploaded",
-        )
-        material_terms = ("paper", "article", "document", "file", "topic", "material")
-        return any(phrase in lowered for phrase in lookup_phrases) and any(
-            term in lowered for term in material_terms
-        )
-
-    def _requested_material_label(self, user_input: str, topics: List[str]) -> str:
-        """Extract a likely missing material name from a material inventory question."""
-        lowered = user_input.lower()
-        topic_words = {
-            word
-            for topic in topics
-            for word in topic.lower().replace("-", " ").replace("_", " ").split()
-        }
-        stop_words = {
-            "what",
-            "about",
-            "which",
-            "other",
-            "papers",
-            "paper",
-            "article",
-            "articles",
-            "document",
-            "documents",
-            "file",
-            "files",
-            "material",
-            "materials",
-            "topic",
-            "topics",
-            "that",
-            "this",
-            "have",
-            "has",
-            "uploaded",
-            "upload",
-            "saved",
-            "available",
-            "explanation",
-            "quiz",
-            "you",
-            "your",
-            "for",
-            "the",
-            "and",
-            "already",
-            "any",
-        }
-        candidates = [
-            token
-            for token in lowered.replace("-", " ").replace("_", " ").replace("?", " ").split()
-            if len(token) >= 5 and token not in stop_words and token not in topic_words
-        ]
-        return candidates[0] if candidates else ""
-
     def _recall_recent_context(self) -> str:
         """Answer what we were doing from persisted focus and memory."""
         focus = self.state.current_focus
@@ -1774,23 +1349,6 @@ Rules:
         if focus and focus.topic:
             lines.append("\nWe can continue from there: say `explain it`, `quiz me`, or `show my notes`.")
         return "\n".join(lines)
-
-    def _note_preview_lines(self, notes: str) -> List[str]:
-        """Extract a short readable preview from saved note markdown."""
-        preview_lines: List[str] = []
-        for raw_line in notes.splitlines():
-            line = raw_line.strip()
-            if not line:
-                continue
-            if line.startswith("#"):
-                preview_lines.append(f"  - {line.lstrip('#').strip()}")
-            elif line.startswith("- "):
-                preview_lines.append(f"  - {line[2:].strip()}")
-            elif len(line) > 40 and not line.startswith("|"):
-                preview_lines.append(f"  - {line[:180].strip()}")
-            if len(preview_lines) >= 5:
-                break
-        return preview_lines or ["  - I found notes, but they do not have an easy preview shape yet."]
 
     def _should_continue_from_focus(self, user_input: str) -> bool:
         """Treat natural follow-up questions as explanation on the focused topic."""

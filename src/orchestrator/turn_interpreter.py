@@ -109,6 +109,8 @@ Important rules:
 - If the learner is asking to switch tasks, set continue_active_mode=false.
 - If the learner is just continuing the current explanation or quiz, keep continue_active_mode=true.
 - Use "ingest_material" when the learner is pasting or sharing new content to save. Use "create_study_artifacts" when asking to generate notes or questions from already-saved material.
+- Prefer "create_study_artifacts" when the learner wants to refresh or regenerate notes/questions/cards for a document that already exists in saved materials.
+- Prefer "research" when the learner asks for external sources, recent work, comparisons with outside papers, or web search.
 - For ordinal references like "the second paper" or "that first one", infer the document from its position in the topic's document list in the context packet.
 
 Valid capabilities:
@@ -125,6 +127,8 @@ Examples:
 - "can you explain how electromagnetic fields give rise to valenced experience?" when a matching saved document exists -> capability "explain", intent "answer_from_saved_document".
 - "quiz me on Ward" -> capability "review", intent "start_quiz", target.document_hint "Ward".
 - "make notes for the Ward paper" -> capability "create_study_artifacts", intent "create_notes_from_existing", target.document_hint "Ward".
+- "regenerate questions for this paper" -> capability "create_study_artifacts", intent "refresh_questions_from_existing".
+- "find recent papers that challenge Ward" -> capability "research", intent "research_against_saved_document", target.document_hint "Ward".
 - "make notes for the second paper" -> capability "create_study_artifacts", intent "create_notes_from_existing", target.document_hint inferred from position in document list.
 - "here is an article I want to study: [text]" -> capability "ingest_material", intent "save_new_material".
 - "what were we working on?" -> capability "recall_context", intent "recall_recent_activity".
@@ -181,6 +185,8 @@ Return exactly this JSON shape:
                             "question_count": doc.question_count,
                             "tags": doc.tags,
                             "summary_short": doc.summary_short,
+                            "notes_ready": doc.notes_ready,
+                            "quiz_ready": doc.quiz_ready,
                         }
                         for doc in topic.documents[:12]
                     ],

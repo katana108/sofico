@@ -411,6 +411,41 @@ average_score: {avg_score:.2f}
         except Exception:
             return {}
 
+    def get_document_source(self, user_id: str, doc_id: str) -> str:
+        """Load the canonical source markdown for one document."""
+        try:
+            if not doc_id:
+                return ""
+            project = self.gl.projects.get(self.base_project)
+            learner_path = f"{self.learners_path}/{self._user_folder(user_id)}"
+            return self._read_file(project, f"{learner_path}/documents/{doc_id}/source.md")
+        except Exception:
+            return ""
+
+    def get_document_notes(self, user_id: str, doc_id: str) -> str:
+        """Load the canonical learner-facing notes for one document."""
+        try:
+            if not doc_id:
+                return ""
+            project = self.gl.projects.get(self.base_project)
+            learner_path = f"{self.learners_path}/{self._user_folder(user_id)}"
+            return self._read_file(project, f"{learner_path}/documents/{doc_id}/notes.md")
+        except Exception:
+            return ""
+
+    def get_document_questions(self, user_id: str, doc_id: str) -> List[Dict[str, Any]]:
+        """Load the canonical question list for one document."""
+        try:
+            if not doc_id:
+                return []
+            project = self.gl.projects.get(self.base_project)
+            learner_path = f"{self.learners_path}/{self._user_folder(user_id)}"
+            content = self._read_file(project, f"{learner_path}/documents/{doc_id}/questions.yaml")
+            data = yaml.safe_load(content) or {}
+            return list(data.get("questions", []) or [])
+        except Exception:
+            return []
+
     def list_document_manifests(self, user_id: str) -> List[dict]:
         """List all document manifests for a learner."""
         try:
@@ -448,6 +483,16 @@ average_score: {avg_score:.2f}
             return True
         except Exception:
             return False
+
+    def get_study_document_content(self, user_id: str, topic: str, doc_name: str) -> str:
+        """Load the raw topic-scoped markdown study document."""
+        try:
+            project = self.gl.projects.get(self.base_project)
+            learner_path = f"{self.learners_path}/{self._user_folder(user_id)}"
+            filename = doc_name if doc_name.endswith(".md") else f"{doc_name}.md"
+            return self._read_file(project, f"{learner_path}/topics/{topic}/{filename}")
+        except Exception:
+            return ""
 
     def list_topic_documents(self, user_id: str, topic: str) -> List[str]:
         """Return Markdown study documents in a topic folder."""

@@ -634,6 +634,43 @@ average_score: {avg_score:.2f}
         except Exception:
             return {}
 
+    def get_document_source(self, user_id: str, doc_id: str) -> str:
+        """Load the canonical source markdown for one document."""
+        if not doc_id:
+            return ""
+        path = self._document_path(user_id, doc_id) / "source.md"
+        if not path.exists():
+            return ""
+        try:
+            return path.read_text(encoding="utf-8")
+        except Exception:
+            return ""
+
+    def get_document_notes(self, user_id: str, doc_id: str) -> str:
+        """Load the canonical learner-facing notes for one document."""
+        if not doc_id:
+            return ""
+        path = self._document_path(user_id, doc_id) / "notes.md"
+        if not path.exists():
+            return ""
+        try:
+            return path.read_text(encoding="utf-8")
+        except Exception:
+            return ""
+
+    def get_document_questions(self, user_id: str, doc_id: str) -> List[Dict[str, Any]]:
+        """Load the canonical question list for one document."""
+        if not doc_id:
+            return []
+        path = self._document_path(user_id, doc_id) / "questions.yaml"
+        if not path.exists():
+            return []
+        try:
+            data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+            return list(data.get("questions", []) or [])
+        except Exception:
+            return []
+
     def list_document_manifests(self, user_id: str) -> List[dict]:
         """Load all known document manifests for one learner."""
         documents_path = self.base_path / self._user_folder(user_id) / "documents"
@@ -664,6 +701,17 @@ average_score: {avg_score:.2f}
         """Return True when the exact study document already exists."""
         path = self.base_path / self._user_folder(user_id) / "topics" / topic / f"{doc_name}.md"
         return path.exists()
+
+    def get_study_document_content(self, user_id: str, topic: str, doc_name: str) -> str:
+        """Load the raw topic-scoped markdown study document."""
+        filename = doc_name if doc_name.endswith(".md") else f"{doc_name}.md"
+        path = self.base_path / self._user_folder(user_id) / "topics" / topic / filename
+        if not path.exists():
+            return ""
+        try:
+            return path.read_text(encoding="utf-8")
+        except Exception:
+            return ""
 
     def list_topic_documents(self, user_id: str, topic: str) -> List[str]:
         """Return Markdown study documents in a topic folder."""

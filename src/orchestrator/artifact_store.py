@@ -114,6 +114,78 @@ class ArtifactStore:
             if artifact.topic.lower().strip() == topic_lower
         ]
 
+    def find_by_doc_id(self, user_id: str, doc_id: str) -> List[StudyArtifact]:
+        """Return artifacts linked to one canonical document id."""
+        wanted = str(doc_id or "").strip()
+        if not wanted:
+            return []
+        return [
+            artifact
+            for artifact in self.list_artifacts(user_id)
+            if str((artifact.metadata or {}).get("doc_id", "") or "").strip() == wanted
+        ]
+
+    def upsert_document_artifact(
+        self,
+        user_id: str,
+        artifact_type: StudyArtifactType,
+        title: str,
+        topic: str = "",
+        source_path: str = "",
+        source_artifact_id: str = "",
+        linked_plan_id: str = "",
+        metadata: Optional[Dict[str, Any]] = None,
+    ) -> StudyArtifact:
+        """Update an existing document artifact or append it when missing.
+
+        Matching prefers canonical doc_id when available, then falls back to
+        type + topic + source_path. This keeps regeneration idempotent.
+        """
+        metadata = metadata or {}
+        wanted_doc_id = str(metadata.get("doc_id", "") or "").strip()
+        normalized_source = str(source_path or "").strip()
+        normalized_topic = str(topic or "").strip().lower()
+
+        artifacts = self.list_artifacts(user_id)
+        match_index: Optional[int] = None
+        for idx, artifact in enumerate(artifacts):
+            if artifact.artifact_type != artifact_type:
+                continue
+            existing_doc_id = str((artifact.metadata or {}).get("doc_id", "") or "").strip()
+            same_doc = bool(wanted_doc_id and existing_doc_id and existing_doc_id == wanted_doc_id)
+            same_path = bool(
+                normalized_source
+                and normalized_topic
+                and str(artifact.source_path or "").strip() == normalized_source
+                and artifact.topic.lower().strip() == normalized_topic
+            )
+            if same_doc or same_path:
+                match_index = idx
+                break
+
+        if match_index is None:
+            return self.add_artifact(
+                user_id=user_id,
+                artifact_type=artifact_type,
+                title=title,
+                topic=topic,
+                source_path=source_path,
+                source_artifact_id=source_artifact_id,
+                linked_plan_id=linked_plan_id,
+                metadata=metadata,
+            )
+
+        existing = artifacts[match_index]
+        existing.title = title
+        existing.topic = topic
+        existing.source_path = source_path
+        existing.source_artifact_id = source_artifact_id or existing.source_artifact_id
+        existing.linked_plan_id = linked_plan_id or existing.linked_plan_id
+        existing.metadata = metadata
+        artifacts[match_index] = existing
+        self.save_artifacts(user_id, artifacts)
+        return existing
+
     def _to_dict(self, artifact: StudyArtifact) -> Dict[str, Any]:
         """Serialize an artifact."""
         payload = asdict(artifact)

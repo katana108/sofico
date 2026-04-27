@@ -35,6 +35,8 @@ class DocumentContext:
     tags: List[str] = field(default_factory=list)
     source_label: str = ""
     summary_short: str = ""
+    notes_ready: bool = False
+    quiz_ready: bool = False
 
 
 @dataclass
@@ -261,6 +263,8 @@ class SoficoContextEngine:
                 tags=list(artifact.metadata.get("tags", []) or []),
                 source_label=artifact.metadata.get("source_label", ""),
                 summary_short=str(artifact.metadata.get("summary_short", "") or ""),
+                notes_ready=artifact.artifact_type.value in {"notes", "lesson_material"},
+                quiz_ready=bool(int(artifact.metadata.get("question_count", 0) or 0)),
             )
 
         for filename in self._topic_document_names(user_id, topic):
@@ -273,6 +277,8 @@ class SoficoContextEngine:
                     source_path=source_path,
                     artifact_type="study_document",
                     question_count=self._question_count_for_document(filename, questions),
+                    notes_ready=True,
+                    quiz_ready=bool(self._question_count_for_document(filename, questions)),
                 ),
             )
 
@@ -298,6 +304,8 @@ class SoficoContextEngine:
                 tags=list(knowledge.get("keywords", []) or []),
                 source_label=str(source.get("source_label", "") or ""),
                 summary_short=str(learning.get("summary_short", "") or ""),
+                notes_ready=bool(learning.get("explanation_ready", False)),
+                quiz_ready=bool(learning.get("quiz_ready", False)),
             )
             if doc_id:
                 docs_by_id[doc_id] = enriched
