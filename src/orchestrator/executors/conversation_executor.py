@@ -46,26 +46,30 @@ class ConversationExecutor:
                 messages_recorded=True,
             )
 
-        if ctx.hooks.should_start_capture(ctx.turn.message, capability):
-            outputs = ctx.hooks.start_capture("explain", ctx.turn.message, None)
-            return ExecutionResult(
-                capability=capability,
-                messages=outputs,
-                messages_recorded=False,
-            )
+        llm_confident = decision.source == "llm" and decision.confidence >= 0.6
+        ingest_intent = decision.intent in {"save_new_material", "ingest_material", "paste_content"}
 
-        if ctx.hooks.should_auto_capture(ctx.turn.message, capability):
-            inferred_intent = "explain" if capability == "explain" else "ingest_material"
-            outputs = ctx.hooks.start_capture(
-                inferred_intent,
-                ctx.turn.message,
-                [ctx.turn.message],
-            )
-            return ExecutionResult(
-                capability=capability,
-                messages=outputs,
-                messages_recorded=False,
-            )
+        if not (llm_confident and not ingest_intent):
+            if ctx.hooks.should_start_capture(ctx.turn.message, capability):
+                outputs = ctx.hooks.start_capture("explain", ctx.turn.message, None)
+                return ExecutionResult(
+                    capability=capability,
+                    messages=outputs,
+                    messages_recorded=False,
+                )
+
+            if ctx.hooks.should_auto_capture(ctx.turn.message, capability):
+                inferred_intent = "explain" if capability == "explain" else "ingest_material"
+                outputs = ctx.hooks.start_capture(
+                    inferred_intent,
+                    ctx.turn.message,
+                    [ctx.turn.message],
+                )
+                return ExecutionResult(
+                    capability=capability,
+                    messages=outputs,
+                    messages_recorded=False,
+                )
 
         if capability == "explain":
             explanation_outputs = ctx.hooks.try_start_explanation(ctx.turn.message, decision.target)
