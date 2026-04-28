@@ -385,6 +385,10 @@ class SessionController:
             if resolved_doc_name and resolved_doc_name != active_doc_name:
                 self.explanation_handler.cancel(self.user_id)
                 return True
+        available_topics = self.data_service.get_available_topics(self.user_id)
+        if self._user_names_different_topic(user_input, active_topic, available_topics):
+            self.explanation_handler.cancel(self.user_id)
+            return True
         if active_topic == focused_topic and active_scope_type != "document":
             return False
         lowered = user_input.lower()
@@ -407,6 +411,25 @@ class SessionController:
         if any(signal in lowered for signal in escape_signals):
             self.explanation_handler.cancel(self.user_id)
             return True
+        return False
+
+    def _user_names_different_topic(self, user_input: str, active_topic: str, available_topics: list) -> bool:
+        """Return True when the message explicitly names a topic other than the active one.
+
+        Requires two or more topic-slug parts to appear in the input to avoid
+        false positives from generic academic words like "architecture" or "theory".
+        """
+        lowered = user_input.lower()
+        for topic in available_topics:
+            if topic == active_topic:
+                continue
+            topic_as_phrase = topic.lower().replace("-", " ")
+            if topic_as_phrase in lowered:
+                return True
+            parts = [p for p in topic.lower().split("-") if len(p) >= 3]
+            matched = sum(1 for p in parts if p in lowered)
+            if matched >= 2:
+                return True
         return False
 
     def _should_escape_active_review(self, user_input: str) -> bool:
