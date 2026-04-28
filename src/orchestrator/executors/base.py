@@ -22,7 +22,7 @@ class ControllerHooks:
     should_escape_active_review: Callable[[str], bool]
     handle_active_review: Callable[[str], List[str]]
     start_review_session: Callable[[str], List[str]]
-    should_escape_active_explanation: Callable[[str], bool]
+    should_escape_active_explanation: Callable[[str, Optional[Dict[str, Any]]], bool]
     handle_active_explanation: Callable[[str], List[str]]
     should_start_capture: Callable[[str, str], bool]
     should_auto_capture: Callable[[str, str], bool]

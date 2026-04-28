@@ -15,7 +15,7 @@ class ConversationExecutor:
         capability = decision.capability or self.capability_name
         user_id = ctx.turn.user_id
 
-        if ctx.explanation_handler.is_active(user_id) and not ctx.hooks.should_escape_active_explanation(ctx.turn.message):
+        if ctx.explanation_handler.is_active(user_id) and not ctx.hooks.should_escape_active_explanation(ctx.turn.message, decision.target):
             outputs = ctx.hooks.handle_active_explanation(ctx.turn.message)
             reflection_input = None
             if hasattr(ctx.explanation_handler, "take_last_completed_explanation"):

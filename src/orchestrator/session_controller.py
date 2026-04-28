@@ -370,66 +370,57 @@ class SessionController:
         if self.user_id in self.study_handler.active_sessions:
             self.study_handler.cancel_session(self.user_id)
 
-    def _should_escape_active_explanation(self, user_input: str) -> bool:
-        """Let explicit current-material requests escape a stale explanation session."""
-        focused_topic = self._focused_topic()
-        if not focused_topic:
-            return False
+    def _should_escape_active_explanation(self, user_input: str, target: dict = None) -> bool:
+        """Escape an active explanation session when the user clearly wants a different topic or document.
+
+        Uses the LLM's resolved target as the primary signal.  Keyword-based
+        escape phrases are a secondary fallback for cases where the interpreter
+        did not fire or returned low confidence.
+        """
         active = self.explanation_handler.active_explanations.get(self.user_id, {})
+        if not active:
+            return False
         active_topic = (active.get("topic") or "").strip()
-        active_scope_type = active.get("scope_type", "topic")
         active_doc_name = str(active.get("doc_name", "") or "").strip()
+
+        # Primary: use the LLM-resolved target to detect a topic/document switch.
+        if target:
+            target_topic = str(target.get("topic") or target.get("document_hint") or "").strip()
+            target_doc = str(target.get("artifact_hint") or "").strip()
+            if target_topic and target_topic != active_topic:
+                self.explanation_handler.cancel(self.user_id)
+                return True
+            if target_doc and active_doc_name and target_doc != active_doc_name:
+                self.explanation_handler.cancel(self.user_id)
+                return True
+
+        # Secondary: artifact-based check for document-scoped sessions.
         resolved_artifact = self._resolve_explanation_artifact(user_input)
-        if active_scope_type == "document" and resolved_artifact:
+        if resolved_artifact:
             resolved_doc_name = self._artifact_doc_name(resolved_artifact)
             if resolved_doc_name and resolved_doc_name != active_doc_name:
                 self.explanation_handler.cancel(self.user_id)
                 return True
-        available_topics = self.data_service.get_available_topics(self.user_id)
-        if self._user_names_different_topic(user_input, active_topic, available_topics):
-            self.explanation_handler.cancel(self.user_id)
-            return True
-        if active_topic == focused_topic and active_scope_type != "document":
+
+        # Stay in session when the active topic matches current focus.
+        focused_topic = self._focused_topic()
+        if active_topic == focused_topic and active.get("scope_type", "topic") != "document":
             return False
+
+        # Tertiary: explicit user correction phrases.
         lowered = user_input.lower()
         escape_signals = (
-            "first explain",
-            "explain it",
-            "explain this",
             "wrong paper",
             "wrong document",
-            "from the article",
-            "from this article",
             "article i just gave",
-            "article i gave",
             "paper i just gave",
             "document i just gave",
-            "not the old",
             "just gave you",
             "just uploaded",
         )
         if any(signal in lowered for signal in escape_signals):
             self.explanation_handler.cancel(self.user_id)
             return True
-        return False
-
-    def _user_names_different_topic(self, user_input: str, active_topic: str, available_topics: list) -> bool:
-        """Return True when the message explicitly names a topic other than the active one.
-
-        Requires two or more topic-slug parts to appear in the input to avoid
-        false positives from generic academic words like "architecture" or "theory".
-        """
-        lowered = user_input.lower()
-        for topic in available_topics:
-            if topic == active_topic:
-                continue
-            topic_as_phrase = topic.lower().replace("-", " ")
-            if topic_as_phrase in lowered:
-                return True
-            parts = [p for p in topic.lower().split("-") if len(p) >= 3]
-            matched = sum(1 for p in parts if p in lowered)
-            if matched >= 2:
-                return True
         return False
 
     def _should_escape_active_review(self, user_input: str) -> bool:
