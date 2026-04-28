@@ -15,6 +15,7 @@ from .context_view import ContextViewBuilder
 from .executors.artifact_executor import ArtifactExecutor
 from .executors.base import ExecutionResult
 from .executors.conversation_executor import ConversationExecutor
+from .executors.document_operation_executor import DocumentOperationExecutor
 from .executors.ingest_executor import IngestExecutor
 from .executors.onboarding_executor import OnboardingExecutor
 from .executors.plan_executor import PlanExecutor
@@ -211,6 +212,14 @@ class SofiOrchestrator:
 
         if self._matches_any(text, ["show progress", "my progress", "how am i doing", "what should i review"]):
             return "show_progress"
+        if self._matches_any(text, ["move this paper", "move this document", "move paper", "move document", "put this paper in", "put this document in"]):
+            return "move_document"
+        if self._matches_any(text, ["rename this paper", "rename this document", "rename paper", "rename document", "call this paper", "name this paper"]):
+            return "rename_document"
+        if self._matches_any(text, ["show my papers", "list my papers", "list documents", "show papers", "papers are in", "documents are in", "show documents in", "papers in this folder", "documents in this topic"]):
+            return "list_documents"
+        if self._matches_any(text, ["show this paper", "show that paper", "show this document", "show that document", "paper profile", "document profile", "what is this paper", "what do you know about this paper"]):
+            return "show_document"
         if self._matches_any(
             text,
             [
@@ -326,11 +335,11 @@ class SofiOrchestrator:
             return "onboard_user"
         if active_workflows.curriculum_active and decision.continue_active_mode and requested in {"plan_study", "converse"}:
             return "plan_study"
-        if active_workflows.review_active and requested in {"show_artifacts", "recall_context", "ingest_material", "plan_study", "show_progress", "explain"}:
+        if active_workflows.review_active and requested in {"show_artifacts", "recall_context", "ingest_material", "plan_study", "show_progress", "explain", "list_documents", "show_document", "move_document", "rename_document"}:
             return requested
         if active_workflows.review_active and decision.continue_active_mode and requested in {"review", "converse"}:
             return "review"
-        if active_workflows.explanation_active and requested in {"review", "show_artifacts", "recall_context", "ingest_material", "plan_study", "show_progress"}:
+        if active_workflows.explanation_active and requested in {"review", "show_artifacts", "recall_context", "ingest_material", "plan_study", "show_progress", "list_documents", "show_document", "move_document", "rename_document"}:
             return requested
         if active_workflows.explanation_active and decision.continue_active_mode and requested in {"explain", "converse"}:
             return "explain"
@@ -350,6 +359,10 @@ class SofiOrchestrator:
             "explain": conversation,
             "review": ReviewExecutor(),
             "show_artifacts": ArtifactExecutor(),
+            "list_documents": DocumentOperationExecutor("list_documents"),
+            "show_document": DocumentOperationExecutor("show_document"),
+            "move_document": DocumentOperationExecutor("move_document"),
+            "rename_document": DocumentOperationExecutor("rename_document"),
             "recall_context": RecallExecutor(),
             "plan_study": PlanExecutor(),
             "show_progress": ProgressExecutor(),
@@ -408,13 +421,7 @@ class SofiOrchestrator:
             "available for quiz",
             "what can you explain",
             "what can i quiz",
-            "what papers",
-            "other papers",
-            "papers you have",
-            "what documents",
             "what files",
-            "uploaded documents",
-            "uploaded papers",
             "uploaded files",
             "what did you create",
             "what notes",

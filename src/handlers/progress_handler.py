@@ -35,8 +35,8 @@ class ProgressHandler:
             say(msg)
 
         except Exception as e:
-            logger.error(f"Error getting progress: {e}")
-            say(f"Sorry, I couldn't get your progress. Error: {str(e)}")
+            logger.error(f"Error getting progress: {e}", exc_info=True)
+            say("Sorry, I couldn't load your progress right now. Please try again.")
 
     def _format_progress(self, stats: Dict[str, Any]) -> str:
         """Format progress stats as a message"""

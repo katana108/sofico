@@ -8,6 +8,7 @@ import logging
 import os
 from typing import Any, Dict, Optional
 
+from llm_utils import MODEL_DEFAULT
 from .context_engine import SoficoContextPacket
 
 logger = logging.getLogger(__name__)
@@ -20,6 +21,10 @@ VALID_CAPABILITIES = {
     "ingest_material",
     "create_study_artifacts",
     "show_artifacts",
+    "list_documents",
+    "show_document",
+    "move_document",
+    "rename_document",
     "recall_context",
     "plan_study",
     "review",
@@ -49,7 +54,7 @@ class TurnInterpreter:
 
     def __init__(self, session_response_service: Any = None, model: Optional[str] = None):
         self.session_response_service = session_response_service
-        self.model = model or getattr(session_response_service, "model", "claude-sonnet-4-6")
+        self.model = model or getattr(session_response_service, "model", MODEL_DEFAULT)
         self.client = getattr(session_response_service, "client", None)
 
     def enabled(self) -> bool:
@@ -111,6 +116,10 @@ Important rules:
 - Use "ingest_material" when the learner is pasting or sharing new content to save. Use "create_study_artifacts" when asking to generate notes or questions from already-saved material.
 - Prefer "create_study_artifacts" when the learner wants to refresh or regenerate notes/questions/cards for a document that already exists in saved materials.
 - Prefer "research" when the learner asks for external sources, recent work, comparisons with outside papers, or web search.
+- Prefer "list_documents" when the learner wants a document inventory, especially papers/documents inside a topic or folder.
+- Prefer "show_document" when the learner wants the saved profile or metadata for one exact paper/document.
+- Prefer "move_document" when the learner wants to relocate a saved paper to a different topic.
+- Prefer "rename_document" when the learner wants to rename the saved label for a paper/document.
 - For ordinal references like "the second paper" or "that first one", infer the document from its position in the topic's document list in the context packet.
 - Set confidence to reflect how certain you are: 0.95+ when the intent is unambiguous, 0.7-0.9 when likely but not explicit, below 0.5 when genuinely unclear (in which case prefer "converse").
 
@@ -123,7 +132,12 @@ Context packet:
 {json.dumps(context, ensure_ascii=False, indent=2)}
 
 Examples:
-- "what papers do you have?" -> capability "show_artifacts", intent "list_saved_materials".
+- "what papers do you have?" -> capability "list_documents", intent "list_saved_documents".
+- "what materials do you have?" -> capability "show_artifacts", intent "list_saved_materials".
+- "what papers are in consciousness?" -> capability "list_documents", intent "list_documents_in_topic", target.topic "consciousness".
+- "show Ward paper" -> capability "show_document", intent "show_saved_document_profile", target.document_hint "Ward".
+- "move Ward to electromagnetism" -> capability "move_document", intent "move_saved_document", target.document_hint "Ward", target.destination_topic "electromagnetism".
+- "rename this paper to EM field consciousness" -> capability "rename_document", intent "rename_saved_document", target.new_title "EM field consciousness".
 - "look into Ward paper and see what he says about my question" -> capability "explain", intent "answer_from_saved_document", target.document_hint "Ward".
 - "can you explain how electromagnetic fields give rise to valenced experience?" when a matching saved document exists -> capability "explain", intent "answer_from_saved_document".
 - "quiz me on Ward" -> capability "review", intent "start_quiz", target.document_hint "Ward".
@@ -147,7 +161,9 @@ Return exactly this JSON shape:
     "topic": "",
     "artifact_hint": "",
     "document_hint": "",
-    "question_category": ""
+    "question_category": "",
+    "destination_topic": "",
+    "new_title": ""
   }},
   "continue_active_mode": true,
   "needs_clarification": false,

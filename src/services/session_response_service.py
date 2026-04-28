@@ -12,6 +12,7 @@ from typing import Dict, Any, Optional, List
 import anthropic
 
 from config.personality import get_system_prompt
+from llm_utils import MODEL_DEFAULT, llm_text
 from services.profile_service import ProfileService
 
 logger = logging.getLogger(__name__)
@@ -21,7 +22,7 @@ class SessionResponseService:
 
     def __init__(self, data_service=None, memory_service=None):
         self.client = anthropic.Anthropic(api_key=os.getenv("ANTHROPIC_API_KEY"))
-        self.model = "claude-sonnet-4-6"
+        self.model = MODEL_DEFAULT
         self.profile_service = ProfileService(data_service=data_service)
         self.memory_service = memory_service
 
@@ -258,7 +259,7 @@ If the recent history contains a line like [system-note] latest_intent=..., trea
                 max_tokens=700,
                 messages=[{"role": "user", "content": prompt}],
             )
-            result = self._parse_response(response.content[0].text)
+            result = self._parse_response(llm_text(response))
             logger.info(f"Quiz grade: intent={result['intent']}, score={result.get('score')}")
             return result
 
@@ -324,7 +325,7 @@ If the recent history contains a line like [system-note] latest_intent=..., trea
                     f'Which topic best matches? Reply with ONLY the exact topic name, or "none".'
                 )}],
             )
-            result = response.content[0].text.strip().lower()
+            result = llm_text(response).lower()
             for t in available_topics:
                 if t.lower() == result:
                     return t
@@ -355,7 +356,7 @@ If the recent history contains a line like [system-note] latest_intent=..., trea
                     f'Reply with ONLY one of the four formats above.'
                 )}],
             )
-            result = response.content[0].text.strip().lower()
+            result = llm_text(response).lower()
             if result == "use_suggested":
                 return {"action": "use_suggested"}
             elif result == "use_document_topic":
@@ -396,7 +397,7 @@ If the recent history contains a line like [system-note] latest_intent=..., trea
                     f"No stage directions. No asterisks."
                 )}],
             )
-            return response.content[0].text.strip()
+            return llm_text(response)
         except Exception as e:
             logger.warning(f"generate_session_opening failed: {e}")
             return "Let us begin."
@@ -430,7 +431,7 @@ If the recent history contains a line like [system-note] latest_intent=..., trea
                     f"No stage directions. No asterisks."
                 )}],
             )
-            return response.content[0].text.strip()
+            return llm_text(response)
         except Exception as e:
             logger.warning(f"generate_session_closing failed: {e}")
             return "Good work today."
@@ -451,7 +452,7 @@ If the recent history contains a line like [system-note] latest_intent=..., trea
                 max_tokens=80,
                 messages=[{"role": "user", "content": f"You are Sofi, a warm learning companion. {ctx} No stage directions. No asterisks."}],
             )
-            return response.content[0].text.strip()
+            return llm_text(response)
         except Exception as e:
             logger.warning(f"generate_onboarding_opening failed: {e}")
             if is_update:
@@ -472,7 +473,7 @@ If the recent history contains a line like [system-note] latest_intent=..., trea
                     f"No stage directions. No asterisks."
                 )}],
             )
-            return response.content[0].text.strip()
+            return llm_text(response)
         except Exception as e:
             logger.warning(f"generate_onboarding_confirmation failed: {e}")
             return f"Profile saved, {name}. Say *quiz me* whenever you're ready."

@@ -8,8 +8,11 @@ import json
 import logging
 import re
 import copy
+import threading
 from datetime import date
 from typing import Dict, Any, Optional
+
+from llm_utils import llm_text
 
 logger = logging.getLogger(__name__)
 
@@ -36,13 +39,16 @@ class ExplanationHandler:
         self.model = session_response_service.model
         self.active_explanations: Dict[str, Dict[str, Any]] = {}
         self.last_completed_explanations: Dict[str, Dict[str, Any]] = {}
+        self._explanations_lock = threading.Lock()
 
     def is_active(self, user_id: str) -> bool:
-        return user_id in self.active_explanations
+        with self._explanations_lock:
+            return user_id in self.active_explanations
 
     def cancel(self, user_id: str):
         """Drop an explanation session without saving notes."""
-        self.active_explanations.pop(user_id, None)
+        with self._explanations_lock:
+            self.active_explanations.pop(user_id, None)
 
     def take_last_completed_explanation(self, user_id: str) -> Optional[Dict[str, Any]]:
         """Return and clear the most recent completed explanation snapshot."""
@@ -362,7 +368,7 @@ action options:
                 max_tokens=600,
                 messages=[{"role": "user", "content": system_prompt}],
             )
-            text = response.content[0].text.strip()
+            text = llm_text(response)
             return self._parse_response(text)
         except Exception as e:
             logger.error(f"Error in explanation LLM call for {user_id}: {e}")
@@ -411,7 +417,7 @@ action options:
                 max_tokens=600,
                 messages=[{"role": "user", "content": notes_prompt}],
             )
-            notes = response.content[0].text.strip()
+            notes = llm_text(response)
 
             today = date.today().isoformat()
             try:

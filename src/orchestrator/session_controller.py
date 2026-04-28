@@ -19,6 +19,7 @@ from handlers.upload_handler import UploadHandler
 from services.sm2_service import SM2Service
 from services.conversation_memory_service import ConversationMemoryService
 from services.artifact_view_service import ArtifactViewService
+from services.document_library_service import DocumentLibraryService
 from services.document_resolver_service import DocumentResolverService
 from services.artifact_generation_service import ArtifactGenerationService
 from services.local_file_service import LocalFileService
@@ -119,6 +120,11 @@ class SessionController:
             artifact_store=self.artifact_store,
             document_resolver=self.document_resolver,
         )
+        self.document_library_service = DocumentLibraryService(
+            data_service=self.data_service,
+            artifact_store=self.artifact_store,
+            document_resolver=self.document_resolver,
+        )
         self.artifact_generation_service = ArtifactGenerationService(
             data_service=self.data_service,
             artifact_store=self.artifact_store,
@@ -203,6 +209,7 @@ class SessionController:
 
         executor_context = self._build_executor_context(turn, bootstrap)
         execution = self.orchestrator.run_turn(turn, self.state, executor_context)
+        self._apply_execution_state(execution.state_delta)
 
         if not execution.messages_recorded:
             for message in execution.messages:
@@ -241,10 +248,31 @@ class SessionController:
             progress_handler=self.progress_handler,
             curriculum_handler=self.curriculum_handler,
             document_resolver_service=self.document_resolver,
+            document_library_service=self.document_library_service,
             artifact_generation_service=self.artifact_generation_service,
             research_service=self.research_service,
             hooks=self._build_controller_hooks(),
         )
+
+    def _apply_execution_state(self, state_delta: Dict[str, Any]):
+        """Apply executor-supplied focus/activity updates in one standard place."""
+        if not state_delta:
+            return
+
+        if state_delta.get("clear_learning_modes"):
+            self._clear_active_learning_modes()
+
+        focus_payload = state_delta.get("focus")
+        if isinstance(focus_payload, dict) and focus_payload:
+            self.state.current_focus = self._focus_from_dict(focus_payload)
+
+        activity_payload = state_delta.get("activity")
+        if isinstance(activity_payload, dict) and activity_payload:
+            self._set_activity_metadata(
+                kind=str(activity_payload.get("kind") or "").strip(),
+                summary=str(activity_payload.get("summary") or "").strip(),
+                topic=str(activity_payload.get("topic") or "").strip(),
+            )
 
     def _build_controller_hooks(self) -> ControllerHooks:
         """Expose controller helpers without leaking transport formatting."""
@@ -1792,6 +1820,23 @@ Do not finalize the save; the learner still must choose.
         raw_state = self.data_service.load_recent_task_state(self.user_id)
         focus = self._focus_from_dict(raw_state.get("current_focus", {}))
         metadata = raw_state.get("metadata", {}) or {}
+
+        # Drop references to topics/documents that no longer exist on disk.
+        # Without this, after a wipe or rename the learner sees ghost
+        # breadcrumbs ("Last activity: Started explaining <deleted paper>").
+        available_topics = set(self.data_service.get_available_topics(self.user_id) or [])
+        if focus.topic and focus.topic not in available_topics:
+            focus = CurrentFocus()
+        last_topic = (metadata.get("last_activity_topic") or "").strip()
+        if last_topic and last_topic not in available_topics:
+            for key in (
+                "last_activity_kind",
+                "last_activity_summary",
+                "last_activity_topic",
+                "last_activity_at",
+            ):
+                metadata.pop(key, None)
+
         return ConversationState(
             active_mode=raw_state.get("active_mode", ""),
             pending_action=raw_state.get("pending_action", ""),

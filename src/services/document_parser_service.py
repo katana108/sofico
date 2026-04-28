@@ -12,6 +12,8 @@ from pathlib import Path
 import anthropic
 import re
 
+from llm_utils import MODEL_DEFAULT, llm_text
+
 logger = logging.getLogger(__name__)
 
 
@@ -27,7 +29,7 @@ class DocumentParserService:
         self.client = anthropic.Anthropic(
             api_key=os.getenv("ANTHROPIC_API_KEY")
         )
-        self.model = "claude-sonnet-4-6"  # Use Sonnet for document processing
+        self.model = MODEL_DEFAULT  # Use Sonnet for document processing
 
     def parse_document(
         self,
@@ -77,7 +79,7 @@ class DocumentParserService:
                 messages=[{"role": "user", "content": prompt}]
             )
 
-            study_doc = response.content[0].text.strip()
+            study_doc = llm_text(response)
 
             # Strip markdown code fence if Claude wrapped the output in one
             if study_doc.startswith("```"):
@@ -523,11 +525,11 @@ Respond with ONLY one of these exact formats:
 
         try:
             response = self.client.messages.create(
-                model="claude-sonnet-4-6",
+                model=MODEL_DEFAULT,
                 max_tokens=50,
                 messages=[{"role": "user", "content": prompt}]
             )
-            answer = response.content[0].text.strip().lower().strip('"')
+            answer = llm_text(response).lower().strip('"')
             logger.info(f"Topic matching: '{topic}' → '{answer}'")
 
             if answer.startswith("match:"):

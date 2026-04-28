@@ -7,11 +7,13 @@ from typing import Any, Dict, Optional
 
 import anthropic
 
+from llm_utils import MODEL_DEFAULT
+
 
 class ResearchService:
     """Run bounded external research queries with Sofico-style synthesis."""
 
-    def __init__(self, model: str = "claude-sonnet-4-6"):
+    def __init__(self, model: str = MODEL_DEFAULT):
         self.client = anthropic.Anthropic(api_key=os.getenv("ANTHROPIC_API_KEY"))
         self.model = model
 
@@ -79,9 +81,7 @@ Requirements:
                 tools=[{"type": "web_search_20260209", "name": "web_search", "max_uses": 8}],
                 messages=[{"role": "user", "content": prompt}],
             )
-            text = "\n\n".join(
-                block.text for block in response.content if hasattr(block, "text") and block.text
-            ).strip()
+            text = self._extract_final_synthesis(response.content)
             return {
                 "status": "ok",
                 "message": text or "I could not assemble a useful research summary from the current search results.",
@@ -91,3 +91,24 @@ Requirements:
                 "status": "error",
                 "message": f"I hit a research runtime error: {exc}",
             }
+
+    @staticmethod
+    def _extract_final_synthesis(content) -> str:
+        """Return only the synthesis text after the last tool call.
+
+        Web search responses interleave Claude's planning narration with
+        tool_use and tool_result blocks. The user-facing answer is the text
+        emitted after the final tool result; earlier text blocks are
+        chain-of-thought ("Let me search...", "Now I have enough...") and
+        must not leak to learners.
+        """
+        last_tool_idx = -1
+        for idx, block in enumerate(content):
+            block_type = getattr(block, "type", "")
+            if block_type in {"server_tool_use", "web_search_tool_result", "tool_use", "tool_result"}:
+                last_tool_idx = idx
+
+        tail = content[last_tool_idx + 1:] if last_tool_idx >= 0 else content
+        return "\n\n".join(
+            block.text for block in tail if hasattr(block, "text") and block.text
+        ).strip()

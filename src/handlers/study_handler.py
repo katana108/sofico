@@ -6,10 +6,13 @@ Manages quiz sessions with spaced repetition and interleaving
 import json
 import logging
 import copy
+import threading
 from datetime import date
 from pathlib import Path
 from typing import List, Dict, Any, Optional
 import random
+
+from llm_utils import llm_text
 
 
 logger = logging.getLogger(__name__)
@@ -25,6 +28,7 @@ class StudyHandler:
         self.active_sessions = {}  # user_id -> session state
         self.last_completed_topic = {}  # user_id -> topic_slug of most recently completed session
         self.last_completed_sessions = {}  # user_id -> completed session snapshot
+        self._sessions_lock = threading.Lock()
         self.personality = self._load_personality()
 
     def _load_personality(self) -> Dict[str, Any]:
@@ -42,8 +46,10 @@ class StudyHandler:
         user = event.get("user")
         text = event.get("text", "")
 
-        # Check if user has an active session
-        if user in self.active_sessions:
+        with self._sessions_lock:
+            has_session = user in self.active_sessions
+
+        if has_session:
             self._handle_message(user, text, say, preference_overrides=preference_overrides)
         else:
             self._start_session(user, text, say, preference_overrides=preference_overrides)
@@ -216,8 +222,8 @@ class StudyHandler:
             self._ask_next_question(user, say)
 
         except Exception as e:
-            logger.error(f"Error starting session: {e}")
-            say(f"Sorry, I couldn't start the session. Error: {str(e)}")
+            logger.error(f"Error starting session: {e}", exc_info=True)
+            say("Sorry, I couldn't start the session. Please try again.")
 
     def start_document_session(
         self,
@@ -305,13 +311,14 @@ class StudyHandler:
 
     def cancel_session(self, user: str):
         """Drop an active quiz session without sending the normal closing flow."""
-        session = self.active_sessions.get(user)
-        if not session:
-            return
-        session.pop("awaiting_self_grade", None)
-        session.pop("pending_question", None)
-        session.pop("pending_answer", None)
-        del self.active_sessions[user]
+        with self._sessions_lock:
+            session = self.active_sessions.get(user)
+            if not session:
+                return
+            session.pop("awaiting_self_grade", None)
+            session.pop("pending_question", None)
+            session.pop("pending_answer", None)
+            del self.active_sessions[user]
 
     def take_last_completed_session(self, user: str) -> Optional[Dict[str, Any]]:
         """Return and clear the most recent completed study session snapshot."""
@@ -356,9 +363,13 @@ class StudyHandler:
             self._handle_self_grade(user, int(message_stripped), say)
             return
 
-        # Get current question
+        # Get current question — guard before access so a corrupt index can't crash
         idx = session["current_index"]
-        q = session["questions"][idx]
+        questions = session["questions"]
+        if idx >= len(questions):
+            self._end_session(user, say)
+            return
+        q = questions[idx]
 
         # Load topic notes for RAG context (lets Claude give richer hints)
         notes_context = ""
@@ -597,8 +608,8 @@ class StudyHandler:
                 self._generate_study_guide(user, session, weak, say)
 
         except Exception as e:
-            logger.error(f"Error saving session: {e}")
-            say(f"Session ended but I couldn't save results: {str(e)}")
+            logger.error(f"Error saving session: {e}", exc_info=True)
+            say("Session ended but I had trouble saving your results. Your progress may not be recorded.")
 
         # Record completed topic for curriculum hook, then clean up
         topics_in_session = list(set(q["topic"] for q in session.get("questions", [])))
@@ -667,7 +678,7 @@ class StudyHandler:
                 max_tokens=600,
                 messages=[{"role": "user", "content": prompt}]
             )
-            guide = response.content[0].text.strip()
+            guide = llm_text(response)
 
             # Save to study-guides folder
             today = date.today().isoformat()

@@ -16,6 +16,8 @@ from typing import Dict, Any
 
 import anthropic
 
+from llm_utils import MODEL_DEFAULT, llm_text
+
 logger = logging.getLogger(__name__)
 
 ONBOARDING_STATE_MAX_AGE_HOURS = 2
@@ -124,7 +126,7 @@ class OnboardingHandler:
         self.active_onboardings: Dict[str, Dict[str, Any]] = {}
         self._state_notices: Dict[str, str] = {}
         self.client = anthropic.Anthropic(api_key=os.getenv("ANTHROPIC_API_KEY"))
-        self.model = "claude-sonnet-4-6"
+        self.model = MODEL_DEFAULT
 
     def is_active(self, user_id: str) -> bool:
         if user_id in self.active_onboardings:
@@ -224,7 +226,7 @@ class OnboardingHandler:
                 ),
                 messages=history,
             )
-            reply = response.content[0].text.strip()
+            reply = llm_text(response)
         except Exception as e:
             logger.error(f"Error in onboarding LLM call for {user_id}: {e}")
             say("I'm having a little trouble right now — please try again in a moment.")
@@ -415,7 +417,7 @@ class OnboardingHandler:
                 system=extraction_prompt,
                 messages=history,
             )
-            raw = response.content[0].text.strip()
+            raw = llm_text(response)
             profile_data = self._extract_json_value(raw)
             if profile_data and isinstance(profile_data, dict) and "name" in profile_data:
                 logger.info(f"Extracted profile via LLM for force-complete: {list(profile_data.keys())}")

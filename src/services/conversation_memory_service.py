@@ -20,6 +20,8 @@ from typing import Optional
 
 import anthropic
 
+from llm_utils import MODEL_DEFAULT, llm_text
+
 logger = logging.getLogger(__name__)
 
 SESSION_TIMEOUT_MINUTES = 15
@@ -191,11 +193,11 @@ Max 350 words. Human and direct — not a performance review."""
 
         try:
             response = self.client.messages.create(
-                model="claude-sonnet-4-6",
+                model=MODEL_DEFAULT,
                 max_tokens=700,
                 messages=[{"role": "user", "content": prompt}]
             )
-            report_text = response.content[0].text.strip()
+            report_text = llm_text(response)
         except Exception as e:
             logger.error(f"Failed to generate weekly report: {e}")
             return None
@@ -322,11 +324,11 @@ Be specific. Only include what actually happened in this session. If nothing not
 
         try:
             response = self.client.messages.create(
-                model="claude-sonnet-4-6",
+                model=MODEL_DEFAULT,
                 max_tokens=400,
                 messages=[{"role": "user", "content": prompt}]
             )
-            text = response.content[0].text.strip()
+            text = llm_text(response)
             data = self._parse_json(text)
             data["date"] = date.today().isoformat()
             return data
@@ -393,11 +395,11 @@ Return raw JSON only (no markdown):
 
         try:
             response = self.client.messages.create(
-                model="claude-sonnet-4-6",
+                model=MODEL_DEFAULT,
                 max_tokens=350,
                 messages=[{"role": "user", "content": prompt}]
             )
-            text = response.content[0].text.strip()
+            text = llm_text(response)
             return self._parse_json(text)
         except Exception as e:
             logger.warning(f"Could not update psychological profile: {e}")

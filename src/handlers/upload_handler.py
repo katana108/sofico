@@ -189,9 +189,8 @@ class UploadHandler:
             return self._save_study_document(user, result, say)
 
         except Exception as e:
-            logger.error(f"Error processing file upload: {e}")
-            say(f"Sorry, I encountered an error processing that file:\n{str(e)}\n\n"
-                f"Try pasting the text directly, or contact support if this persists.")
+            logger.error(f"Error processing file upload: {e}", exc_info=True)
+            say("Sorry, I had trouble processing that file. Try pasting the text directly, or contact support if this keeps happening.")
             return None
 
     def process_text(
@@ -224,9 +223,8 @@ class UploadHandler:
             return self._save_study_document(user, result, say)
 
         except Exception as e:
-            logger.error(f"Error processing text: {e}")
-            say(f"Sorry, I encountered an error:\n{str(e)}\n\n"
-                f"Please try again or contact support if this persists.")
+            logger.error(f"Error processing text: {e}", exc_info=True)
+            say("Sorry, I had trouble processing that text. Please try again, or contact support if this keeps happening.")
             return None
 
     def _save_study_document(self, user: str, result: Dict[str, Any], say) -> Dict[str, Any]:
@@ -362,20 +360,31 @@ class UploadHandler:
                 manifest=manifest,
             )
 
+            paper_label = (
+                manifest.get("display_title")
+                or manifest.get("title")
+                or doc_name
+                or "your paper"
+            ).strip()
+            topic_label = folder_topic or "your topic"
+
             if is_new_folder:
                 say(
-                    f"*Done!* Created {added_count} study questions across Recall, Explain, Apply, and Connect.\n\n"
-                    f"Say *quiz me* to start, or *explain it* to walk through it."
+                    f"*Done!* Saved *{paper_label}* under topic *{topic_label}* "
+                    f"and created {added_count} study questions across Recall, Explain, Apply, and Connect.\n\n"
+                    f"Say *quiz me on {paper_label}* to start, or *explain {paper_label}* to walk through it."
                 )
             elif added_count == 0:
                 say(
-                    f"*Done!* Saved the notes under *{folder_topic}*, but I did not add duplicate questions.\n\n"
-                    f"Say *quiz me* to review what is already there, or *explain it* to walk through it."
+                    f"*Done!* Saved *{paper_label}* under *{topic_label}*, "
+                    f"but I did not add duplicate questions.\n\n"
+                    f"Say *quiz me on {paper_label}* to review what is already there, "
+                    f"or *explain {paper_label}* to walk through it."
                 )
             else:
                 say(
-                    f"*Done!* Added {added_count} new questions to your notes.\n\n"
-                    f"Say *quiz me* to start, or *explain it* to walk through it."
+                    f"*Done!* Added {added_count} new questions for *{paper_label}* under *{topic_label}*.\n\n"
+                    f"Say *quiz me on {paper_label}* to start, or *explain {paper_label}* to walk through it."
                 )
 
             logger.info(f"Saved study doc for {user}: folder={folder_topic}, doc={doc_name}")
@@ -389,8 +398,8 @@ class UploadHandler:
             }
 
         except Exception as e:
-            logger.error(f"Error saving study document: {e}")
-            say(f"I had trouble saving the document: {str(e)}\nPlease try again.")
+            logger.error(f"Error saving study document: {e}", exc_info=True)
+            say("I had trouble saving the document. Please try again.")
             return {
                 "status": "error",
                 "topic": folder_topic,

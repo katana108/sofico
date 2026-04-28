@@ -20,12 +20,32 @@ from typing import Dict, Any, Optional
 import anthropic
 import yaml
 
+from llm_utils import MODEL_DEFAULT, llm_text
 from orchestrator.artifact_store import ArtifactStore
 from orchestrator.models import StudyArtifactType
 
 logger = logging.getLogger(__name__)
 
 CURRICULUM_STATE_MAX_AGE_HOURS = 2
+
+
+def _final_synthesis_text(content) -> str:
+    """Return only the text emitted after the last tool call.
+
+    Web search interleaves Claude's planning narration with tool_use and
+    tool_result blocks. The user-facing answer is the text after the final
+    tool result; earlier text blocks are chain-of-thought that must not leak.
+    """
+    last_tool_idx = -1
+    for idx, block in enumerate(content):
+        block_type = getattr(block, "type", "")
+        if block_type in {"server_tool_use", "web_search_tool_result", "tool_use", "tool_result"}:
+            last_tool_idx = idx
+
+    tail = content[last_tool_idx + 1:] if last_tool_idx >= 0 else content
+    return "\n\n".join(
+        block.text for block in tail if hasattr(block, "text") and block.text
+    ).strip()
 
 
 CLARIFY_SYSTEM_PROMPT = """You are Sofi, a warm and curious learning companion. A learner has asked you to help them build a personalised curriculum on a subject.
@@ -64,9 +84,10 @@ class CurriculumHandler:
         self.profile_service = profile_service
         self.artifact_store = artifact_store or ArtifactStore()
         self.client = anthropic.Anthropic(api_key=os.getenv("ANTHROPIC_API_KEY"))
-        self.model = "claude-sonnet-4-6"
+        self.model = MODEL_DEFAULT
         self.active_curricula: Dict[str, Dict[str, Any]] = {}
         self._state_notices: Dict[str, str] = {}
+        self._curricula_lock = threading.Lock()
 
         # Expose last completed topic for slack_bot lesson-completion hook
         self.last_completed_topics: Dict[str, str] = {}
@@ -74,7 +95,9 @@ class CurriculumHandler:
     # ── Lifecycle ─────────────────────────────────────────────────────────────
 
     def is_active(self, user_id: str) -> bool:
-        if user_id in self.active_curricula:
+        with self._curricula_lock:
+            in_memory = user_id in self.active_curricula
+        if in_memory:
             if self._is_state_stale(user_id, self.active_curricula[user_id]) or not self._is_state_valid(user_id, self.active_curricula[user_id]):
                 self._set_state_notice(user_id)
                 self._clear_state(user_id)
@@ -239,7 +262,7 @@ class CurriculumHandler:
                 system=clarify_system,
                 messages=history,
             )
-            reply = response.content[0].text.strip()
+            reply = llm_text(response)
         except Exception as e:
             logger.error(f"Clarify LLM error for {user_id}: {e}")
             say("Something went wrong — please try again.")
@@ -368,7 +391,7 @@ class CurriculumHandler:
                     f"Reply naturally in Sofi's voice."
                 )}]
             )
-            reply = response.content[0].text.strip()
+            reply = llm_text(response)
         except Exception as e:
             logger.error(f"Outline adjustment error for {user_id}: {e}")
             say("I had trouble with that — could you rephrase?")
@@ -644,9 +667,7 @@ class CurriculumHandler:
             messages=[{"role": "user", "content": prompt}],
         )
 
-        # Collect all text blocks (web search produces multiple)
-        text_blocks = [b.text for b in response.content if hasattr(b, "text") and b.text]
-        return "\n\n".join(text_blocks) if text_blocks else ""
+        return _final_synthesis_text(response.content)
 
     def _build_outline_with_research(self, subject: str, clarifications: dict) -> list:
         """Research and produce a structured lesson outline (6-12 lessons)."""
@@ -681,14 +702,13 @@ class CurriculumHandler:
 
         response = self.client.messages.create(
             model=self.model,
-            max_tokens=3000,
-            thinking={"type": "enabled", "budget_tokens": 5000},
+            max_tokens=8000,
+            thinking={"type": "enabled", "budget_tokens": 4000},
             tools=[{"type": "web_search_20250305", "name": "web_search", "max_uses": 10}],
             messages=[{"role": "user", "content": prompt}],
         )
 
-        text_blocks = [b.text for b in response.content if hasattr(b, "text") and b.text]
-        raw = "\n".join(text_blocks)
+        raw = _final_synthesis_text(response.content)
 
         # Extract JSON array
         match = re.search(r'\[[\s\S]*\]', raw)
@@ -811,7 +831,8 @@ class CurriculumHandler:
         )
 
     def _clear_state(self, user_id: str):
-        self.active_curricula.pop(user_id, None)
+        with self._curricula_lock:
+            self.active_curricula.pop(user_id, None)
         self.data_service.clear_curriculum_state(user_id)
 
     def _is_state_stale(self, user_id: str, session: Dict[str, Any]) -> bool:

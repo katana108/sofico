@@ -596,6 +596,15 @@ average_score: {avg_score:.2f}
         (topic_path / f"{doc_name}.md").write_text(content, encoding="utf-8")
         logger.info(f"Saved study document {topic}/{doc_name}.md for {user_id}")
 
+    def delete_study_document(self, user_id: str, topic: str, doc_name: str):
+        """Delete one topic-scoped compatibility study document."""
+        filename = doc_name if doc_name.endswith(".md") else f"{doc_name}.md"
+        path = self.base_path / self._user_folder(user_id) / "topics" / topic / filename
+        try:
+            path.unlink(missing_ok=True)
+        except Exception as e:
+            logger.warning(f"Could not delete study document {topic}/{filename} for {user_id}: {e}")
+
     def save_document_bundle(
         self,
         user_id: str,
@@ -603,13 +612,14 @@ average_score: {avg_score:.2f}
         source_content: str,
         notes_content: str,
         questions: list,
+        merge_manifest: bool = True,
     ):
         """Persist the canonical per-document bundle."""
         document_path = self._document_path(user_id, manifest.get("doc_id", ""))
         document_path.mkdir(parents=True, exist_ok=True)
 
-        existing = self.get_document_manifest(user_id, manifest.get("doc_id", ""))
-        merged_manifest = self._merge_document_manifest(existing, manifest)
+        existing = self.get_document_manifest(user_id, manifest.get("doc_id", "")) if merge_manifest else {}
+        merged_manifest = self._merge_document_manifest(existing, manifest) if merge_manifest else manifest
 
         (document_path / "manifest.yaml").write_text(
             yaml.dump(merged_manifest, default_flow_style=False, allow_unicode=True),

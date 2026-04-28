@@ -171,12 +171,17 @@ class SofiSlackBot:
                 pass
 
     def _is_duplicate(self, user: str, ts: str) -> bool:
-        """Return True if this (user, ts) was already processed recently."""
+        """Return True if this (user, ts) was already processed recently.
+
+        setdefault is atomic in CPython — it inserts only if the key is absent
+        and returns the stored value in one step, eliminating the check-then-set
+        race where two threads both pass the 'key in dict' test simultaneously.
+        """
         key = f"{user}:{ts}"
         now = time.time()
-        if key in self._recent_events:
+        stored = self._recent_events.setdefault(key, now)
+        if stored != now:
             return True
-        self._recent_events[key] = now
         # Prune entries older than 60 seconds to avoid unbounded growth
         if len(self._recent_events) > 200:
             cutoff = now - 60

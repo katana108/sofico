@@ -55,6 +55,7 @@ class ExecutorContext:
     progress_handler: Any = None
     curriculum_handler: Any = None
     document_resolver_service: Any = None
+    document_library_service: Any = None
     artifact_generation_service: Any = None
     research_service: Any = None
     hooks: Optional[ControllerHooks] = None
