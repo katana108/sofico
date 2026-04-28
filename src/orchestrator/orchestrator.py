@@ -280,11 +280,7 @@ class SofiOrchestrator:
                 context_packet,
                 fallback_capability=fallback_capability,
             )
-            if (
-                self.turn_interpreter_mode == "active"
-                and turn_decision.source == "llm"
-                and turn_decision.confidence >= 0.6
-            ):
+            if self.turn_interpreter_mode == "active" and turn_decision.source == "llm":
                 capability_name = turn_decision.capability
 
         logger.info(

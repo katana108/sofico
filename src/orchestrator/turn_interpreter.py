@@ -112,6 +112,7 @@ Important rules:
 - Prefer "create_study_artifacts" when the learner wants to refresh or regenerate notes/questions/cards for a document that already exists in saved materials.
 - Prefer "research" when the learner asks for external sources, recent work, comparisons with outside papers, or web search.
 - For ordinal references like "the second paper" or "that first one", infer the document from its position in the topic's document list in the context packet.
+- Set confidence to reflect how certain you are: 0.95+ when the intent is unambiguous, 0.7-0.9 when likely but not explicit, below 0.5 when genuinely unclear (in which case prefer "converse").
 
 Valid capabilities:
 {", ".join(sorted(VALID_CAPABILITIES))}
@@ -151,7 +152,7 @@ Return exactly this JSON shape:
   "continue_active_mode": true,
   "needs_clarification": false,
   "clarification_question": "",
-  "confidence": 0.6,
+  "confidence": 0.95,
   "debug_note": "brief private reason"
 }}
 """.strip()
