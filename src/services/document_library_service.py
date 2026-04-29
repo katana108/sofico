@@ -66,10 +66,13 @@ class DocumentLibraryService:
                 "message": "I do not see any saved documents for you yet.",
             }
 
+        count = len(manifests)
         if topic:
-            lines = [f"Here are the saved documents under *{topic}*:"]
+            lines = [f"Here's what I have saved under *{topic}*:"]
+        elif count == 1:
+            lines = ["You have one saved paper so far:"]
         else:
-            lines = [f"Here are your saved documents ({len(manifests)} total):"]
+            lines = [f"Here's your library — {count} papers saved:"]
 
         for manifest in manifests[:12]:
             lines.append(self._document_bullet(manifest, include_topics=not topic))
@@ -77,7 +80,7 @@ class DocumentLibraryService:
             lines.append(f"- ...and {len(manifests) - 12} more.")
 
         lines.append(
-            "\nYou can say `show <paper>`, `show notes on this`, `move <paper> to <topic>`, or `rename <paper> to <new name>`."
+            "\nSay `show <paper>` for the full profile, `move <paper> to <topic>`, or `rename <paper> to <new name>`."
         )
         result = {
             "status": "ok",
@@ -130,28 +133,28 @@ class DocumentLibraryService:
         if not summary_short:
             summary_short = self._summary_from_notes(notes)
 
-        lines = [f"Here is the saved document profile for *{title}*:"]
-        lines.append(f"- Type: {doc_type}.")
+        header = f"*{title}*"
         if authors:
-            author_text = ", ".join(authors[:4])
-            if len(authors) > 4:
-                author_text += f", and {len(authors) - 4} more"
-            if year:
-                lines.append(f"- Authors / year: {author_text} ({year}).")
-            else:
-                lines.append(f"- Authors: {author_text}.")
-        elif year:
-            lines.append(f"- Year: {year}.")
-        if original_title and original_title != title:
-            lines.append(f"- Original title: {original_title}.")
+            author_text = ", ".join(authors[:3])
+            if len(authors) > 3:
+                author_text += f" +{len(authors) - 3}"
+            header += f" — {author_text}"
+        if year:
+            header += f" ({year})"
+        lines = [header]
         if topics:
-            lines.append(f"- Topics: {', '.join(topics)}.")
-        lines.append(f"- Notes ready: {'yes' if notes_ready else 'no'}.")
-        lines.append(f"- Quiz ready: {'yes' if quiz_ready else 'no'} ({question_count} questions).")
+            lines.append(f"Filed under: {', '.join(topics)}.")
         if summary_short:
-            lines.append(f"- Short summary: {summary_short}")
+            lines.append(f"\n{summary_short}")
+        status_parts = []
+        if notes_ready:
+            status_parts.append("notes ready")
+        if quiz_ready:
+            status_parts.append(f"{question_count} questions")
+        if status_parts:
+            lines.append(f"\n_{', '.join(status_parts)}_")
         lines.append(
-            "\nYou can say `show notes on this`, `quiz me on this`, `move this paper to <topic>`, or `rename this paper to <new name>`."
+            "\nSay `show notes on this`, `quiz me on this`, `explain this`, `move this to <topic>`, or `rename this to <new name>`."
         )
         return {
             "status": "ok",

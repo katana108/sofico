@@ -63,9 +63,13 @@ class DocumentResolverService:
             if artifact.artifact_type.value not in searchable_types:
                 continue
 
+            authors_str = " ".join(
+                (artifact.metadata or {}).get("authors") or []
+            )
             weighted_fields = [
                 (artifact.title, 4),
                 ((artifact.metadata or {}).get("source_label"), 4),
+                (authors_str, 4),
                 (artifact.source_path, 3),
                 ((artifact.metadata or {}).get("doc_name"), 3),
                 (artifact.topic, 1),
@@ -176,11 +180,12 @@ class DocumentResolverService:
         references_current_material: bool = False,
         bare_explain_request: bool = False,
     ) -> Optional[Any]:
-        """Resolve a document-scoped explanation target."""
-        selected = self.select_document_artifact(self.matching_artifacts(user_id, user_input))
-        if selected:
-            return selected
+        """Resolve a document-scoped explanation target.
 
+        Resolution order: LLM hint → raw text match → current focus.
+        Hint comes first because user messages often contain words from topic
+        names or other papers that cause raw matching to return the wrong paper.
+        """
         if target:
             hint = str(
                 (target.get("document_hint") or target.get("artifact_hint") or target.get("topic") or "")
@@ -189,6 +194,10 @@ class DocumentResolverService:
                 hinted = self.select_document_artifact(self.matching_artifacts(user_id, hint))
                 if hinted:
                     return hinted
+
+        selected = self.select_document_artifact(self.matching_artifacts(user_id, user_input))
+        if selected:
+            return selected
 
         focused = self.focused_artifact(user_id, focus)
         if not focused:

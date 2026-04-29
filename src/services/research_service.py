@@ -77,7 +77,7 @@ Requirements:
         try:
             response = self.client.messages.create(
                 model=self.model,
-                max_tokens=1400,
+                max_tokens=2500,
                 tools=[{"type": "web_search_20260209", "name": "web_search", "max_uses": 8}],
                 messages=[{"role": "user", "content": prompt}],
             )

@@ -1356,43 +1356,43 @@ Rules:
         metadata = self.state.metadata or {}
         memory = self.data_service.load_memory(self.user_id)
         sessions = memory.get("session_history", []) if isinstance(memory, dict) else []
-        latest_session = sessions[-1] if sessions else {}
 
-        lines = ["Sofico: Here is what I have saved about where we left off:"]
+        parts: list[str] = []
 
+        # Most recent meaningful activity (quiz / explain / research take priority
+        # over document_answer — see _ACTIVITY_PRIORITY in _set_activity_metadata)
         last_summary = metadata.get("last_activity_summary", "")
+        last_kind = metadata.get("last_activity_kind", "")
         if last_summary:
-            lines.append(f"- Last activity: {last_summary}")
+            parts.append(last_summary)
 
+        # Current focus — show document title if we have it, not the internal slug
         if focus and focus.topic:
-            lines.append(f"- Current focus: *{focus.topic}*.")
-            if focus.metadata:
-                question_count = focus.metadata.get("question_count")
-                doc_name = focus.metadata.get("doc_name")
-                if doc_name:
-                    lines.append(f"- Last document: `{doc_name}`.")
-                if question_count:
-                    lines.append(f"- Saved questions: {question_count}.")
+            doc_title = (focus.metadata or {}).get("document_title", "")
+            if doc_title:
+                parts.append(f"We were looking at *{doc_title}*.")
+            elif last_kind not in ("explain", "review") or not last_summary:
+                parts.append(f"Last topic: *{focus.topic}*.")
 
-        if latest_session:
+        # Previous session summary — only show if there's nothing more recent above
+        if not parts and sessions:
+            latest_session = sessions[-1]
             summary = latest_session.get("summary", "")
-            topics = ", ".join(latest_session.get("topics", []) or [])
+            topics_str = ", ".join(latest_session.get("topics", []) or [])
             if summary:
-                prefix = f"Latest session summary"
-                if topics:
-                    prefix += f" ({topics})"
-                lines.append(f"- {prefix}: {summary}")
+                label = f"From last session ({topics_str})" if topics_str else "From last session"
+                parts.append(f"{label}: {summary}")
 
-        if len(lines) == 1:
+        if not parts:
             available_topics = self.data_service.get_available_topics(self.user_id)
             if available_topics:
-                lines.append("- I do not have a recent activity breadcrumb, but I can see saved topics: " + ", ".join(available_topics[-8:]))
-            else:
-                lines.append("- I do not have saved recent context yet.")
+                return "I don't have a recent activity breadcrumb, but your saved topics are: " + ", ".join(available_topics[-8:]) + ". Want to pick up where we left off?"
+            return "I don't have anything saved about recent activity yet — what would you like to work on?"
 
+        response = " ".join(parts)
         if focus and focus.topic:
-            lines.append("\nWe can continue from there: say `explain it`, `quiz me`, or `show my notes`.")
-        return "\n".join(lines)
+            response += "\n\nWant to continue? Say `explain it`, `quiz me`, or `show my notes`."
+        return response
 
     def _should_continue_from_focus(self, user_input: str) -> bool:
         """Treat natural follow-up questions as explanation on the focused topic."""
@@ -1525,8 +1525,30 @@ Rules:
         self._set_activity_metadata(kind=kind, summary=summary, topic=topic)
         self._persist_conversation_state()
 
+    # Activities ordered by importance — lower-ranked kinds cannot overwrite higher ones.
+    _ACTIVITY_PRIORITY = {
+        "explain": 3,
+        "review": 3,
+        "curriculum": 3,
+        "research": 2,
+        "document_answer": 1,
+        "document_inventory": 1,
+        "document_profile": 1,
+    }
+
     def _set_activity_metadata(self, kind: str, summary: str, topic: str = ""):
-        """Update recent activity metadata without immediately writing it."""
+        """Update recent activity metadata, but never let a low-priority event
+        overwrite a high-priority one from the same session.
+
+        document_answer fires whenever Sofi cites a saved paper in any reply.
+        Without this guard it overwrites "Started a quiz on X" the moment the
+        learner asks a follow-up question, making recall_context look stale.
+        """
+        current_kind = self.state.metadata.get("last_activity_kind", "")
+        current_priority = self._ACTIVITY_PRIORITY.get(current_kind, 0)
+        new_priority = self._ACTIVITY_PRIORITY.get(kind, 0)
+        if new_priority < current_priority:
+            return
         self.state.metadata["last_activity_kind"] = kind
         self.state.metadata["last_activity_summary"] = summary
         self.state.metadata["last_activity_topic"] = topic
