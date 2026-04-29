@@ -372,13 +372,17 @@ class DocumentLibraryService:
         *,
         target: Optional[Dict[str, Any]] = None,
     ) -> Optional[Any]:
-        """Resolve one artifact from a message, target hints, or current focus."""
-        selected = self.document_resolver.select_document_artifact(
-            self.document_resolver.matching_artifacts(user_id, user_input)
-        )
-        if selected:
-            return selected
+        """Resolve one artifact from a message, target hints, or current focus.
 
+        Resolution order:
+        1. LLM's document_hint — the turn interpreter already identified the paper.
+        2. Raw keyword match against user_input — fallback for when no hint was set.
+        3. Current focus — last resort.
+
+        The hint must come first because user messages often contain destination
+        topic names, paper titles listed for context, and other words that cause
+        raw keyword matching to select the wrong paper.
+        """
         if target:
             hint = str(
                 (target.get("document_hint") or target.get("artifact_hint") or "")
@@ -389,6 +393,12 @@ class DocumentLibraryService:
                 )
                 if hinted:
                     return hinted
+
+        selected = self.document_resolver.select_document_artifact(
+            self.document_resolver.matching_artifacts(user_id, user_input)
+        )
+        if selected:
+            return selected
 
         return self.document_resolver.focused_artifact(user_id, current_focus)
 
@@ -725,7 +735,13 @@ class DocumentLibraryService:
         return ""
 
     def _normalize_topic_name(self, user_id: str, raw: str) -> str:
-        """Prefer an existing topic match; otherwise slugify a new topic name."""
+        """Prefer an existing topic match; otherwise slugify a new topic name.
+
+        Matching order:
+        1. Exact match (case-insensitive, hyphens/underscores as spaces)
+        2. Existing topic starts with the user's word(s) — "philosophy" → "philosophy-of-consciousness"
+        3. Slugify the raw text as a new topic name
+        """
         clean = str(raw or "").strip()
         if not clean:
             return ""
@@ -735,6 +751,10 @@ class DocumentLibraryService:
         for topic in available:
             topic_norm = topic.lower().replace("_", " ").replace("-", " ")
             if topic.lower() == lowered or topic_norm == normalized:
+                return topic
+        for topic in available:
+            topic_norm = topic.lower().replace("_", " ").replace("-", " ")
+            if topic_norm.startswith(normalized):
                 return topic
         return slugify(clean, fallback="topic")
 
