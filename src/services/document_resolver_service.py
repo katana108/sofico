@@ -63,15 +63,26 @@ class DocumentResolverService:
             if artifact.artifact_type.value not in searchable_types:
                 continue
 
-            authors_str = " ".join(
-                (artifact.metadata or {}).get("authors") or []
-            )
+            meta = artifact.metadata or {}
+            authors_str = " ".join(meta.get("authors") or [])
+            named_people_str = " ".join(meta.get("named_people") or [])
+            keywords_str = " ".join(meta.get("keywords") or [])
+            key_concepts_str = " ".join(meta.get("key_concepts") or [])
+            disciplines_str = " ".join(meta.get("disciplines") or [])
+            schools_str = " ".join(meta.get("schools_of_thought") or [])
+            year_str = str(meta.get("year") or "")
             weighted_fields = [
                 (artifact.title, 4),
-                ((artifact.metadata or {}).get("source_label"), 4),
+                (meta.get("source_label"), 4),
                 (authors_str, 4),
+                (named_people_str, 3),
+                (keywords_str, 3),
                 (artifact.source_path, 3),
-                ((artifact.metadata or {}).get("doc_name"), 3),
+                (meta.get("doc_name"), 3),
+                (key_concepts_str, 2),
+                (year_str, 2),
+                (disciplines_str, 1),
+                (schools_str, 1),
                 (artifact.topic, 1),
             ]
             score = 0

@@ -120,10 +120,10 @@ class ArtifactViewService:
 
         if not notes and not questions and not artifacts:
             return ArtifactViewOutcome(
-                message=f"Sofico: I do not see saved notes or questions for *{topic}* yet."
+                message=f"Sofico: Looks like I haven't saved anything under *{topic}* yet — try uploading a document first!"
             )
 
-        lines = [f"Sofico: For *{topic}*, I have:"]
+        lines = [f"Sofico: Here's what I have for *{topic}*:"]
         if artifacts:
             artifact_counts: Dict[str, int] = {}
             for artifact in artifacts:
@@ -139,10 +139,10 @@ class ArtifactViewService:
                 lines.extend(document_lines[:8])
 
         if notes:
-            lines.append("- Notes: yes. Here are the first key pieces I can see:")
+            lines.append("- Notes: yep, here are the first key pieces:")
             lines.extend(self._note_preview_lines(notes))
         else:
-            lines.append("- Notes: I do not see readable notes for this topic.")
+            lines.append("- Notes: nothing saved here yet.")
 
         if questions:
             categories: Dict[str, int] = {}
@@ -156,7 +156,7 @@ class ArtifactViewService:
                 if text:
                     lines.append(f"  - {text}")
         else:
-            lines.append("- Questions: I do not see a question index for this topic.")
+            lines.append("- Questions: no review questions yet — upload a doc and I'll generate some!")
 
         lines.append("\nYou can say `explain it` or `quiz me` and I’ll use this topic.")
         return ArtifactViewOutcome(
@@ -202,7 +202,7 @@ class ArtifactViewService:
         title = self.document_resolver.artifact_title(artifact)
         if not notes:
             return ArtifactViewOutcome(
-                message=f"Sofico: I found *{title}*, but I do not see saved notes for it yet."
+                message=f"Sofico: I have *{title}* saved, but no notes for it yet — want me to explain it instead?"
             )
 
         rendered_notes = notes.strip()
@@ -225,7 +225,7 @@ class ArtifactViewService:
         title = self.document_resolver.artifact_title(artifact)
         if not questions:
             return ArtifactViewOutcome(
-                message=f"Sofico: I found *{title}*, but I do not see saved review questions for it yet."
+                message=f"Sofico: I have *{title}* saved, but no review questions for it yet — say *quiz me on {title}* and I'll generate some!"
             )
 
         categories: Dict[str, int] = {}
@@ -256,7 +256,7 @@ class ArtifactViewService:
 
         if not artifacts and not topics:
             return ArtifactViewOutcome(
-                message="Sofico: I do not see saved study materials for you yet."
+                message="Sofico: Nothing saved yet — upload a document or paste some text and I'll turn it into study materials!"
             )
 
         lines = ["Sofico: Here is what I can see in your study workspace:"]

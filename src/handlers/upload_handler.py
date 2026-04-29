@@ -424,6 +424,11 @@ class UploadHandler:
             logger.info("Skipped duplicate artifact registration for %s", source_path)
             return
 
+        _bib = (manifest or {}).get("bibliography") or {}
+        _know = (manifest or {}).get("knowledge") or {}
+        _cls = (manifest or {}).get("classification") or {}
+        _ents = _know.get("named_entities") or {}
+
         self.artifact_store.add_artifact(
             user_id=user,
             artifact_type=StudyArtifactType.UPLOADED_SOURCE,
@@ -436,8 +441,13 @@ class UploadHandler:
                 "doc_name": doc_name,
                 "doc_id": (manifest or {}).get("doc_id", ""),
                 "doc_type": (manifest or {}).get("doc_type", ""),
-                "authors": ((((manifest or {}).get("bibliography") or {}).get("authors")) or []),
-                "year": (((manifest or {}).get("bibliography") or {}).get("year")),
+                "authors": _bib.get("authors") or [],
+                "year": _bib.get("year"),
+                "keywords": _know.get("keywords") or [],
+                "key_concepts": _know.get("key_concepts") or [],
+                "named_people": _ents.get("people") or [],
+                "disciplines": _cls.get("disciplines") or [],
+                "schools_of_thought": _cls.get("schools_of_thought") or [],
             },
         )
 
@@ -451,10 +461,15 @@ class UploadHandler:
                 "tags": result.get("tags", []),
                 "question_count": question_count,
                 "doc_id": (manifest or {}).get("doc_id", ""),
-                "summary_short": (((manifest or {}).get("learning") or {}).get("summary_short", "")),
-                "authors": ((((manifest or {}).get("bibliography") or {}).get("authors")) or []),
-                "year": (((manifest or {}).get("bibliography") or {}).get("year")),
+                "summary_short": ((manifest or {}).get("learning") or {}).get("summary_short", ""),
+                "authors": _bib.get("authors") or [],
+                "year": _bib.get("year"),
                 "doc_type": (manifest or {}).get("doc_type", ""),
+                "keywords": _know.get("keywords") or [],
+                "key_concepts": _know.get("key_concepts") or [],
+                "named_people": _ents.get("people") or [],
+                "disciplines": _cls.get("disciplines") or [],
+                "schools_of_thought": _cls.get("schools_of_thought") or [],
             },
         )
 
