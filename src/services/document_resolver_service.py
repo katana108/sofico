@@ -70,7 +70,11 @@ class DocumentResolverService:
             key_concepts_str = " ".join(meta.get("key_concepts") or [])
             disciplines_str = " ".join(meta.get("disciplines") or [])
             schools_str = " ".join(meta.get("schools_of_thought") or [])
-            year_str = str(meta.get("year") or "")
+            year_val = meta.get("year")
+            year_str = str(year_val) if year_val is not None else ""
+            # Fields are ordered highest-weight first: the inner loop breaks on
+            # the first match per term, so ordering determines which weight wins
+            # when a term appears in multiple fields.
             weighted_fields = [
                 (artifact.title, 4),
                 (meta.get("source_label"), 4),
@@ -144,6 +148,16 @@ class DocumentResolverService:
             "test me",
             "review",
         )
+        corpus_signals = (
+            "all papers",
+            "all documents",
+            "these papers",
+            "these documents",
+            "my papers",
+            "my documents",
+            " papers",
+            " documents",
+        )
         document_narrowing_signals = (
             "only this paper",
             "only about this paper",
@@ -157,7 +171,7 @@ class DocumentResolverService:
         if selected and (
             any(signal in lowered for signal in review_signals)
             or any(signal in lowered for signal in document_narrowing_signals)
-        ):
+        ) and not any(signal in lowered for signal in corpus_signals):
             return selected
 
         focused = self.focused_artifact(user_id, focus)

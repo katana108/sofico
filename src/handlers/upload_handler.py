@@ -424,9 +424,10 @@ class UploadHandler:
             logger.info("Skipped duplicate artifact registration for %s", source_path)
             return
 
-        _bib = (manifest or {}).get("bibliography") or {}
-        _know = (manifest or {}).get("knowledge") or {}
-        _cls = (manifest or {}).get("classification") or {}
+        _m = manifest or {}
+        _bib = _m.get("bibliography") or {}
+        _know = _m.get("knowledge") or {}
+        _cls = _m.get("classification") or {}
         _ents = _know.get("named_entities") or {}
 
         self.artifact_store.add_artifact(
@@ -439,8 +440,8 @@ class UploadHandler:
                 "source_label": source_label,
                 "source_kind": "ingested_material",
                 "doc_name": doc_name,
-                "doc_id": (manifest or {}).get("doc_id", ""),
-                "doc_type": (manifest or {}).get("doc_type", ""),
+                "doc_id": _m.get("doc_id", ""),
+                "doc_type": _m.get("doc_type", ""),
                 "authors": _bib.get("authors") or [],
                 "year": _bib.get("year"),
                 "keywords": _know.get("keywords") or [],
@@ -460,16 +461,11 @@ class UploadHandler:
             metadata={
                 "tags": result.get("tags", []),
                 "question_count": question_count,
-                "doc_id": (manifest or {}).get("doc_id", ""),
-                "summary_short": ((manifest or {}).get("learning") or {}).get("summary_short", ""),
+                "doc_id": _m.get("doc_id", ""),
+                "summary_short": (_m.get("learning") or {}).get("summary_short", ""),
                 "authors": _bib.get("authors") or [],
                 "year": _bib.get("year"),
-                "doc_type": (manifest or {}).get("doc_type", ""),
-                "keywords": _know.get("keywords") or [],
-                "key_concepts": _know.get("key_concepts") or [],
-                "named_people": _ents.get("people") or [],
-                "disciplines": _cls.get("disciplines") or [],
-                "schools_of_thought": _cls.get("schools_of_thought") or [],
+                "doc_type": _m.get("doc_type", ""),
             },
         )
 
@@ -483,8 +479,8 @@ class UploadHandler:
             metadata={
                 "question_count": question_count,
                 "tags": result.get("tags", []),
-                "doc_id": (manifest or {}).get("doc_id", ""),
-                "doc_type": (manifest or {}).get("doc_type", ""),
+                "doc_id": _m.get("doc_id", ""),
+                "doc_type": _m.get("doc_type", ""),
             },
         )
 
