@@ -339,6 +339,19 @@ class DocumentResolverService:
             "study",
             "artifacts",
             "materials",
+            "move",
+            "rename",
+            "delete",
+            "from",
+            "topic",
+            "topics",
+            "please",
+            "want",
+            "save",
+            "saved",
+            "file",
+            "files",
+            "find",
         }
         normalized = (
             user_input.lower()

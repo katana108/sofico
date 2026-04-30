@@ -420,6 +420,7 @@ class DocumentLibraryService:
         topic names, paper titles listed for context, and other words that cause
         raw keyword matching to select the wrong paper.
         """
+        hint = ""
         if target:
             hint = str(
                 (target.get("document_hint") or target.get("artifact_hint") or "")
@@ -430,6 +431,13 @@ class DocumentLibraryService:
                 )
                 if hinted:
                     return hinted
+
+        # Only fall through to raw user_input matching / focus if no explicit hint
+        # was provided — when a hint exists but scores zero, return None so the
+        # caller can surface a "couldn't find that paper" error rather than silently
+        # operating on whatever happens to be in focus.
+        if hint:
+            return None
 
         selected = self.document_resolver.select_document_artifact(
             self.document_resolver.matching_artifacts(user_id, user_input)
