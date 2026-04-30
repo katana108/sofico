@@ -91,7 +91,16 @@ class TurnInterpreter:
             text = "".join(
                 block.text for block in response.content if hasattr(block, "text") and block.text
             ).strip()
-            return self._parse_decision(text, fallback_capability)
+            decision = self._parse_decision(text, fallback_capability)
+            logger.info(
+                "interpreter: capability=%s intent=%s hint=%s destination=%s confidence=%.2f",
+                decision.capability,
+                decision.intent,
+                (decision.target or {}).get("document_hint", ""),
+                (decision.target or {}).get("destination_topic", ""),
+                decision.confidence,
+            )
+            return decision
         except Exception as exc:
             logger.warning("Turn interpreter failed: %s", exc)
             return TurnDecision(
