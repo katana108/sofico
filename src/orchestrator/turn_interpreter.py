@@ -25,6 +25,10 @@ VALID_CAPABILITIES = {
     "show_document",
     "move_document",
     "rename_document",
+    "delete_topic",
+    "batch_confirm",
+    "synthesize_topic",
+    "repair_library",
     "recall_context",
     "plan_study",
     "review",
@@ -40,6 +44,10 @@ class TurnDecision:
     capability: str = "converse"
     intent: str = "unknown"
     target: Dict[str, Any] = field(default_factory=dict)
+    # Non-empty when the learner issues multiple operations at once.
+    # Each item has the same shape as a single-op target plus a "capability" key.
+    # When present, capability must be "batch_confirm".
+    batch_operations: list = field(default_factory=list)
     continue_active_mode: bool = True
     needs_clarification: bool = False
     clarification_question: str = ""
@@ -120,6 +128,11 @@ Important rules:
 - Prefer "show_document" when the learner wants the saved profile or metadata for one exact paper/document.
 - Prefer "move_document" when the learner wants to relocate a saved paper to a different topic.
 - Prefer "rename_document" when the learner wants to rename the saved label for a paper/document.
+- Prefer "delete_topic" when the learner wants to delete or remove a topic folder (not a document).
+- Prefer "synthesize_topic" when the learner wants connections, comparisons, or recurring themes across several saved papers in one topic.
+- Prefer "repair_library" when the learner explicitly asks to reindex, repair, dedupe, or clean the saved document library.
+- Prefer "recall_context" when the learner asks what you know about them, their profile, their learning history, or their persona.
+- Use "batch_confirm" when the message contains TWO OR MORE distinct document/folder operations (moves, renames, deletes). Set capability="batch_confirm" and populate batch_operations with each individual operation. Each batch item must have a "capability" key plus the same target fields as a single-op request.
 - For ordinal references like "the second paper" or "that first one", infer the document from its position in the topic's document list in the context packet.
 - Set confidence to reflect how certain you are: 0.95+ when the intent is unambiguous, 0.7-0.9 when likely but not explicit, below 0.5 when genuinely unclear (in which case prefer "converse").
 
@@ -138,6 +151,11 @@ Examples:
 - "show Ward paper" -> capability "show_document", intent "show_saved_document_profile", target.document_hint "Ward".
 - "move Ward to electromagnetism" -> capability "move_document", intent "move_saved_document", target.document_hint "Ward", target.destination_topic "electromagnetism".
 - "rename this paper to EM field consciousness" -> capability "rename_document", intent "rename_saved_document", target.new_title "EM field consciousness".
+- "delete the consciousness folder" -> capability "delete_topic", intent "delete_topic_folder", target.topic "consciousness".
+- "move Ward to electromagnetism / delete consciousness folder / rename Nagel to bat paper" -> capability "batch_confirm", intent "batch_document_operations", batch_operations [{"capability":"move_document","document_hint":"Ward","destination_topic":"electromagnetism"},{"capability":"delete_topic","topic":"consciousness"},{"capability":"rename_document","document_hint":"Nagel","new_title":"bat paper"}].
+- "quiz me on my consciousness papers" -> capability "review", intent "start_topic_corpus_quiz", target.topic "consciousness".
+- "find connections between all papers in consciousness" -> capability "synthesize_topic", intent "synthesize_topic_connections", target.topic "consciousness".
+- "reindex my consciousness library" -> capability "repair_library", intent "repair_topic_library", target.topic "consciousness".
 - "look into Ward paper and see what he says about my question" -> capability "explain", intent "answer_from_saved_document", target.document_hint "Ward".
 - "can you explain how electromagnetic fields give rise to valenced experience?" when a matching saved document exists -> capability "explain", intent "answer_from_saved_document".
 - "quiz me on Ward" -> capability "review", intent "start_quiz", target.document_hint "Ward".
@@ -147,6 +165,9 @@ Examples:
 - "make notes for the second paper" -> capability "create_study_artifacts", intent "create_notes_from_existing", target.document_hint inferred from position in document list.
 - "here is an article I want to study: [text]" -> capability "ingest_material", intent "save_new_material".
 - "what were we working on?" -> capability "recall_context", intent "recall_recent_activity".
+- "what do you know about me?" -> capability "recall_context", intent "user_self_inquiry".
+- "tell me about my learning profile" -> capability "recall_context", intent "user_self_inquiry".
+- "what is my persona / about my persona" -> capability "recall_context", intent "user_self_inquiry".
 - "how am I doing?" -> capability "show_progress", intent "show_learning_progress".
 - "make me a study plan" -> capability "plan_study", intent "create_study_plan".
 - "notes please" or "show me the notes" when a paper is in focus -> capability "explain", intent "show_saved_notes".
@@ -165,12 +186,20 @@ Return exactly this JSON shape:
     "destination_topic": "",
     "new_title": ""
   }},
+  "batch_operations": [],
   "continue_active_mode": true,
   "needs_clarification": false,
   "clarification_question": "",
   "confidence": 0.95,
   "debug_note": "brief private reason"
 }}
+
+When capability is "batch_confirm", batch_operations must contain each individual operation like:
+[
+  {{"capability": "move_document", "document_hint": "Ward", "destination_topic": "electromagnetism"}},
+  {{"capability": "delete_topic", "topic": "old-folder"}},
+  {{"capability": "rename_document", "document_hint": "Nagel", "new_title": "bat paper"}}
+]
 """.strip()
 
     def _compact_packet(self, packet: SoficoContextPacket) -> Dict[str, Any]:
@@ -239,10 +268,14 @@ Return exactly this JSON shape:
         except Exception:
             confidence = 0.0
 
+        raw_batch = data.get("batch_operations")
+        batch_operations = list(raw_batch) if isinstance(raw_batch, list) else []
+
         return TurnDecision(
             capability=capability,
             intent=str(data.get("intent") or "unknown"),
             target=dict(data.get("target") or {}),
+            batch_operations=batch_operations,
             continue_active_mode=bool(data.get("continue_active_mode", True)),
             needs_clarification=bool(data.get("needs_clarification", False)),
             clarification_question=str(data.get("clarification_question") or ""),

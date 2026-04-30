@@ -281,6 +281,40 @@ class DocumentLibraryService:
             },
         }
 
+    def delete_topic(
+        self,
+        *,
+        user_id: str,
+        topic: str,
+    ) -> Dict[str, Any]:
+        """Delete a topic folder and remove all its artifacts from the registry."""
+        if not topic:
+            return {"status": "error", "message": "Tell me which folder to delete — e.g. `delete the consciousness folder`."}
+
+        available = self.data_service.get_available_topics(user_id) or []
+        normalized = self._normalize_topic_name(user_id, topic)
+        resolved = normalized if normalized in available else (topic if topic in available else "")
+        if not resolved:
+            return {
+                "status": "not_found",
+                "message": f"I don't see a saved folder called *{topic}*.",
+            }
+
+        # Remove all registry artifacts for this topic
+        all_artifacts = self.artifact_store.list_artifacts(user_id)
+        remaining = [a for a in all_artifacts if a.topic != resolved]
+        removed_count = len(all_artifacts) - len(remaining)
+        self.artifact_store.save_artifacts(user_id, remaining)
+
+        # Delete the topic directory and its files via data service
+        if hasattr(self.data_service, "delete_topic_folder"):
+            self.data_service.delete_topic_folder(user_id, resolved)
+
+        return {
+            "status": "deleted",
+            "message": f"Deleted folder *{resolved}*{f' and removed {removed_count} saved items' if removed_count else ''}.",
+        }
+
     def rename_document(
         self,
         *,

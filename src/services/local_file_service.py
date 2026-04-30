@@ -605,6 +605,19 @@ average_score: {avg_score:.2f}
         except Exception as e:
             logger.warning(f"Could not delete study document {topic}/{filename} for {user_id}: {e}")
 
+    def delete_topic_folder(self, user_id: str, topic: str):
+        """Delete the entire topic folder and all its files from disk."""
+        import shutil
+        topic_path = self.base_path / self._user_folder(user_id) / "topics" / topic
+        if not topic_path.exists():
+            logger.info(f"delete_topic_folder: {topic_path} does not exist, nothing to remove")
+            return
+        try:
+            shutil.rmtree(topic_path)
+            logger.info(f"Deleted topic folder {topic} for {user_id}")
+        except Exception as e:
+            logger.warning(f"Could not delete topic folder {topic} for {user_id}: {e}")
+
     def save_document_bundle(
         self,
         user_id: str,

@@ -49,6 +49,19 @@ class DocumentOperationExecutor:
                 current_focus=ctx.state.current_focus,
                 target=target,
             )
+        elif self.capability_name == "delete_topic":
+            topic = str(target.get("topic") or "").strip()
+            if not topic:
+                # Fall back to extracting from raw message
+                lowered = ctx.turn.message.lower()
+                for marker in ("delete folder ", "delete topic ", "delete the folder ", "remove folder ", "remove topic "):
+                    if marker in lowered:
+                        topic = ctx.turn.message[lowered.index(marker) + len(marker):].strip(" .")
+                        break
+            result = service.delete_topic(
+                user_id=ctx.turn.user_id,
+                topic=topic,
+            )
         else:
             result = {
                 "status": "error",

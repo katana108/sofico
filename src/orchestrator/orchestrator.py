@@ -14,9 +14,11 @@ from .context_engine import ActiveWorkflowContext, SoficoContextEngine
 from .context_view import ContextViewBuilder
 from .executors.artifact_executor import ArtifactExecutor
 from .executors.base import ExecutionResult
+from .executors.batch_confirm_executor import BatchConfirmExecutor
 from .executors.conversation_executor import ConversationExecutor
 from .executors.document_operation_executor import DocumentOperationExecutor
 from .executors.ingest_executor import IngestExecutor
+from .executors.library_maintenance_executor import LibraryMaintenanceExecutor
 from .executors.onboarding_executor import OnboardingExecutor
 from .executors.plan_executor import PlanExecutor
 from .executors.progress_executor import ProgressExecutor
@@ -24,6 +26,7 @@ from .executors.recall_executor import RecallExecutor
 from .executors.research_executor import ResearchExecutor
 from .executors.review_executor import ReviewExecutor
 from .executors.study_artifacts_executor import StudyArtifactsExecutor
+from .executors.topic_synthesis_executor import TopicSynthesisExecutor
 from .executors.upload_confirmation_executor import UploadConfirmationExecutor
 from .models import ConversationState, CurrentFocus, OrchestratorResult, TurnContext
 from .reflection_engine import ReflectionEngine
@@ -212,8 +215,14 @@ class SofiOrchestrator:
 
         if self._matches_any(text, ["show progress", "my progress", "how am i doing", "what should i review"]):
             return "show_progress"
+        if self._matches_any(text, ["find connections between all papers", "find connections across papers", "compare papers in", "compare all papers in", "what do these papers have in common", "synthesize this topic", "connect these papers"]):
+            return "synthesize_topic"
+        if self._matches_any(text, ["repair library", "repair my library", "reindex", "rebuild indexes", "dedupe", "clean duplicates", "repair artifacts"]):
+            return "repair_library"
         if self._matches_any(text, ["move this paper", "move this document", "move paper", "move document", "put this paper in", "put this document in"]):
             return "move_document"
+        if self._matches_any(text, ["delete folder", "delete topic", "delete this folder", "remove folder", "remove topic"]):
+            return "delete_topic"
         if self._matches_any(text, ["rename this paper", "rename this document", "rename paper", "rename document", "call this paper", "name this paper"]):
             return "rename_document"
         if self._matches_any(text, ["show my papers", "list my papers", "list documents", "show papers", "papers are in", "documents are in", "show documents in", "papers in this folder", "documents in this topic"]):
@@ -329,17 +338,19 @@ class SofiOrchestrator:
     ) -> str:
         """Resolve workflow-first routing before executor dispatch."""
         requested = str(getattr(decision, "capability", "converse") or "converse")
+        if getattr(decision, "batch_operations", []):
+            return "batch_confirm"
         if active_workflows.pending_upload:
             return "upload_confirmation"
         if active_workflows.onboarding_active or self._needs_onboarding(student_model):
             return "onboard_user"
         if active_workflows.curriculum_active and decision.continue_active_mode and requested in {"plan_study", "converse"}:
             return "plan_study"
-        if active_workflows.review_active and requested in {"show_artifacts", "recall_context", "ingest_material", "plan_study", "show_progress", "explain", "list_documents", "show_document", "move_document", "rename_document"}:
+        if active_workflows.review_active and requested in {"show_artifacts", "recall_context", "ingest_material", "plan_study", "show_progress", "explain", "list_documents", "show_document", "move_document", "rename_document", "delete_topic", "batch_confirm", "synthesize_topic", "repair_library"}:
             return requested
         if active_workflows.review_active and decision.continue_active_mode and requested in {"review", "converse"}:
             return "review"
-        if active_workflows.explanation_active and requested in {"review", "show_artifacts", "recall_context", "ingest_material", "plan_study", "show_progress", "list_documents", "show_document", "move_document", "rename_document"}:
+        if active_workflows.explanation_active and requested in {"review", "show_artifacts", "recall_context", "ingest_material", "plan_study", "show_progress", "list_documents", "show_document", "move_document", "rename_document", "delete_topic", "batch_confirm", "synthesize_topic", "repair_library"}:
             return requested
         if active_workflows.explanation_active and decision.continue_active_mode and requested in {"explain", "converse"}:
             return "explain"
@@ -363,6 +374,10 @@ class SofiOrchestrator:
             "show_document": DocumentOperationExecutor("show_document"),
             "move_document": DocumentOperationExecutor("move_document"),
             "rename_document": DocumentOperationExecutor("rename_document"),
+            "delete_topic": DocumentOperationExecutor("delete_topic"),
+            "batch_confirm": BatchConfirmExecutor(),
+            "synthesize_topic": TopicSynthesisExecutor(),
+            "repair_library": LibraryMaintenanceExecutor(),
             "recall_context": RecallExecutor(),
             "plan_study": PlanExecutor(),
             "show_progress": ProgressExecutor(),

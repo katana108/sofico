@@ -22,10 +22,13 @@ from services.artifact_view_service import ArtifactViewService
 from services.document_library_service import DocumentLibraryService
 from services.document_resolver_service import DocumentResolverService
 from services.artifact_generation_service import ArtifactGenerationService
+from services.library_maintenance_service import LibraryMaintenanceService
 from services.local_file_service import LocalFileService
 from services.profile_service import ProfileService
 from services.research_service import ResearchService
 from services.session_response_service import SessionResponseService
+from services.topic_corpus_service import TopicCorpusService
+from services.topic_synthesis_service import TopicSynthesisService
 
 from .artifact_store import ArtifactStore
 from .bootstrap_loader import OrchestratorBootstrapContext
@@ -129,6 +132,17 @@ class SessionController:
             data_service=self.data_service,
             artifact_store=self.artifact_store,
         )
+        self.topic_corpus_service = TopicCorpusService(
+            data_service=self.data_service,
+        )
+        self.topic_synthesis_service = TopicSynthesisService(
+            session_response_service=self.session_response_service,
+        )
+        self.library_maintenance_service = LibraryMaintenanceService(
+            data_service=self.data_service,
+            artifact_store=self.artifact_store,
+            topic_corpus_service=self.topic_corpus_service,
+        )
         self.research_service = ResearchService(
             model=self.session_response_service.model,
         )
@@ -192,6 +206,23 @@ class SessionController:
             self.capture_state.lines.append(raw_input_text)
             return []
 
+        # Intercept before TurnInterpreter when a batch confirmation is pending.
+        if self.state.metadata.get("pending_batch_ops"):
+            lowered = user_input.lower().strip()
+            if self._is_batch_confirmation(lowered):
+                self.memory_service.add_message(self.user_id, "user", user_input)
+                results = self._execute_pending_batch_ops()
+                self.state.metadata["stored_messages"] = self.memory_service.get_history(self.user_id)
+                self._persist_conversation_state()
+                return results
+            if self._is_batch_cancellation(lowered):
+                self.memory_service.add_message(self.user_id, "user", user_input)
+                self.state.metadata.pop("pending_batch_ops", None)
+                self._persist_conversation_state()
+                msg = "Got it — I've cancelled those pending changes."
+                self.memory_service.add_message(self.user_id, "assistant", msg)
+                return [f"Sofico: {msg}"]
+
         self.memory_service.check_timeout(self.user_id)
         self.memory_service.add_message(self.user_id, "user", user_input)
 
@@ -251,6 +282,9 @@ class SessionController:
             document_library_service=self.document_library_service,
             artifact_generation_service=self.artifact_generation_service,
             research_service=self.research_service,
+            topic_corpus_service=self.topic_corpus_service,
+            topic_synthesis_service=self.topic_synthesis_service,
+            library_maintenance_service=self.library_maintenance_service,
             hooks=self._build_controller_hooks(),
         )
 
@@ -273,6 +307,12 @@ class SessionController:
                 summary=str(activity_payload.get("summary") or "").strip(),
                 topic=str(activity_payload.get("topic") or "").strip(),
             )
+
+        # BatchConfirmExecutor parks operations here; session controller executes on confirmation.
+        pending_ops = state_delta.get("pending_batch_ops")
+        if pending_ops is not None:
+            self.state.metadata["pending_batch_ops"] = list(pending_ops)
+            self._persist_conversation_state()
 
     def _build_controller_hooks(self) -> ControllerHooks:
         """Expose controller helpers without leaking transport formatting."""
@@ -528,6 +568,37 @@ class SessionController:
                 return rendered
 
         topic = self._resolve_review_topic(user_input)
+        if topic:
+            category_filter = self.study_handler._extract_category_filter(user_input)
+            corpus_questions = self.topic_corpus_service.review_questions(
+                self.user_id,
+                topic,
+                due_only=True,
+                category_filter=category_filter,
+            )
+            corpus = self.topic_corpus_service.load_corpus(self.user_id, topic)
+            if corpus_questions and corpus.document_count:
+                raw_outputs: List[str] = []
+                self.study_handler.start_topic_corpus_session(
+                    self.user_id,
+                    topic=topic,
+                    questions=corpus_questions,
+                    document_titles=self.topic_corpus_service.topic_titles(corpus),
+                    say=self._collector(raw_outputs),
+                )
+                rendered = [f"Sofico: {message}" for message in raw_outputs]
+                for message in raw_outputs:
+                    self.memory_service.add_message(self.user_id, "assistant", message)
+                self._set_focus_topic(topic, source_message=user_input)
+                self._remember_activity(
+                    kind="review",
+                    summary=f"Started a topic-corpus quiz on {topic}.",
+                    topic=topic,
+                )
+                if self.user_id not in self.study_handler.active_sessions:
+                    self.memory_service.end_session(self.user_id)
+                return rendered
+
         event_text = f"quiz me on {topic}" if topic else user_input
 
         raw_outputs: List[str] = []
@@ -1351,7 +1422,27 @@ Rules:
         return list(dict.fromkeys(term for term in terms if len(term) >= 4))
 
     def _recall_recent_context(self) -> str:
-        """Answer what we were doing from persisted focus and memory."""
+        """Answer what we were doing, or render the learner's profile for self-inquiries."""
+        # Detect user self-inquiry from the most recent user message.
+        history = self.memory_service.get_history(self.user_id)
+        last_user_msg = next(
+            (m.get("content", "") for m in reversed(history) if m.get("role") == "user"), ""
+        )
+        self_inquiry_signals = (
+            "what do you know about me",
+            "what you know about me",
+            "tell me about me",
+            "my profile",
+            "my persona",
+            "about my persona",
+            "my learning profile",
+            "my learning history",
+            "my goals",
+            "what are my goals",
+        )
+        if any(signal in last_user_msg.lower() for signal in self_inquiry_signals):
+            return self._render_user_profile()
+
         focus = self.state.current_focus
         metadata = self.state.metadata or {}
         memory = self.data_service.load_memory(self.user_id)
@@ -1366,12 +1457,12 @@ Rules:
         if last_summary:
             parts.append(last_summary)
 
-        # Current focus — show document title if we have it, not the internal slug
+        # Current focus — only add doc_title if it's not already in last_summary
         if focus and focus.topic:
             doc_title = (focus.metadata or {}).get("document_title", "")
-            if doc_title:
+            if doc_title and doc_title.lower() not in (last_summary or "").lower():
                 parts.append(f"We were looking at *{doc_title}*.")
-            elif last_kind not in ("explain", "review") or not last_summary:
+            elif not doc_title and (last_kind not in ("explain", "review") or not last_summary):
                 parts.append(f"Last topic: *{focus.topic}*.")
 
         # Previous session summary — only show if there's nothing more recent above
@@ -1393,6 +1484,59 @@ Rules:
         if focus and focus.topic:
             response += "\n\nWant to continue? Say `explain it`, `quiz me`, or `show my notes`."
         return response
+
+    def _render_user_profile(self) -> str:
+        """Render what Sofi knows about the learner in her own voice."""
+        bootstrap = self.orchestrator.bootstrap_loader.load_context(self.user_id)
+        student = bootstrap.student_model
+        identity = getattr(student, "identity", {}) or {}
+        goals = getattr(student, "goals_and_constraints", {}) or {}
+        preferences = getattr(student, "stated_preferences_about_self", {}) or {}
+        inferred = [
+            entry.summary
+            for entry in getattr(student, "inferred_profile", []) or []
+            if getattr(entry, "status", "active") == "active" and getattr(entry, "summary", "")
+        ]
+        relationship = [
+            entry.summary
+            for entry in getattr(student, "relationship_memory", []) or []
+            if getattr(entry, "status", "active") == "active" and getattr(entry, "summary", "")
+        ]
+
+        name = (
+            identity.get("preferred_form_of_address")
+            or identity.get("learner_name")
+            or "you"
+        )
+        lines = [f"Here's what I have saved about *{name}*:", ""]
+
+        goal_list = goals.get("study_goals") or []
+        if goal_list:
+            lines.append(f"- Study goals: {', '.join(goal_list)}")
+
+        subjects = goals.get("preferred_subjects") or []
+        if subjects:
+            lines.append(f"- Preferred subjects: {', '.join(subjects)}")
+
+        prefs = preferences.get("learning_preferences") or []
+        if prefs:
+            lines.append(f"- Learning preferences: {', '.join(prefs)}")
+
+        if inferred:
+            lines.append(f"- What I've noticed: {'; '.join(inferred[-3:])}")
+
+        if relationship:
+            lines.append(f"- About our sessions: {'; '.join(relationship[-2:])}")
+
+        available_topics = self.data_service.get_available_topics(self.user_id)
+        if available_topics:
+            lines.append(f"- Saved topics: {', '.join(available_topics[:8])}")
+
+        if len(lines) <= 2:
+            return "I don't have much saved about you yet — tell me about yourself and I'll remember it."
+
+        lines += ["", "Want to tell me something else, or shall we get back to studying?"]
+        return "\n".join(lines)
 
     def _should_continue_from_focus(self, user_input: str) -> bool:
         """Treat natural follow-up questions as explanation on the focused topic."""
@@ -1619,6 +1763,56 @@ Rules:
             outputs.append(message)
 
         return say
+
+    def _is_batch_confirmation(self, lowered: str) -> bool:
+        """Return True when the learner confirms a pending batch of operations."""
+        confirm_words = {"yes", "y", "yeah", "yep", "sure", "ok", "okay", "go", "go ahead", "do it", "proceed", "confirm", "all good", "correct", "that's right", "thats right", "sounds good"}
+        return lowered in confirm_words or lowered.startswith(("yes ", "go ahead"))
+
+    def _is_batch_cancellation(self, lowered: str) -> bool:
+        """Return True when the learner cancels a pending batch of operations."""
+        cancel_words = {"no", "n", "cancel", "stop", "abort", "never mind", "nevermind", "nope", "don't", "dont"}
+        return lowered in cancel_words or lowered.startswith("no ")
+
+    def _execute_pending_batch_ops(self) -> List[str]:
+        """Execute each stored operation in order and return all result messages."""
+        ops = list(self.state.metadata.pop("pending_batch_ops", []))
+        outputs: List[str] = []
+        for op in ops:
+            capability = str(op.get("capability", ""))
+            try:
+                if capability == "move_document":
+                    result = self.document_library_service.move_document(
+                        user_id=self.user_id,
+                        user_input="",
+                        current_focus=self.state.current_focus,
+                        target=op,
+                    )
+                    if result.get("state_delta"):
+                        self._apply_execution_state(result["state_delta"])
+                elif capability == "rename_document":
+                    result = self.document_library_service.rename_document(
+                        user_id=self.user_id,
+                        user_input="",
+                        current_focus=self.state.current_focus,
+                        target=op,
+                    )
+                    if result.get("state_delta"):
+                        self._apply_execution_state(result["state_delta"])
+                elif capability == "delete_topic":
+                    result = self.document_library_service.delete_topic(
+                        user_id=self.user_id,
+                        topic=str(op.get("topic") or "").strip(),
+                    )
+                else:
+                    result = {"message": f"I don't know how to execute `{capability}` in a batch yet."}
+                msg = result.get("message") or ""
+            except Exception as exc:
+                msg = f"Something went wrong with that operation: {exc}"
+            if msg:
+                outputs.append(f"Sofico: {msg}")
+                self.memory_service.add_message(self.user_id, "assistant", msg)
+        return outputs or ["Sofico: Done — all changes applied."]
 
     def _handle_pending_ingest_confirmation(self, user_input: str) -> List[str]:
         """Continue an upload workflow that is waiting on folder/topic confirmation."""
@@ -1892,6 +2086,7 @@ Do not finalize the save; the learner still must choose.
         """Return only metadata safe/useful to keep across restarts."""
         keep_keys = {
             "pending_ingest_followup",
+            "pending_batch_ops",
             "last_activity_kind",
             "last_activity_summary",
             "last_activity_topic",
