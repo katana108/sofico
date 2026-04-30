@@ -152,7 +152,7 @@ Examples:
 - "move Ward to electromagnetism" -> capability "move_document", intent "move_saved_document", target.document_hint "Ward", target.destination_topic "electromagnetism".
 - "rename this paper to EM field consciousness" -> capability "rename_document", intent "rename_saved_document", target.new_title "EM field consciousness".
 - "delete the consciousness folder" -> capability "delete_topic", intent "delete_topic_folder", target.topic "consciousness".
-- "move Ward to electromagnetism / delete consciousness folder / rename Nagel to bat paper" -> capability "batch_confirm", intent "batch_document_operations", batch_operations [{"capability":"move_document","document_hint":"Ward","destination_topic":"electromagnetism"},{"capability":"delete_topic","topic":"consciousness"},{"capability":"rename_document","document_hint":"Nagel","new_title":"bat paper"}].
+- "move Ward to electromagnetism / delete consciousness folder / rename Nagel to bat paper" -> capability "batch_confirm", intent "batch_document_operations", batch_operations [{{"capability":"move_document","document_hint":"Ward","destination_topic":"electromagnetism"}},{{"capability":"delete_topic","topic":"consciousness"}},{{"capability":"rename_document","document_hint":"Nagel","new_title":"bat paper"}}].
 - "quiz me on my consciousness papers" -> capability "review", intent "start_topic_corpus_quiz", target.topic "consciousness".
 - "find connections between all papers in consciousness" -> capability "synthesize_topic", intent "synthesize_topic_connections", target.topic "consciousness".
 - "reindex my consciousness library" -> capability "repair_library", intent "repair_topic_library", target.topic "consciousness".
