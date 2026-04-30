@@ -295,6 +295,82 @@ class StudyHandler:
 
         self._ask_next_question(user, say)
 
+    def start_topic_corpus_session(
+        self,
+        user: str,
+        *,
+        topic: str,
+        questions: List[Dict[str, Any]],
+        document_titles: List[str],
+        say,
+        preference_overrides: Optional[Dict[str, Any]] = None,
+    ):
+        """Start a topic-scoped quiz across multiple saved documents."""
+        if not questions:
+            say(f"I do not see ready review questions under *{topic}* yet.")
+            return
+
+        prepared_questions = [copy.deepcopy(question) for question in questions]
+        for question in prepared_questions:
+            question.setdefault("topic", topic)
+            question.setdefault("category", question.get("type", "Recall"))
+
+        questions = self._weighted_random_select(prepared_questions, 15)
+        questions = self._interleave_questions(questions)
+
+        try:
+            profile = self.response_service.profile_service.load_profile(user)
+            archetype = profile.get("character", {}).get("archetype", "sophia")
+            persona_description = profile.get("character", {}).get("persona_description")
+            communication_style = self.response_service.profile_service.get_communication_style(user)
+        except Exception:
+            archetype = "sophia"
+            persona_description = None
+            communication_style = {}
+
+        if preference_overrides:
+            communication_style = {
+                **communication_style,
+                **preference_overrides.get("communication", {}),
+                **preference_overrides.get("interaction_preferences", {}),
+            }
+
+        scope_label = f"{topic} papers"
+        self.active_sessions[user] = {
+            "questions": questions,
+            "current_index": 0,
+            "results": [],
+            "started_at": date.today().isoformat(),
+            "archetype": archetype,
+            "preference_overrides": preference_overrides or {},
+            "communication_style": communication_style,
+            "scope_type": "topic_corpus",
+            "scope_label": scope_label,
+            "scope_topic": topic,
+            "scope_documents": list(document_titles),
+        }
+
+        start_msg = self.response_service.generate_session_opening(
+            scope_label,
+            archetype,
+            persona_description=persona_description,
+            communication_style=communication_style,
+        )
+        preview_titles = ", ".join(document_titles[:3])
+        if len(document_titles) > 3:
+            preview_titles += f", and {len(document_titles) - 3} more"
+
+        say(
+            f"*Starting study session* - {len(questions)} questions\n"
+            f"Topic corpus: {topic}\n"
+            f"Documents: {preview_titles}\n\n"
+            f"{start_msg}\n\n"
+            f"---\n"
+            f"_Say `end` to stop · `customize` to change my style · `show progress` · `help`_"
+        )
+
+        self._ask_next_question(user, say)
+
     def repeat_current_question(self, user: str, say):
         """Re-ask the current question after a side conversation."""
         session = self.active_sessions.get(user)

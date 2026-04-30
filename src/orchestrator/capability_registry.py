@@ -317,6 +317,57 @@ class CapabilityRegistry:
                 notes="Rename changes the library label, not the underlying document id.",
             ),
             CapabilitySpec(
+                name="synthesize_topic",
+                category="teaching",
+                purpose="Find patterns, agreements, tensions, and open questions across multiple saved papers in one topic.",
+                user_intents=[
+                    "find connections between papers",
+                    "compare all papers in this topic",
+                    "what themes run across these documents",
+                ],
+                inputs_needed=["topic scope", "topic corpus"],
+                reads_from=[
+                    "canonical document manifests",
+                    "document notes",
+                    "document summaries",
+                    "topic corpus",
+                ],
+                writes_to=["current focus", "later: topic synthesis artifacts"],
+                existing_code_paths=[
+                    "src/services/topic_corpus_service.py",
+                    "src/services/topic_synthesis_service.py",
+                ],
+                can_use_research=False,
+                creates_artifacts=False,
+                notes="This is the first cross-document reasoning slice inside one saved topic.",
+            ),
+            CapabilitySpec(
+                name="repair_library",
+                category="maintenance",
+                purpose="Repair topic indexes and remove safe duplicate artifact rows when the saved document library drifts out of sync.",
+                user_intents=[
+                    "reindex my papers",
+                    "repair the library",
+                    "clean duplicate artifacts",
+                ],
+                inputs_needed=["optional topic scope"],
+                reads_from=[
+                    "canonical document manifests",
+                    "topic indexes",
+                    "artifact registry",
+                ],
+                writes_to=[
+                    "topic indexes",
+                    "artifact registry",
+                ],
+                existing_code_paths=[
+                    "src/services/library_maintenance_service.py",
+                ],
+                can_use_research=False,
+                creates_artifacts=False,
+                notes="This is the janitor capability: boring, important, and best when it is safe.",
+            ),
+            CapabilitySpec(
                 name="recall_context",
                 category="memory",
                 purpose="Answer what Sofico and the learner were doing recently using saved focus, session state, and memory summaries.",

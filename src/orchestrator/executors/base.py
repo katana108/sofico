@@ -58,6 +58,9 @@ class ExecutorContext:
     document_library_service: Any = None
     artifact_generation_service: Any = None
     research_service: Any = None
+    topic_corpus_service: Any = None
+    topic_synthesis_service: Any = None
+    library_maintenance_service: Any = None
     hooks: Optional[ControllerHooks] = None
 
 
