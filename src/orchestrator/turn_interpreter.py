@@ -135,7 +135,6 @@ Important rules:
 - Use "batch_confirm" when the message contains TWO OR MORE distinct document/folder operations (moves, renames, deletes). Set capability="batch_confirm" and populate batch_operations with each individual operation. Each batch item must have a "capability" key plus the same target fields as a single-op request.
 - For ordinal references like "the second paper" or "that first one", infer the document from its position in the topic's document list in the context packet.
 - Set confidence to reflect how certain you are: 0.95+ when the intent is unambiguous, 0.7-0.9 when likely but not explicit, below 0.5 when genuinely unclear (in which case prefer "converse").
-- CRITICAL for document_hint: always look up the document in the context packet's topics/documents list and use the actual saved title or doc_name as the hint — never infer document_hint from the recent conversation alone. If the learner says "move X to Y", match X against the document titles in the context packet, not against whatever paper was discussed in the previous turn. Recent context tells you what was discussed; the document list tells you what exists.
 
 Valid capabilities:
 {", ".join(sorted(VALID_CAPABILITIES))}
