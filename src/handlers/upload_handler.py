@@ -49,7 +49,13 @@ class UploadHandler:
         if not pending:
             return False
         created_at = pending.get("created_at")
-        if created_at and (time.time() - float(created_at)) > self._PENDING_UPLOAD_TTL_SECONDS:
+        # Missing created_at means legacy state persisted before TTL was added —
+        # treat as expired so we never get stuck on pre-fix data forever.
+        if not created_at:
+            logger.info("Pending upload for %s has no timestamp — clearing legacy state", user_id)
+            self._clear_pending_state(user_id)
+            return False
+        if (time.time() - float(created_at)) > self._PENDING_UPLOAD_TTL_SECONDS:
             logger.info("Pending upload for %s expired (created_at=%s)", user_id, created_at)
             self._clear_pending_state(user_id)
             return False

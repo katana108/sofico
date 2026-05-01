@@ -83,6 +83,8 @@ Requirements:
                 messages=[{"role": "user", "content": prompt}],
             )
             text = llm_text(response)
+            if text and getattr(response, "stop_reason", "") == "max_tokens":
+                text = f"{text.rstrip()}\n\n_…I had more to say but ran out of room. Say *continue* and I'll keep going._"
             return {
                 "status": "ok",
                 "message": text or f"I could not synthesize a useful cross-document answer for *{topic}* just now.",

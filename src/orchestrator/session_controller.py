@@ -27,6 +27,7 @@ from services.local_file_service import LocalFileService
 from services.profile_service import ProfileService
 from services.research_service import ResearchService
 from services.session_response_service import SessionResponseService
+from services.learner_brief_service import LearnerBriefService
 from services.topic_corpus_service import TopicCorpusService
 from services.topic_synthesis_service import TopicSynthesisService
 
@@ -82,12 +83,21 @@ class SessionController:
             memory_service=self.memory_service,
         )
         self.artifact_store = artifact_store or ArtifactStore(self.project_root)
+        self.learner_brief_service = LearnerBriefService(
+            data_service=self.data_service,
+            profile_service=self.profile_service,
+        )
         self.orchestrator = orchestrator or SofiOrchestrator(
             data_service=self.data_service,
             memory_service=self.memory_service,
             session_response_service=self.session_response_service,
+            learner_brief_service=self.learner_brief_service,
             project_root=self.project_root,
         )
+        if not getattr(self.orchestrator, "learner_brief_service", None):
+            self.orchestrator.learner_brief_service = self.learner_brief_service
+        if getattr(self.orchestrator, "context_engine", None):
+            self.orchestrator.context_engine.learner_brief_service = self.learner_brief_service
         self.onboarding_flow = onboarding_flow or SoficoOnboardingFlow(
             student_model_store=self.orchestrator.bootstrap_loader.student_model_store,
             profile_service=self.profile_service,
@@ -285,6 +295,7 @@ class SessionController:
             topic_corpus_service=self.topic_corpus_service,
             topic_synthesis_service=self.topic_synthesis_service,
             library_maintenance_service=self.library_maintenance_service,
+            learner_brief_service=self.learner_brief_service,
             hooks=self._build_controller_hooks(),
         )
 
@@ -313,6 +324,17 @@ class SessionController:
         if pending_ops is not None:
             self.state.metadata["pending_batch_ops"] = list(pending_ops)
             self._persist_conversation_state()
+
+    def _current_learner_brief(
+        self,
+        bootstrap: Optional[OrchestratorBootstrapContext] = None,
+    ) -> Dict[str, Any]:
+        """Build the shared learner brief for this user."""
+        bootstrap = bootstrap or self.orchestrator.bootstrap_loader.load_context(self.user_id)
+        return self.learner_brief_service.build(
+            self.user_id,
+            student_model=bootstrap.student_model,
+        )
 
     def _build_controller_hooks(self) -> ControllerHooks:
         """Expose controller helpers without leaking transport formatting."""
@@ -528,6 +550,7 @@ class SessionController:
         self.study_handler.handle(
             {"user": self.user_id, "text": user_input},
             self._collector(raw_outputs),
+            learner_brief=self._current_learner_brief(),
         )
         rendered = [f"Sofico: {message}" for message in raw_outputs]
         for message in raw_outputs:
@@ -553,6 +576,7 @@ class SessionController:
                     doc_name=doc_name,
                     questions=questions,
                     say=self._collector(raw_outputs),
+                    learner_brief=self._current_learner_brief(),
                 )
                 rendered = [f"Sofico: {message}" for message in raw_outputs]
                 for message in raw_outputs:
@@ -585,6 +609,7 @@ class SessionController:
                     questions=corpus_questions,
                     document_titles=self.topic_corpus_service.topic_titles(corpus),
                     say=self._collector(raw_outputs),
+                    learner_brief=self._current_learner_brief(),
                 )
                 rendered = [f"Sofico: {message}" for message in raw_outputs]
                 for message in raw_outputs:
@@ -605,6 +630,7 @@ class SessionController:
         self.study_handler.handle(
             {"user": self.user_id, "text": event_text},
             self._collector(raw_outputs),
+            learner_brief=self._current_learner_brief(),
         )
         rendered = [f"Sofico: {message}" for message in raw_outputs]
         for message in raw_outputs:
@@ -706,6 +732,7 @@ class SessionController:
             topic=(artifact.topic or "").strip(),
             doc_name=self._artifact_doc_name(artifact),
             notes_only=notes,
+            learner_brief=self._current_learner_brief(bootstrap),
             history=[
                 {"role": "user", "content": user_input},
                 {"role": "assistant", "content": reply},
@@ -1217,7 +1244,12 @@ Rules:
     def _start_explanation_session(self, topic: str) -> List[str]:
         """Start a real explanation session using the existing explanation handler."""
         raw_outputs: List[str] = []
-        self.explanation_handler.start(self.user_id, topic, self._collector(raw_outputs))
+        self.explanation_handler.start(
+            self.user_id,
+            topic,
+            self._collector(raw_outputs),
+            learner_brief=self._current_learner_brief(),
+        )
         self._set_focus_topic(topic, source_message=f"explain {topic}")
         self._remember_activity(
             kind="explain",
@@ -1250,6 +1282,7 @@ Rules:
             notes_only=notes,
             say=self._collector(raw_outputs),
             initial_user_message=initial_message,
+            learner_brief=self._current_learner_brief(),
         )
         self._set_focus_artifact(artifact, user_input)
         self._remember_activity(
@@ -1805,7 +1838,10 @@ Rules:
                         topic=str(op.get("topic") or "").strip(),
                     )
                 else:
-                    result = {"message": f"I don't know how to execute `{capability}` in a batch yet."}
+                    # BatchConfirmExecutor already filtered non-document ops, so this
+                    # branch is defensive — silently skip rather than expose internal
+                    # capability names to the learner.
+                    continue
                 msg = result.get("message") or ""
             except Exception as exc:
                 msg = f"Something went wrong with that operation: {exc}"
