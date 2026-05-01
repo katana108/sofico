@@ -73,6 +73,7 @@ class SoficoContextPacket:
     turn: Dict[str, Any]
     runtime: Dict[str, Any]
     learner: Dict[str, Any]
+    learner_brief: Dict[str, Any]
     teacher: Dict[str, Any]
     focus: Dict[str, Any]
     active_workflows: ActiveWorkflowContext
@@ -92,6 +93,7 @@ class SoficoContextEngine:
         data_service: Any = None,
         memory_service: Any = None,
         artifact_store: Optional[ArtifactStore] = None,
+        learner_brief_service: Any = None,
         max_recent_messages: int = 10,
     ):
         self.bootstrap_loader = bootstrap_loader
@@ -99,6 +101,7 @@ class SoficoContextEngine:
         self.data_service = data_service
         self.memory_service = memory_service
         self.artifact_store = artifact_store or ArtifactStore(bootstrap_loader.project_root)
+        self.learner_brief_service = learner_brief_service
         self.max_recent_messages = max_recent_messages
 
     def ingest(self, turn: TurnContext, state: ConversationState) -> Dict[str, Any]:
@@ -128,6 +131,15 @@ class SoficoContextEngine:
         active_workflows = active_workflows or ActiveWorkflowContext()
         recent_messages = self._recent_messages(turn.user_id, state)
         topics = self._topic_contexts(turn.user_id)
+        learner_brief = {}
+        if self.learner_brief_service:
+            try:
+                learner_brief = self.learner_brief_service.build(
+                    turn.user_id,
+                    student_model=bootstrap.student_model,
+                )
+            except Exception:
+                learner_brief = {}
 
         return SoficoContextPacket(
             turn={
@@ -147,6 +159,7 @@ class SoficoContextEngine:
                 "recent_intent": state.recent_intent,
             },
             learner=self._student_summary(bootstrap.student_model),
+            learner_brief=learner_brief,
             teacher=self._teacher_summary(bootstrap),
             focus=self._focus_summary(state.current_focus),
             active_workflows=active_workflows,

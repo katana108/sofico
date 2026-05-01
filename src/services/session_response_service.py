@@ -246,6 +246,7 @@ If the recent history contains a line like [system-note] latest_intent=..., trea
         user_id: str = None,
         notes_context: str = "",
         preference_overrides: Optional[Dict[str, Any]] = None,
+        learner_brief_text: str = "",
     ) -> Dict[str, Any]:
         """Grade a quiz answer. Returns {intent, score, response, error}."""
         try:
@@ -253,6 +254,7 @@ If the recent history contains a line like [system-note] latest_intent=..., trea
                 user_message, question_text, expected_answer, category, topic, user_id,
                 notes_context=notes_context,
                 preference_overrides=preference_overrides,
+                learner_brief_text=learner_brief_text,
             )
             response = self.client.messages.create(
                 model=self.model,
@@ -499,6 +501,7 @@ If the recent history contains a line like [system-note] latest_intent=..., trea
         user_id: str = None,
         notes_context: str = "",
         preference_overrides: Optional[Dict[str, Any]] = None,
+        learner_brief_text: str = "",
     ) -> str:
         """Build the quiz grading prompt."""
         category_hints = {
@@ -526,8 +529,12 @@ If the recent history contains a line like [system-note] latest_intent=..., trea
         notes_block = (
             f"\nSTUDY NOTES (draw on this for hints):\n{notes_context[:3000]}\n"
         ) if notes_context else ""
+        learner_block = (
+            f"\nLEARNER BRIEF (runtime summary):\n{learner_brief_text.strip()}\n"
+        ) if learner_brief_text.strip() else ""
 
         return f"""{sophia_prompt}
+{learner_block}
 
 QUESTION ({category} - {topic}):
 {question_text}

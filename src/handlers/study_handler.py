@@ -41,7 +41,65 @@ class StudyHandler:
             logger.warning(f"Could not load personality: {e}")
             return {"responses": {}}
 
-    def handle(self, event, say, preference_overrides: Optional[Dict[str, Any]] = None):
+    def _resolve_voice_settings(
+        self,
+        user: str,
+        learner_brief: Optional[Dict[str, Any]] = None,
+    ) -> tuple[str, Optional[str], Dict[str, Any]]:
+        """Resolve persona and communication settings, preferring the learner brief."""
+        brief = learner_brief or {}
+        style_brief = brief.get("style", {}) or {}
+        try:
+            profile = self.response_service.profile_service.load_profile(user)
+            archetype = style_brief.get("archetype") or profile.get("character", {}).get("archetype", "sophia")
+            persona_description = style_brief.get("persona_description")
+            if persona_description is None:
+                persona_description = profile.get("character", {}).get("persona_description")
+            communication_style = self.response_service.profile_service.get_communication_style(user)
+        except Exception:
+            profile = {}
+            archetype = style_brief.get("archetype") or "sophia"
+            persona_description = style_brief.get("persona_description")
+            communication_style = {}
+
+        communication_style = {
+            **communication_style,
+            **((style_brief.get("communication_style", {}) or {})),
+        }
+        return archetype, persona_description, communication_style
+
+    def _format_learner_brief_text(self, learner_brief: Optional[Dict[str, Any]]) -> str:
+        """Render a compact learner brief for grading prompts."""
+        if not learner_brief:
+            return ""
+
+        parts = []
+        if learner_brief.get("study_goals"):
+            parts.append("- study_goals: " + "; ".join((learner_brief.get("study_goals") or [])[:4]))
+        if learner_brief.get("learning_preferences"):
+            parts.append("- learning_preferences: " + "; ".join((learner_brief.get("learning_preferences") or [])[:5]))
+        if learner_brief.get("inferred_profile"):
+            parts.append("- inferred_profile: " + "; ".join((learner_brief.get("inferred_profile") or [])[:5]))
+        if learner_brief.get("progress_patterns"):
+            parts.append("- progress_patterns: " + "; ".join((learner_brief.get("progress_patterns") or [])[:5]))
+
+        psych = learner_brief.get("psychological_profile", {}) or {}
+        if psych.get("strengths"):
+            parts.append("- strengths: " + "; ".join((psych.get("strengths") or [])[:4]))
+        if psych.get("growth_areas"):
+            parts.append("- growth_areas: " + "; ".join((psych.get("growth_areas") or [])[:4]))
+        if psych.get("best_strategies"):
+            parts.append("- best_strategies: " + "; ".join((psych.get("best_strategies") or [])[:3]))
+
+        return "\n".join(parts)
+
+    def handle(
+        self,
+        event,
+        say,
+        preference_overrides: Optional[Dict[str, Any]] = None,
+        learner_brief: Optional[Dict[str, Any]] = None,
+    ):
         """Handle study request"""
         user = event.get("user")
         text = event.get("text", "")
@@ -50,9 +108,17 @@ class StudyHandler:
             has_session = user in self.active_sessions
 
         if has_session:
+            if learner_brief is not None:
+                self.active_sessions[user]["learner_brief"] = copy.deepcopy(learner_brief)
             self._handle_message(user, text, say, preference_overrides=preference_overrides)
         else:
-            self._start_session(user, text, say, preference_overrides=preference_overrides)
+            self._start_session(
+                user,
+                text,
+                say,
+                preference_overrides=preference_overrides,
+                learner_brief=learner_brief,
+            )
 
     def _extract_topic_filter(self, text: str) -> str:
         """Extract topic filter from user request like 'quiz me on portuguese'"""
@@ -114,6 +180,7 @@ class StudyHandler:
         text: str,
         say,
         preference_overrides: Optional[Dict[str, Any]] = None,
+        learner_brief: Optional[Dict[str, Any]] = None,
     ):
         """Start a new study session"""
         # Check for topic filter
@@ -176,15 +243,10 @@ class StudyHandler:
             topics_str = ', '.join(set(q['topic'] for q in questions))
 
             # Load learner archetype/persona for personalized messages
-            try:
-                profile = self.response_service.profile_service.load_profile(user)
-                archetype = profile.get("character", {}).get("archetype", "sophia")
-                persona_description = profile.get("character", {}).get("persona_description")
-                communication_style = self.response_service.profile_service.get_communication_style(user)
-            except Exception:
-                archetype = "sophia"
-                persona_description = None
-                communication_style = {}
+            archetype, persona_description, communication_style = self._resolve_voice_settings(
+                user,
+                learner_brief=learner_brief,
+            )
 
             if preference_overrides:
                 communication_style = {
@@ -202,6 +264,7 @@ class StudyHandler:
                 "archetype": archetype,
                 "preference_overrides": preference_overrides or {},
                 "communication_style": communication_style,
+                "learner_brief": copy.deepcopy(learner_brief or {}),
             }
 
             start_msg = self.response_service.generate_session_opening(
@@ -235,6 +298,7 @@ class StudyHandler:
         questions: List[Dict[str, Any]],
         say,
         preference_overrides: Optional[Dict[str, Any]] = None,
+        learner_brief: Optional[Dict[str, Any]] = None,
     ):
         """Start a document-scoped review session from one exact saved paper."""
         if not questions:
@@ -246,15 +310,10 @@ class StudyHandler:
             question.setdefault("topic", topic)
             question.setdefault("category", question.get("type", "Recall"))
 
-        try:
-            profile = self.response_service.profile_service.load_profile(user)
-            archetype = profile.get("character", {}).get("archetype", "sophia")
-            persona_description = profile.get("character", {}).get("persona_description")
-            communication_style = self.response_service.profile_service.get_communication_style(user)
-        except Exception:
-            archetype = "sophia"
-            persona_description = None
-            communication_style = {}
+        archetype, persona_description, communication_style = self._resolve_voice_settings(
+            user,
+            learner_brief=learner_brief,
+        )
 
         if preference_overrides:
             communication_style = {
@@ -271,6 +330,7 @@ class StudyHandler:
             "archetype": archetype,
             "preference_overrides": preference_overrides or {},
             "communication_style": communication_style,
+            "learner_brief": copy.deepcopy(learner_brief or {}),
             "scope_type": "document",
             "scope_label": artifact_title,
             "scope_topic": topic,
@@ -304,6 +364,7 @@ class StudyHandler:
         document_titles: List[str],
         say,
         preference_overrides: Optional[Dict[str, Any]] = None,
+        learner_brief: Optional[Dict[str, Any]] = None,
     ):
         """Start a topic-scoped quiz across multiple saved documents."""
         if not questions:
@@ -318,15 +379,10 @@ class StudyHandler:
         questions = self._weighted_random_select(prepared_questions, 15)
         questions = self._interleave_questions(questions)
 
-        try:
-            profile = self.response_service.profile_service.load_profile(user)
-            archetype = profile.get("character", {}).get("archetype", "sophia")
-            persona_description = profile.get("character", {}).get("persona_description")
-            communication_style = self.response_service.profile_service.get_communication_style(user)
-        except Exception:
-            archetype = "sophia"
-            persona_description = None
-            communication_style = {}
+        archetype, persona_description, communication_style = self._resolve_voice_settings(
+            user,
+            learner_brief=learner_brief,
+        )
 
         if preference_overrides:
             communication_style = {
@@ -344,6 +400,7 @@ class StudyHandler:
             "archetype": archetype,
             "preference_overrides": preference_overrides or {},
             "communication_style": communication_style,
+            "learner_brief": copy.deepcopy(learner_brief or {}),
             "scope_type": "topic_corpus",
             "scope_label": scope_label,
             "scope_topic": topic,
@@ -472,6 +529,7 @@ class StudyHandler:
             user_id=user,
             notes_context=notes_context,
             preference_overrides=session.get("preference_overrides"),
+            learner_brief_text=self._format_learner_brief_text(session.get("learner_brief")),
         )
 
         # Handle API error - fall back to self-assessment
@@ -619,11 +677,16 @@ class StudyHandler:
                     **preference_overrides.get("communication", {}),
                     **preference_overrides.get("interaction_preferences", {}),
                 }
-            try:
-                close_profile = self.response_service.profile_service.load_profile(user)
-                close_persona = close_profile.get("character", {}).get("persona_description")
-            except Exception:
-                close_persona = None
+            close_persona = None
+            learner_brief = session.get("learner_brief", {}) or {}
+            if learner_brief:
+                close_persona = ((learner_brief.get("style", {}) or {}).get("persona_description"))
+            if close_persona is None:
+                try:
+                    close_profile = self.response_service.profile_service.load_profile(user)
+                    close_persona = close_profile.get("character", {}).get("persona_description")
+                except Exception:
+                    close_persona = None
             end_msg = self.response_service.generate_session_closing(
                 avg_score,
                 topics_in_session,
@@ -713,10 +776,12 @@ class StudyHandler:
             if not qa_context:
                 return
 
+            learner_brief = session.get("learner_brief", {}) or {}
+            style_brief = learner_brief.get("style", {}) or {}
             profile = self.response_service.profile_service.load_profile(user)
-            archetype = profile.get("character", {}).get("archetype", "sophia")
-            motivation = profile.get("motivations", {}).get("primary", "curiosity")
-            name = profile.get("metadata", {}).get("learner_name", "Learner")
+            archetype = style_brief.get("archetype") or profile.get("character", {}).get("archetype", "sophia")
+            motivation = style_brief.get("motivation") or profile.get("motivations", {}).get("primary", "curiosity")
+            name = learner_brief.get("learner_name") or profile.get("metadata", {}).get("learner_name", "Learner")
 
             archetype_voices = {
                 "sophia": "a wise, philosophical mentor who guides through reflection",

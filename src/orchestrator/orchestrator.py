@@ -44,6 +44,7 @@ class SofiOrchestrator:
         session_response_service: Any = None,
         bootstrap_loader: Optional[BootstrapLoader] = None,
         capability_registry: Optional[CapabilityRegistry] = None,
+        learner_brief_service: Any = None,
         project_root: Optional[Path] = None,
     ):
         self.profile_service = profile_service
@@ -53,12 +54,14 @@ class SofiOrchestrator:
         self.project_root = project_root or Path(__file__).resolve().parents[2]
         self.bootstrap_loader = bootstrap_loader or BootstrapLoader(self.project_root)
         self.capability_registry = capability_registry or CapabilityRegistry()
+        self.learner_brief_service = learner_brief_service
         self.context_view_builder = ContextViewBuilder()
         self.context_engine = SoficoContextEngine(
             bootstrap_loader=self.bootstrap_loader,
             capability_registry=self.capability_registry,
             data_service=self.data_service,
             memory_service=self.memory_service,
+            learner_brief_service=self.learner_brief_service,
         )
         self.reflection_engine = ReflectionEngine()
         self.turn_interpreter = TurnInterpreter(self.session_response_service)

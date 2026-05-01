@@ -61,6 +61,7 @@ class ExplanationHandler:
         topic: str,
         say,
         preference_overrides: Optional[Dict[str, Any]] = None,
+        learner_brief: Optional[Dict[str, Any]] = None,
         from_curriculum: bool = False,
     ):
         """Start an explanation session for a topic."""
@@ -86,6 +87,7 @@ class ExplanationHandler:
             "history": [],
             "started_at": date.today().isoformat(),
             "profile": profile,
+            "learner_brief": copy.deepcopy(learner_brief or {}),
             "preference_overrides": preference_overrides or {},
             "from_curriculum": from_curriculum,
             "scope_type": "topic",
@@ -114,6 +116,7 @@ class ExplanationHandler:
         say,
         initial_user_message: str = "",
         preference_overrides: Optional[Dict[str, Any]] = None,
+        learner_brief: Optional[Dict[str, Any]] = None,
     ):
         """Start an explanation session grounded in one exact saved document."""
         if not notes_only or len(notes_only.strip()) < 50:
@@ -128,6 +131,7 @@ class ExplanationHandler:
             "history": [],
             "started_at": date.today().isoformat(),
             "profile": profile,
+            "learner_brief": copy.deepcopy(learner_brief or {}),
             "preference_overrides": preference_overrides or {},
             "from_curriculum": False,
             "scope_type": "document",
@@ -166,6 +170,7 @@ class ExplanationHandler:
         notes_only: str,
         history: Optional[list[Dict[str, Any]]] = None,
         preference_overrides: Optional[Dict[str, Any]] = None,
+        learner_brief: Optional[Dict[str, Any]] = None,
     ):
         """Seed an active document explanation session without sending a fresh opening."""
         if not notes_only or len(notes_only.strip()) < 50:
@@ -178,6 +183,7 @@ class ExplanationHandler:
             "history": copy.deepcopy(history or []),
             "started_at": date.today().isoformat(),
             "profile": profile,
+            "learner_brief": copy.deepcopy(learner_brief or {}),
             "preference_overrides": preference_overrides or {},
             "from_curriculum": False,
             "scope_type": "document",
@@ -244,6 +250,7 @@ class ExplanationHandler:
         """
         session = self.active_explanations[user_id]
         profile = session["profile"]
+        learner_brief = session.get("learner_brief", {}) or {}
         topic = session["topic"]
         scope_type = session.get("scope_type", "topic")
         scope_label = session.get("scope_label", topic)
@@ -251,17 +258,25 @@ class ExplanationHandler:
         history = session["history"]
         preference_overrides = session.get("preference_overrides") or {}
 
-        archetype = profile.get("character", {}).get("archetype", "sophia")
-        persona_description = profile.get("character", {}).get("persona_description")
-        name = profile.get("metadata", {}).get("learner_name", "")
-        motivation = profile.get("motivations", {}).get("primary", "curiosity")
-        style = profile.get("explanation_preferences", {}).get("style", "narrative")
+        style_brief = learner_brief.get("style", {}) or {}
+        archetype = style_brief.get("archetype") or profile.get("character", {}).get("archetype", "sophia")
+        persona_description = style_brief.get("persona_description")
+        if persona_description is None:
+            persona_description = profile.get("character", {}).get("persona_description")
+        name = learner_brief.get("learner_name") or profile.get("metadata", {}).get("learner_name", "")
+        motivation = style_brief.get("motivation") or profile.get("motivations", {}).get("primary", "curiosity")
+        style = (
+            (style_brief.get("explanation_preferences", {}) or {}).get("style")
+            or profile.get("explanation_preferences", {}).get("style", "narrative")
+        )
         communication = {
             **profile.get("communication", {}),
+            **(style_brief.get("communication", {}) or {}),
             **preference_overrides.get("communication", {}),
         }
         interaction_preferences = {
             **profile.get("interaction_preferences", {}),
+            **(style_brief.get("interaction_preferences", {}) or {}),
             **preference_overrides.get("interaction_preferences", {}),
         }
         metaphors = communication.get("metaphor_preferences", {}).get("preferred", [])
@@ -322,6 +337,7 @@ class ExplanationHandler:
             f"{'Sofi' if m['role'] == 'assistant' else 'Learner'}: {m['content'][:300]}"
             for m in history[-8:]
         ) or "(conversation just started)"
+        learner_brief_block = self._format_learner_brief(learner_brief)
 
         system_prompt = f"""{voice_block}
 
@@ -345,6 +361,9 @@ Guidelines:
 - When the learner seems done, has asked to finish, or you've covered everything naturally, signal end
 - Never use theatrical stage directions (*settles*, *pauses*, *leans forward*, etc.)
 - Keep each response aligned with the learner's preferred verbosity unless they ask for more depth
+
+## Learner Brief
+{learner_brief_block}
 
 ## Study Notes
 {full_content[:4000]}
@@ -391,6 +410,41 @@ action options:
             }
         except json.JSONDecodeError:
             return {"message": display_text or text, "action": None}
+
+    def _format_learner_brief(self, learner_brief: Dict[str, Any]) -> str:
+        """Render compact learner context for explanation prompts."""
+        if not learner_brief:
+            return "No learner brief available yet."
+
+        parts = []
+        if learner_brief.get("study_goals"):
+            parts.append("- study_goals: " + "; ".join((learner_brief.get("study_goals") or [])[:4]))
+        if learner_brief.get("learning_preferences"):
+            parts.append("- learning_preferences: " + "; ".join((learner_brief.get("learning_preferences") or [])[:5]))
+        if learner_brief.get("inferred_profile"):
+            parts.append("- inferred_profile: " + "; ".join((learner_brief.get("inferred_profile") or [])[:5]))
+        if learner_brief.get("progress_patterns"):
+            parts.append("- progress_patterns: " + "; ".join((learner_brief.get("progress_patterns") or [])[:5]))
+
+        psych = learner_brief.get("psychological_profile", {}) or {}
+        if psych.get("strengths"):
+            parts.append("- strengths: " + "; ".join((psych.get("strengths") or [])[:4]))
+        if psych.get("growth_areas"):
+            parts.append("- growth_areas: " + "; ".join((psych.get("growth_areas") or [])[:4]))
+        if psych.get("best_strategies"):
+            parts.append("- best_strategies: " + "; ".join((psych.get("best_strategies") or [])[:3]))
+
+        recent = learner_brief.get("recent_sessions", []) or []
+        if recent:
+            rendered = []
+            for session in recent[:2]:
+                summary = str(session.get("summary", "") or "").strip()
+                if summary:
+                    rendered.append(summary)
+            if rendered:
+                parts.append("- recent_sessions: " + " | ".join(rendered))
+
+        return "\n".join(parts) if parts else "No learner brief available yet."
 
     def _save_notes(self, user_id: str, say, include_quiz_prompt: bool = True):
         """Generate and save a study guide from the explanation session."""

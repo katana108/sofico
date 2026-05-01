@@ -61,6 +61,7 @@ class ExecutorContext:
     topic_corpus_service: Any = None
     topic_synthesis_service: Any = None
     library_maintenance_service: Any = None
+    learner_brief_service: Any = None
     hooks: Optional[ControllerHooks] = None
 
 
