@@ -1,3 +1,16 @@
+# Workflow rules — only create pipelines for agent self-maintenance,
+# scheduled cron, or explicit opt-in. Routine maintainer pushes (covered
+# by the local pre-push hook running `local-ci.sh test`) skip cloud CI
+# entirely to preserve shared-runner quota. See arturo#102 for the
+# motivation, tooling#7 for the local floor, and tooling/claude/
+# instructions.md Stage 2 for the doctrine.
+workflow:
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "trigger"
+    - if: $CI_PIPELINE_SOURCE == "schedule"
+    - if: $RUN_FULL_CI == "true"
+    - when: never
+
 stages:
   - build
   - deploy
