@@ -144,6 +144,7 @@ Important rules:
 - Use "batch_confirm" when the message contains TWO OR MORE distinct document/folder operations (moves, renames, deletes). Set capability="batch_confirm" and populate batch_operations with each individual operation. Each batch item must have a "capability" key plus the same target fields as a single-op request.
 - For ordinal references like "the second paper" or "that first one", infer the document from its position in the topic's document list in the context packet.
 - Set confidence to reflect how certain you are: 0.95+ when the intent is unambiguous, 0.7-0.9 when likely but not explicit, below 0.5 when genuinely unclear (in which case prefer "converse").
+- For document_hint: match against the "library" list in the context — it contains every saved paper with its exact title, authors, and current_topic. Use the title from the library, not the current focus. The focus shows what was recently discussed, not necessarily what the learner is asking to operate on now. If the learner names a paper explicitly, find it in the library by title or author match.
 
 Valid capabilities:
 {", ".join(sorted(VALID_CAPABILITIES))}
@@ -213,9 +214,35 @@ When capability is "batch_confirm", batch_operations must contain each individua
 
     def _compact_packet(self, packet: SoficoContextPacket) -> Dict[str, Any]:
         """Keep the interpreter context small but document-aware."""
+        # Flat library: every saved paper with its exact title, authors, and current
+        # topic. This is the authoritative list the LLM must use when setting
+        # document_hint — NOT current focus, NOT recent message text.
+        library = []
+        seen_doc_ids: set = set()
+        for topic in packet.topics:
+            for doc in topic.documents:
+                if doc.artifact_type != "uploaded_source":
+                    continue
+                key = doc.doc_id or doc.source_path
+                if key in seen_doc_ids:
+                    continue
+                seen_doc_ids.add(key)
+                library.append({
+                    "title": doc.title,
+                    "authors": doc.authors,
+                    "year": doc.year,
+                    "current_topic": topic.name,
+                    "doc_id": doc.doc_id,
+                })
+
+        # Focus: keep artifact_id and topic for routing — strip document_title
+        # to avoid anchoring the LLM to the last-touched paper across turns.
+        focus = dict(packet.focus or {})
+        focus.pop("metadata", None)
+
         return {
             "turn": packet.turn,
-            "focus": packet.focus,
+            "focus": focus,
             "active_workflows": asdict(packet.active_workflows),
             "learner": {
                 "identity": packet.learner.get("identity", {}),
@@ -223,6 +250,7 @@ When capability is "batch_confirm", batch_operations must contain each individua
                 "preferences": packet.learner.get("stated_preferences_about_self", {}),
             },
             "recent_messages": packet.recent_messages[-6:],
+            "library": library,
             "topics": [
                 {
                     "name": topic.name,
@@ -238,8 +266,6 @@ When capability is "batch_confirm", batch_operations must contain each individua
                             "authors": doc.authors,
                             "year": doc.year,
                             "question_count": doc.question_count,
-                            "tags": doc.tags,
-                            "summary_short": doc.summary_short,
                             "notes_ready": doc.notes_ready,
                             "quiz_ready": doc.quiz_ready,
                         }
