@@ -18,7 +18,8 @@ class BatchConfirmExecutor:
     capability_name = "batch_confirm"
 
     def execute(self, ctx, decision):
-        ops = list(getattr(decision, "batch_operations", []) or [])
+        raw_ops = list(getattr(decision, "batch_operations", []) or [])
+        ops = [op for op in raw_ops if str(op.get("capability", "")) in _OP_LABELS]
         if not ops:
             return ExecutionResult(
                 capability=self.capability_name,

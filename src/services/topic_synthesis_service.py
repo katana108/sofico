@@ -79,7 +79,7 @@ Requirements:
         try:
             response = self.client.messages.create(
                 model=self.model,
-                max_tokens=1200,
+                max_tokens=2500,
                 messages=[{"role": "user", "content": prompt}],
             )
             text = llm_text(response)

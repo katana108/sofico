@@ -5,6 +5,7 @@ Processes uploaded documents into study materials
 
 import logging
 import os
+import time
 import yaml
 from pathlib import Path
 from datetime import date
@@ -37,12 +38,22 @@ class UploadHandler:
         # user_id → {"result": ..., "suggested_topic": ...}
         self.pending_uploads: Dict[str, Any] = {}
 
+    _PENDING_UPLOAD_TTL_SECONDS = 1800  # 30 minutes
+
     def has_pending(self, user_id: str) -> bool:
         if user_id not in self.pending_uploads:
             persisted = self._load_pending_state(user_id)
             if persisted:
                 self.pending_uploads[user_id] = persisted
-        return user_id in self.pending_uploads
+        pending = self.pending_uploads.get(user_id)
+        if not pending:
+            return False
+        created_at = pending.get("created_at")
+        if created_at and (time.time() - float(created_at)) > self._PENDING_UPLOAD_TTL_SECONDS:
+            logger.info("Pending upload for %s expired (created_at=%s)", user_id, created_at)
+            self._clear_pending_state(user_id)
+            return False
+        return True
 
     def handle_pending(self, user_id: str, message: str, say):
         """Handle user's reply to a topic confirmation question."""
@@ -244,6 +255,7 @@ class UploadHandler:
             self.pending_uploads[user] = {
                 "result": result,
                 "suggested_topic": match["folder"],
+                "created_at": time.time(),
             }
             self._save_pending_state(user)
             say(
