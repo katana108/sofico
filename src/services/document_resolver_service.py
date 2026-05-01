@@ -108,7 +108,11 @@ class DocumentResolverService:
         return [artifact for _, artifact in scored_matches]
 
     def select_document_artifact(self, artifacts: List[Any]) -> Optional[Any]:
-        """Pick the best document-like artifact from a candidate list."""
+        """Pick the best document-like artifact from a candidate list.
+
+        The input list is already score-sorted by matching_artifacts — preserve
+        that order within each type bucket so relevance wins over title length.
+        """
         if not artifacts:
             return None
         type_rank = {
@@ -118,19 +122,17 @@ class DocumentResolverService:
             "course_plan": 3,
         }
         candidates = [
-            artifact
-            for artifact in artifacts
+            (i, artifact)
+            for i, artifact in enumerate(artifacts)
             if artifact.artifact_type.value in type_rank and self.artifact_doc_name(artifact)
         ]
         if not candidates:
             return None
+        # Sort by type first, then by original position (= relevance score from caller).
         return sorted(
             candidates,
-            key=lambda artifact: (
-                type_rank.get(artifact.artifact_type.value, 99),
-                -(len(artifact.title or "") + len((artifact.metadata or {}).get("source_label", "") or "")),
-            ),
-        )[0]
+            key=lambda pair: (type_rank.get(pair[1].artifact_type.value, 99), pair[0]),
+        )[0][1]
 
     def resolve_for_review(
         self,
