@@ -11,7 +11,8 @@ class RecallExecutor:
     capability_name = "recall_context"
 
     def execute(self, ctx, decision):
-        output = ctx.hooks.recall_recent_context()
+        intent = str(getattr(decision, "intent", "") or "")
+        output = ctx.hooks.recall_recent_context(intent=intent)
         return ExecutionResult(
             capability=self.capability_name,
             messages=[output],

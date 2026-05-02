@@ -176,6 +176,8 @@ Examples:
 - "here is an article I want to study: [text]" -> capability "ingest_material", intent "save_new_material".
 - "what were we working on?" -> capability "recall_context", intent "recall_recent_activity".
 - "what do you know about me?" -> capability "recall_context", intent "user_self_inquiry".
+- "what do you remember about me?" -> capability "recall_context", intent "user_self_inquiry".
+- "who am i" -> capability "recall_context", intent "user_self_inquiry".
 - "tell me about my learning profile" -> capability "recall_context", intent "user_self_inquiry".
 - "what is my persona / about my persona" -> capability "recall_context", intent "user_self_inquiry".
 - "how am I doing?" -> capability "show_progress", intent "show_learning_progress".

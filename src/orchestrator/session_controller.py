@@ -371,8 +371,8 @@ class SessionController:
             show_artifacts=lambda user_input: self._strip_transport_prefixes(
                 self._show_artifacts(user_input)
             ),
-            recall_recent_context=lambda: self._strip_transport_prefix(
-                self._recall_recent_context()
+            recall_recent_context=lambda intent="": self._strip_transport_prefix(
+                self._recall_recent_context(intent=intent)
             ),
             try_answer_from_matching_document=lambda user_input, capability, result, bootstrap: self._strip_transport_prefixes(
                 self._try_answer_from_matching_document(
@@ -1498,9 +1498,13 @@ Rules:
                 terms.append(token[:-3])
         return list(dict.fromkeys(term for term in terms if len(term) >= 4))
 
-    def _recall_recent_context(self) -> str:
+    def _recall_recent_context(self, intent: str = "") -> str:
         """Answer what we were doing, or render the learner's profile for self-inquiries."""
-        # Detect user self-inquiry from the most recent user message.
+        # LLM intent is the primary signal — use it directly when available.
+        if intent == "user_self_inquiry":
+            return self._render_user_profile()
+
+        # Fallback: keyword detection on the most recent user message.
         history = self.memory_service.get_history(self.user_id)
         last_user_msg = next(
             (m.get("content", "") for m in reversed(history) if m.get("role") == "user"), ""
@@ -1508,7 +1512,13 @@ Rules:
         self_inquiry_signals = (
             "what do you know about me",
             "what you know about me",
+            "what do you remember about me",
+            "what do you remember",
+            "remember about me",
             "tell me about me",
+            "tell me about yourself",
+            "who am i",
+            "what am i",
             "my profile",
             "my persona",
             "about my persona",
@@ -1516,6 +1526,7 @@ Rules:
             "my learning history",
             "my goals",
             "what are my goals",
+            "about yourself",
         )
         if any(signal in last_user_msg.lower() for signal in self_inquiry_signals):
             return self._render_user_profile()
