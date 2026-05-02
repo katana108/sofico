@@ -13,4 +13,9 @@ COPY src/ .
 ENV SOFI_LEARNERS_PATH=/app/learners
 RUN mkdir -p /app/learners
 
+# Bake the git commit SHA into the image so we can always tell what code is running.
+# Pass with: docker build --build-arg GIT_COMMIT=$(git rev-parse --short HEAD)
+ARG GIT_COMMIT=unknown
+ENV GIT_COMMIT=$GIT_COMMIT
+
 CMD ["python", "main.py"]

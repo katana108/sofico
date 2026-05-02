@@ -36,7 +36,8 @@ def main():
         logger.error("Copy .env.example to .env and fill in your values")
         return
 
-    logger.info("Starting Sofi...")
+    commit = os.getenv("GIT_COMMIT", "unknown")
+    logger.info("Starting Sofi — commit=%s", commit)
 
     # Create and run the bot
     bot = SofiSlackBot()
