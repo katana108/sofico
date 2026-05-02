@@ -784,9 +784,53 @@ class SessionController:
         """Pick the best document-like artifact for answering."""
         return self.document_resolver.select_document_artifact(artifacts)
 
+    def _resolve_artifact_doc_id(self, artifact: Any) -> str:
+        """Return doc_id for an artifact, with fallback for legacy artifacts that lack it in metadata.
+
+        Resolution order:
+        1. artifact.metadata["doc_id"]  — fast, present for artifacts created after doc_id was added
+        2. companion artifact with same source_path — handles same-batch saves where no artifact got doc_id
+        3. manifest scan by legacy_topic_document_path — last resort for truly old artifacts
+        """
+        doc_id = str((artifact.metadata or {}).get("doc_id", "") or "").strip()
+        if doc_id:
+            return doc_id
+
+        source_path = str(artifact.source_path or "").strip()
+        if source_path:
+            for companion in self.artifact_store.list_artifacts(self.user_id):
+                if companion.artifact_id == artifact.artifact_id:
+                    continue
+                if str(companion.source_path or "").strip() != source_path:
+                    continue
+                candidate = str((companion.metadata or {}).get("doc_id", "") or "").strip()
+                if candidate:
+                    return candidate
+
+        doc_name = self._artifact_doc_name(artifact)
+        if doc_name and hasattr(self.data_service, "list_document_manifests"):
+            # artifact.source_path: "{topic}/{doc_name}.md"
+            # manifest legacy path: "topics/{topic}/{doc_name}.md"
+            source_path_norm = str(artifact.source_path or "").strip()
+            for manifest in self.data_service.list_document_manifests(self.user_id):
+                storage = manifest.get("storage") or {}
+                manifest_legacy = str(storage.get("legacy_topic_document_path", "") or "").strip()
+                manifest_slug = str(manifest.get("slug", "") or "").strip()
+                legacy_doc_name = Path(manifest_legacy).stem if manifest_legacy else ""
+                matches = (
+                    (source_path_norm and manifest_legacy == f"topics/{source_path_norm}")
+                    or (legacy_doc_name and legacy_doc_name.lower() == doc_name.lower())
+                    or (manifest_slug and manifest_slug.lower() == doc_name.lower())
+                )
+                if matches:
+                    found = str(manifest.get("doc_id", "") or "").strip()
+                    if found:
+                        return found
+        return ""
+
     def _load_artifact_notes(self, artifact: Any) -> str:
         """Load notes for the exact document represented by an artifact."""
-        doc_id = str((artifact.metadata or {}).get("doc_id", "") or "").strip()
+        doc_id = self._resolve_artifact_doc_id(artifact)
         if doc_id and hasattr(self.data_service, "get_document_notes"):
             notes = self.data_service.get_document_notes(self.user_id, doc_id) or ""
             if notes:
@@ -813,7 +857,7 @@ class SessionController:
 
     def _load_artifact_questions(self, artifact: Any) -> List[Dict[str, Any]]:
         """Load indexed questions for one exact document represented by an artifact."""
-        doc_id = str((artifact.metadata or {}).get("doc_id", "") or "").strip()
+        doc_id = self._resolve_artifact_doc_id(artifact)
         if doc_id and hasattr(self.data_service, "get_document_questions"):
             questions = self.data_service.get_document_questions(self.user_id, doc_id) or []
             if questions:

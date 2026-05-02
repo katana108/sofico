@@ -290,9 +290,42 @@ class ArtifactViewService:
         lines.append("\nAsk `show notes on <topic>` or `what questions did you make for <topic>` for details.")
         return ArtifactViewOutcome(message="\n".join(lines))
 
+    def _resolve_doc_id(self, user_id: str, artifact: Any) -> str:
+        """Return doc_id for an artifact, with fallback for legacy artifacts that lack it in metadata."""
+        doc_id = str((artifact.metadata or {}).get("doc_id", "") or "").strip()
+        if doc_id:
+            return doc_id
+        source_path = str(artifact.source_path or "").strip()
+        if source_path:
+            for companion in self.artifact_store.list_artifacts(user_id):
+                if companion.artifact_id == artifact.artifact_id:
+                    continue
+                if str(companion.source_path or "").strip() != source_path:
+                    continue
+                candidate = str((companion.metadata or {}).get("doc_id", "") or "").strip()
+                if candidate:
+                    return candidate
+        doc_name = self.document_resolver.artifact_doc_name(artifact)
+        if doc_name and hasattr(self.data_service, "list_document_manifests"):
+            source_path_norm = str(artifact.source_path or "").strip()
+            for manifest in self.data_service.list_document_manifests(user_id):
+                storage = manifest.get("storage") or {}
+                manifest_legacy = str(storage.get("legacy_topic_document_path", "") or "").strip()
+                manifest_slug = str(manifest.get("slug", "") or "").strip()
+                legacy_doc_name = Path(manifest_legacy).stem if manifest_legacy else ""
+                if (
+                    (source_path_norm and manifest_legacy == f"topics/{source_path_norm}")
+                    or (legacy_doc_name and legacy_doc_name.lower() == doc_name.lower())
+                    or (manifest_slug and manifest_slug.lower() == doc_name.lower())
+                ):
+                    found = str(manifest.get("doc_id", "") or "").strip()
+                    if found:
+                        return found
+        return ""
+
     def _load_artifact_notes(self, user_id: str, artifact: Any) -> str:
         """Load canonical or legacy notes for one document artifact."""
-        doc_id = str((artifact.metadata or {}).get("doc_id", "") or "").strip()
+        doc_id = self._resolve_doc_id(user_id, artifact)
         if doc_id and hasattr(self.data_service, "get_document_notes"):
             notes = self.data_service.get_document_notes(user_id, doc_id) or ""
             if notes:
@@ -320,7 +353,7 @@ class ArtifactViewService:
 
     def _load_artifact_questions(self, user_id: str, artifact: Any) -> List[Dict[str, Any]]:
         """Load canonical or legacy questions for one document artifact."""
-        doc_id = str((artifact.metadata or {}).get("doc_id", "") or "").strip()
+        doc_id = self._resolve_doc_id(user_id, artifact)
         if doc_id and hasattr(self.data_service, "get_document_questions"):
             questions = self.data_service.get_document_questions(user_id, doc_id) or []
             if questions:
