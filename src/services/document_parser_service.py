@@ -382,8 +382,15 @@ Output ONLY the markdown study document. No other text."""
                 parts = study_doc.split("---", 2)
                 if len(parts) >= 3:
                     frontmatter = yaml.safe_load(parts[1])
+                    raw_topic = str(frontmatter.get("topic", "") or "").strip()
+                    # Sanitize: LLMs sometimes leak reasoning into the topic field.
+                    # Enforce valid slug format and cap at 5 words.
+                    slug = re.sub(r"[^a-z0-9\-]", "-", raw_topic.lower())
+                    slug = re.sub(r"-{2,}", "-", slug).strip("-")
+                    words = [w for w in slug.split("-") if w][:5]
+                    clean_topic = "-".join(words) if words else "unknown"
                     metadata.update({
-                        "topic": frontmatter.get("topic", "unknown"),
+                        "topic": clean_topic,
                         "tags": self._clean_list(frontmatter.get("tags", [])),
                         "source": frontmatter.get("source", "uploaded document"),
                         "doc_type": str(frontmatter.get("doc_type", "") or "").strip(),
