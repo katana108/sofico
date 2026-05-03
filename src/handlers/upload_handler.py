@@ -62,13 +62,14 @@ class UploadHandler:
         return True
 
     def handle_pending(self, user_id: str, message: str, say):
-        """Handle user's reply to a topic confirmation question."""
+        """Handle user's reply to the title+folder confirmation question."""
         pending = self.pending_uploads.get(user_id)
         if not pending:
             return
 
         result = pending["result"]
         suggested = pending["suggested_topic"]
+        source_label = pending.get("source_label") or str(result.get("source") or result.get("topic") or "").strip()
         text = message.strip().lower()
 
         if text in {"cancel", "never mind", "nevermind", "stop"}:
@@ -76,65 +77,76 @@ class UploadHandler:
             say("Okay, I won't save that upload. We can come back to it later.")
             return
 
-        if text in {"yes", "y", "yeah", "yep", "sure", "merge", "add it", "add there", "use suggested"}:
-            folder_topic = suggested
-            doc_name = result["topic"]
-            self._clear_pending_state(user_id)
-            self._finalize_save(user_id, result, folder_topic, doc_name, say)
-            return
-
-        if text in {"no", "n", "new", "new topic", "create new", "create a new topic", "use document topic"}:
-            folder_topic = result["topic"]
-            doc_name = folder_topic
-            self._clear_pending_state(user_id)
-            self._finalize_save(user_id, result, folder_topic, doc_name, say)
-            return
-
         import re
-        custom_match = re.match(
-            r"^(?:new folder|new topic|create new folder|create new topic|save as|call it|name it)\s*[:\-\u2013\u2014]?\s*(.+)$",
-            message.strip(),
-            flags=re.IGNORECASE,
+
+        # "yes" — use auto-detected title and suggested folder
+        if text in {"yes", "y", "yeah", "yep", "sure", "ok", "okay", "looks good", "correct", "that's right",
+                    "merge", "add it", "add there", "use suggested", "save it", "save"}:
+            self._clear_pending_state(user_id)
+            self._finalize_save_with_label(user_id, result, suggested, source_label, say)
+            return
+
+        # "rename to X" / "call it X" / "title: X" — new title, keep folder
+        title_match = re.match(
+            r"^(?:rename\s+(?:it\s+)?to|call\s+it|title[:\s]+|name\s+it|save\s+as)\s+(.+)$",
+            text, flags=re.IGNORECASE,
         )
-        if custom_match:
-            folder_topic = re.sub(r"[^a-z0-9\-_]+", "-", custom_match.group(1).strip().lower()).strip("-")
+        if title_match:
+            new_label = title_match.group(1).strip()
+            pending["source_label"] = new_label
+            self._save_pending_state(user_id)
+            say(
+                f"Got it — I'll call it *{new_label}* and save it to *{suggested}*.\n"
+                f"Say *yes* to confirm, or give me a different folder."
+            )
+            return
+
+        # "move to X" / "save in X" / "save under X" / "put it in X" — new folder, keep title
+        folder_match = re.match(
+            r"^(?:no[,.]?\s+)?(?:move\s+(?:this\s+)?to|save\s+(?:it\s+)?(?:in|under|to)|put\s+(?:it\s+)?in|folder[:\s]+)\s+(.+)$",
+            text, flags=re.IGNORECASE,
+        )
+        if folder_match:
+            folder_topic = re.sub(r"[^a-z0-9\-_]+", "-", folder_match.group(1).strip().lower()).strip("-")
             if folder_topic:
-                doc_name = result["topic"]
                 self._clear_pending_state(user_id)
-                self._finalize_save(user_id, result, folder_topic, doc_name, say)
+                self._finalize_save_with_label(user_id, result, folder_topic, source_label, say)
                 return
 
-        # LLM parses the free-form reply to extract intent + folder name
+        # LLM parses free-form replies
         if self.response_service:
             parsed = self.response_service.parse_upload_topic_reply(
                 user_message=message,
                 suggested_topic=suggested,
-                document_topic=result["topic"]
+                document_topic=result["topic"],
             )
             action = parsed["action"]
             if action == "unclear":
                 say(
                     f"I still need to know where to save it.\n"
-                    f"Reply *yes* to add it to *{suggested}*, *no* to create a new topic, "
-                    f"or tell me the folder name you want."
+                    f"Say *yes* to save *{source_label}* under *{suggested}*, "
+                    f"or tell me a different title or folder."
                 )
                 return
-            if action == "use_suggested":
-                folder_topic = suggested
-                doc_name = result["topic"]
-            elif action == "use_custom":
-                folder_topic = parsed["folder"]
-                doc_name = result["topic"]
-            else:  # use_document_topic
-                folder_topic = result["topic"]
-                doc_name = folder_topic
+            folder_topic = suggested if action == "use_suggested" else (parsed.get("folder") or result["topic"])
         else:
-            # Fallback if service not available
             folder_topic = result["topic"]
-            doc_name = folder_topic
 
         self._clear_pending_state(user_id)
-        self._finalize_save(user_id, result, folder_topic, doc_name, say)
+        self._finalize_save_with_label(user_id, result, folder_topic, source_label, say)
+
+    def _finalize_save_with_label(self, user: str, result: Dict[str, Any], folder_topic: str, source_label: str, say) -> Dict[str, Any]:
+        """Inject the confirmed source_label into result metadata before saving."""
+        import copy
+        result = copy.deepcopy(result)
+        if not isinstance(result.get("metadata"), dict):
+            result["metadata"] = {}
+        if source_label:
+            result["metadata"]["source"] = source_label
+            result["metadata"]["title"] = source_label
+        result["source"] = source_label
+        # doc_name is still the LLM-generated topic slug (used as the file path)
+        return self._finalize_save(user, result, folder_topic, result["topic"], say)
 
     def handle(self, event, say):
         """Handle upload/process request — process inline text if present, otherwise show instructions"""
@@ -191,7 +203,7 @@ class UploadHandler:
                     "- Pasting the text directly in chat")
                 return None
 
-            say(f"Extracted {len(text)} characters. Generating personalized study materials... 🧠")
+            say(f"Extracted {len(text):,} characters. Generating notes and questions — this takes about a minute, sit tight... 🧠")
 
             # Process into study document
             result = self.parser.parse_document(
@@ -245,39 +257,45 @@ class UploadHandler:
             return None
 
     def _save_study_document(self, user: str, result: Dict[str, Any], say) -> Dict[str, Any]:
-        """Check topic match, ask user if unsure, then save."""
+        """Always confirm title + folder with the user before saving."""
         topic = result["topic"]
         tags = result["tags"]
+        source_label = str(result.get("source") or (result.get("metadata") or {}).get("title") or topic or "the document").strip()
 
         existing_topics = self.data_service.get_available_topics(user)
         match = self.parser.find_matching_topic(topic, tags, existing_topics)
 
         if match["type"] == "match":
-            # Confident match — merge silently
-            return self._finalize_save(user, result, match["folder"], topic, say)
-
+            suggested_topic = match["folder"]
+            folder_note = f"I'd file it under *{suggested_topic}* where you already have related notes."
         elif match["type"] == "possible":
-            # Unsure — ask the user
-            self.pending_uploads[user] = {
-                "result": result,
-                "suggested_topic": match["folder"],
-                "created_at": time.time(),
-            }
-            self._save_pending_state(user)
-            say(
-                f"I already have notes on *{match['folder']}* — should I add these there?\n"
-                f"Say *yes* to merge, *no* to create a new topic, or just tell me what to call it."
-            )
-            return {
-                "status": "pending_confirmation",
-                "topic": topic,
-                "suggested_topic": match["folder"],
-                "question_count": len(result.get("questions", [])),
-            }
-
+            suggested_topic = match["folder"]
+            folder_note = f"I'd add it to *{suggested_topic}* — you already have notes there."
         else:
-            # New topic
-            return self._finalize_save(user, result, topic, topic, say)
+            suggested_topic = topic
+            folder_note = f"I'd create a new topic called *{suggested_topic}*."
+
+        q_count = len(result.get("questions", []) or [])
+        self.pending_uploads[user] = {
+            "result": result,
+            "suggested_topic": suggested_topic,
+            "source_label": source_label,
+            "created_at": time.time(),
+        }
+        self._save_pending_state(user)
+        say(
+            f"Done! I've generated notes and *{q_count} questions*.\n\n"
+            f"Here's what I found:\n"
+            f"• Title: *{source_label}*\n"
+            f"• Folder: {folder_note}\n\n"
+            f"Does that look right? Say *yes* to save, give me a different name or folder, or say *cancel* to discard."
+        )
+        return {
+            "status": "pending_confirmation",
+            "topic": topic,
+            "suggested_topic": suggested_topic,
+            "question_count": q_count,
+        }
 
     def _finalize_save(self, user: str, result: Dict[str, Any], folder_topic: str, doc_name: str, say) -> Dict[str, Any]:
         """Save study document and update index using data service."""
