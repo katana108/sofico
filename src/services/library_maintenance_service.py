@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from datetime import date
 from typing import Any, Dict, List, Tuple
 
@@ -19,7 +20,8 @@ class LibraryMaintenanceService:
         self.topic_corpus_service = topic_corpus_service
 
     def repair_library(self, user_id: str, topic: str = "") -> Dict[str, Any]:
-        """Repair topic indexes and dedupe safe duplicate artifacts."""
+        """Repair topic indexes, rename garbled slugs, and dedupe artifacts."""
+        renamed_topics = self._fix_garbled_topic_slugs(user_id) if not topic else []
         topics = [topic] if topic else self._all_topics(user_id)
         repaired_topics = 0
         added_questions = 0
@@ -40,7 +42,7 @@ class LibraryMaintenanceService:
         if removed_duplicate_artifacts:
             self.artifact_store.save_artifacts(user_id, deduped_artifacts)
 
-        if not repaired_topics and not removed_duplicate_artifacts:
+        if not repaired_topics and not removed_duplicate_artifacts and not renamed_topics:
             scope_text = f" under *{topic}*" if topic else ""
             return {
                 "status": "noop",
@@ -48,6 +50,11 @@ class LibraryMaintenanceService:
             }
 
         scope_text = f" under *{topic}*" if topic else ""
+        rename_note = ""
+        if renamed_topics:
+            rename_note = " Renamed garbled topic folders: " + ", ".join(
+                f"{old} → {new}" for old, new in renamed_topics
+            ) + "."
         return {
             "status": "ok",
             "message": (
@@ -56,6 +63,7 @@ class LibraryMaintenanceService:
                 f"{fixed_documents} documents re-indexed, "
                 f"{added_questions} missing questions restored, "
                 f"{removed_duplicate_artifacts} duplicate artifact entries removed."
+                + rename_note
             ),
         }
 
@@ -136,6 +144,45 @@ class LibraryMaintenanceService:
             seen.add(key)
             kept.append(artifact)
         return kept, removed
+
+    def _fix_garbled_topic_slugs(self, user_id: str) -> List[tuple]:
+        """Rename topic folders whose names are longer than 60 chars (LLM reasoning leaks)."""
+        if not hasattr(self.data_service, "rename_topic_folder"):
+            return []
+        topics = list(self.data_service.get_available_topics(user_id) or [])
+        renamed = []
+        for topic in topics:
+            if len(topic) <= 60:
+                continue
+            # Sanitize: keep only valid slug chars, cap at 5 words
+            slug = re.sub(r"[^a-z0-9\-]", "-", topic.lower())
+            slug = re.sub(r"-{2,}", "-", slug).strip("-")
+            words = [w for w in slug.split("-") if w][:5]
+            clean = "-".join(words) if words else "unknown-topic"
+            # Avoid clobbering an existing topic
+            existing = set(topics)
+            candidate = clean
+            suffix = 2
+            while candidate in existing:
+                candidate = f"{clean}-{suffix}"
+                suffix += 1
+            ok = self.data_service.rename_topic_folder(user_id, topic, candidate)
+            if not ok:
+                continue
+            # Update artifact store entries that reference the old topic name
+            artifacts = self.artifact_store.list_artifacts(user_id)
+            updated = False
+            for artifact in artifacts:
+                if artifact.topic == topic:
+                    artifact.topic = candidate
+                    old_sp = str(artifact.source_path or "")
+                    if old_sp.startswith(f"{topic}/"):
+                        artifact.source_path = candidate + old_sp[len(topic):]
+                    updated = True
+            if updated:
+                self.artifact_store.save_artifacts(user_id, artifacts)
+            renamed.append((topic[:40] + "…", candidate))
+        return renamed
 
     def _all_topics(self, user_id: str) -> List[str]:
         """Return known topics from disk, falling back to manifests."""

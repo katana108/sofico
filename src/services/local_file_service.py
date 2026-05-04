@@ -605,6 +605,25 @@ average_score: {avg_score:.2f}
         except Exception as e:
             logger.warning(f"Could not delete study document {topic}/{filename} for {user_id}: {e}")
 
+    def rename_topic_folder(self, user_id: str, old_name: str, new_name: str) -> bool:
+        """Rename a topic folder on disk. Returns True if successful."""
+        topics_root = self.base_path / self._user_folder(user_id) / "topics"
+        old_path = topics_root / old_name
+        new_path = topics_root / new_name
+        if not old_path.exists():
+            logger.warning(f"rename_topic_folder: {old_path} does not exist")
+            return False
+        if new_path.exists():
+            logger.warning(f"rename_topic_folder: target {new_path} already exists")
+            return False
+        try:
+            old_path.rename(new_path)
+            logger.info(f"Renamed topic folder {old_name} → {new_name} for {user_id}")
+            return True
+        except Exception as e:
+            logger.warning(f"Could not rename topic folder {old_name} for {user_id}: {e}")
+            return False
+
     def delete_topic_folder(self, user_id: str, topic: str):
         """Delete the entire topic folder and all its files from disk."""
         import shutil
