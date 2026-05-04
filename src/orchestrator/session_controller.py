@@ -1563,7 +1563,10 @@ Rules:
                 parts.append(f"{label}: {summary}")
 
         if not parts:
-            available_topics = self.data_service.get_available_topics(self.user_id)
+            available_topics = [
+                t for t in (self.data_service.get_available_topics(self.user_id) or [])
+                if len(t) <= 60
+            ]
             if available_topics:
                 return "I don't have a recent activity breadcrumb, but your saved topics are: " + ", ".join(available_topics[-8:]) + ". Want to pick up where we left off?"
             return "I don't have anything saved about recent activity yet — what would you like to work on?"
@@ -1616,7 +1619,10 @@ Rules:
         if relationship:
             lines.append(f"- About our sessions: {'; '.join(relationship[-2:])}")
 
-        available_topics = self.data_service.get_available_topics(self.user_id)
+        available_topics = [
+            t for t in (self.data_service.get_available_topics(self.user_id) or [])
+            if len(t) <= 60
+        ]
         if available_topics:
             lines.append(f"- Saved topics: {', '.join(available_topics[:8])}")
 

@@ -65,6 +65,14 @@ class ArtifactViewService:
         if exact_notes_request and exact_artifact:
             return self._show_exact_artifact_notes(user_id, exact_artifact)
 
+        if exact_notes_request and not exact_artifact and not matching_artifacts:
+            named = self._extract_named_document(user_input)
+            if named:
+                return ArtifactViewOutcome(
+                    message=f"Sofico: I don't have a document called *{named}* saved. Here are the topics I have instead:"
+                    + self._topic_list_suffix(user_id),
+                )
+
         if exact_question_request and exact_artifact:
             return self._show_exact_artifact_questions(user_id, exact_artifact)
 
@@ -206,8 +214,8 @@ class ArtifactViewService:
             )
 
         rendered_notes = notes.strip()
-        if len(rendered_notes) > 5000:
-            rendered_notes = rendered_notes[:5000].rstrip() + "\n\n[Notes truncated for Slack. Ask me to explain a specific part.]"
+        if len(rendered_notes) > 20000:
+            rendered_notes = rendered_notes[:20000].rstrip() + "\n\n[Notes continue — say *more notes* to see the rest.]"
 
         return ArtifactViewOutcome(
             message=(
@@ -289,6 +297,32 @@ class ArtifactViewService:
 
         lines.append("\nAsk `show notes on <topic>` or `what questions did you make for <topic>` for details.")
         return ArtifactViewOutcome(message="\n".join(lines))
+
+    def _extract_named_document(self, user_input: str) -> str:
+        """Pull the document name from 'show me notes for X' / 'notes on X' patterns."""
+        import re
+        lowered = user_input.lower().strip()
+        for phrase in ("notes for", "notes on", "show me notes for", "show me notes on",
+                       "show notes for", "show notes on", "give me notes for", "give me notes on",
+                       "summary of", "give me a summary of", "show summary of"):
+            if phrase in lowered:
+                after = user_input[lowered.index(phrase) + len(phrase):].strip()
+                if after:
+                    return after
+        return ""
+
+    def _topic_list_suffix(self, user_id: str) -> str:
+        """Return a short newline-prefixed list of saved topics for 'not found' messages."""
+        try:
+            topics = [
+                t for t in (self.data_service.get_available_topics(user_id) or [])
+                if len(t) <= 60
+            ]
+            if not topics:
+                return ""
+            return "\n\n*Your saved topics:* " + ", ".join(topics[:10])
+        except Exception:
+            return ""
 
     def _resolve_doc_id(self, user_id: str, artifact: Any) -> str:
         """Return doc_id for an artifact, with fallback for legacy artifacts that lack it in metadata."""

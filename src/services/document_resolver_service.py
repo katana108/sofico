@@ -266,11 +266,17 @@ class DocumentResolverService:
             return None
 
         lowered = user_input.lower()
+        # Fall back to focused only for bare requests with no named document.
+        # "show me notes for Ward" names a document — if it wasn't found above,
+        # returning the wrong focused artifact is worse than returning nothing.
+        bare_request = lowered.strip() in {
+            "show notes", "show me notes", "show me the notes", "notes",
+            "show questions", "show me questions", "show me the questions",
+            "show the questions", "show the notes",
+        }
         if (
-            exact_notes_request
-            or exact_question_request
+            (bare_request and (exact_notes_request or exact_question_request))
             or references_current_material
-            or lowered in {"show notes", "show notes on", "show me notes", "show questions", "show questions on"}
         ):
             return focused
         return None
