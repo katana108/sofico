@@ -27,6 +27,7 @@ class DocumentOperationExecutor:
                 user_input=ctx.turn.message,
                 current_focus=ctx.state.current_focus,
                 explicit_topic=str(target.get("topic") or "").strip(),
+                intent=str(getattr(decision, "intent", "") or ""),
             )
         elif self.capability_name == "show_document":
             result = service.show_document(

@@ -37,8 +37,13 @@ class DocumentLibraryService:
         user_input: str,
         current_focus: CurrentFocus,
         explicit_topic: str = "",
+        intent: str = "",
     ) -> Dict[str, Any]:
         """Render a document inventory, optionally scoped to one topic."""
+        if intent == "list_topic_folders":
+            return self._list_topics_view(user_id)
+        if intent == "list_authors":
+            return self._list_authors_view(user_id)
         topic = explicit_topic or self._topic_from_context(user_id, user_input, current_focus)
         manifests = (
             self.data_service.get_topic_document_manifests(user_id, topic)
@@ -447,6 +452,44 @@ class DocumentLibraryService:
 
         return self.document_resolver.focused_artifact(user_id, current_focus)
 
+    def _list_topics_view(self, user_id: str) -> Dict[str, Any]:
+        """Render just the topic folders with paper and question counts."""
+        topics = [t for t in (self.data_service.get_available_topics(user_id) or []) if len(t) <= 60]
+        if not topics:
+            return {"status": "empty", "message": "You don't have any saved topics yet."}
+        lines = [f"Your topics ({len(topics)}):"]
+        for topic in sorted(topics):
+            index_data = self.data_service.get_topic_index(user_id, topic) or {}
+            q_count = len(index_data.get("questions", []) or [])
+            docs = index_data.get("documents", []) or []
+            doc_count = len(docs)
+            paper_text = f"{doc_count} paper{'s' if doc_count != 1 else ''}"
+            q_text = f"{q_count} questions" if q_count else "no questions yet"
+            lines.append(f"- *{topic}* — {paper_text}, {q_text}")
+        lines.append('\nSay "what papers are in [topic]?" or "quiz me on [topic]".')
+        return {"status": "ok", "message": "\n".join(lines)}
+
+    def _list_authors_view(self, user_id: str) -> Dict[str, Any]:
+        """Render unique authors across all saved documents."""
+        manifests = self.data_service.list_document_manifests(user_id) or []
+        author_papers: Dict[str, List[str]] = {}
+        for manifest in manifests:
+            authors = list(((manifest.get("bibliography") or {}).get("authors") or []))
+            title = str(manifest.get("display_title") or manifest.get("title") or "untitled").strip()
+            for author in authors:
+                author_papers.setdefault(author, []).append(title)
+        if not author_papers:
+            return {"status": "empty", "message": "No authors found in your saved library."}
+        lines = [f"Authors in your library ({len(author_papers)}):"]
+        for author in sorted(author_papers):
+            papers = author_papers[author]
+            paper_list = ", ".join(f"*{p}*" for p in papers[:3])
+            if len(papers) > 3:
+                paper_list += f" +{len(papers) - 3} more"
+            lines.append(f"- {author} — {paper_list}")
+        lines.append('\nSay "show me papers by [author]" to filter.')
+        return {"status": "ok", "message": "\n".join(lines)}
+
     def _topic_from_context(self, user_id: str, user_input: str, current_focus: CurrentFocus) -> str:
         """Resolve the topic scope from explicit words, then current focus."""
         available_topics = self.data_service.get_available_topics(user_id) or []
@@ -839,7 +882,7 @@ class DocumentLibraryService:
         parts.append(f"{question_count} questions")
         parts.append("notes ready" if notes_ready else "notes missing")
         if include_topics:
-            topics = self._topic_memberships(manifest, None)
+            topics = [t for t in self._topic_memberships(manifest, None) if len(t) <= 60]
             if topics:
                 parts.append(f"topics: {', '.join(topics[:3])}")
         return " — ".join(parts) + "."

@@ -156,6 +156,8 @@ Context packet:
 
 Examples:
 - "what papers do you have?" -> capability "list_documents", intent "list_saved_documents".
+- "what topics do I have?" / "show me my topics" / "list topics" / "full list of topics" -> capability "list_documents", intent "list_topic_folders".
+- "who are the authors?" / "show me authors" / "list all authors" -> capability "list_documents", intent "list_authors".
 - "what materials do you have?" -> capability "show_artifacts", intent "list_saved_materials".
 - "what papers are in consciousness?" -> capability "list_documents", intent "list_documents_in_topic", target.topic "consciousness".
 - "show Ward paper" -> capability "show_document", intent "show_saved_document_profile", target.document_hint "Ward".
