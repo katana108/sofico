@@ -145,19 +145,32 @@ class LibraryMaintenanceService:
             kept.append(artifact)
         return kept, removed
 
+    _REASONING_WORDS = frozenset({
+        "wait", "let", "me", "re", "ok", "hmm", "actually", "carefully",
+        "note", "user", "says", "want", "add", "base", "seems", "read",
+        "not", "to", "the", "and", "or", "a", "is", "it", "this",
+    })
+
+    def _is_garbled_slug(self, topic: str) -> bool:
+        """Return True if the slug contains LLM reasoning leak words."""
+        if len(topic) > 60:
+            return True
+        words = topic.split("-")
+        return any(w in self._REASONING_WORDS for w in words)
+
     def _fix_garbled_topic_slugs(self, user_id: str) -> List[tuple]:
-        """Rename topic folders whose names are longer than 60 chars (LLM reasoning leaks)."""
+        """Rename topic folders whose names contain LLM reasoning leakage."""
         if not hasattr(self.data_service, "rename_topic_folder"):
             return []
         topics = list(self.data_service.get_available_topics(user_id) or [])
         renamed = []
         for topic in topics:
-            if len(topic) <= 60:
+            if not self._is_garbled_slug(topic):
                 continue
-            # Sanitize: keep only valid slug chars, cap at 5 words
+            # Sanitize: keep only valid slug chars, strip reasoning words, cap at 5 content words
             slug = re.sub(r"[^a-z0-9\-]", "-", topic.lower())
             slug = re.sub(r"-{2,}", "-", slug).strip("-")
-            words = [w for w in slug.split("-") if w][:5]
+            words = [w for w in slug.split("-") if w and w not in self._REASONING_WORDS][:5]
             clean = "-".join(words) if words else "unknown-topic"
             # Avoid clobbering an existing topic
             existing = set(topics)
