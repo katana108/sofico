@@ -4,10 +4,12 @@ This service is the "single clipboard" for learner context. It merges:
 
 - student_model.yaml (new learner notebook)
 - memory.yaml (session summaries, psychological profile)
-- profile.yaml (legacy style/voice preferences)
+- profile.yaml (learner preferences only — no tutor character)
+- tutor.yaml (per-user tutor name and persona; falls back to profile.character
+  for legacy users who never created a tutor.yaml)
 
 The result is intentionally compact enough to feed into routing and teaching
-prompts without forcing each caller to know how three different stores work.
+prompts without forcing each caller to know how four different stores work.
 """
 
 from __future__ import annotations
@@ -49,6 +51,13 @@ class LearnerBriefService:
         character = dict((profile.get("character", {}) or {}))
         motivations = dict((profile.get("motivations", {}) or {}))
 
+        # Tutor.yaml is the canonical source for tutor name + persona.
+        # profile.character is the legacy fallback for users without tutor.yaml.
+        tutor_config = self._load_tutor_config(user_id)
+        tutor_name = str(tutor_config.get("name", "") or "").strip() or "Sofico"
+        tutor_persona = str(tutor_config.get("persona", "") or "").strip() or None
+        persona_description = tutor_persona or character.get("persona_description")
+
         brief = {
             "learner_name": learner_name,
             "identity": identity,
@@ -71,8 +80,9 @@ class LearnerBriefService:
             "recent_sessions": self._recent_session_summaries(recent_sessions),
             "latest_weekly_summary": str(latest_weekly.get("report", "") or ""),
             "style": {
+                "tutor_name": tutor_name,
                 "archetype": str(character.get("archetype", "sophia") or "sophia"),
-                "persona_description": character.get("persona_description"),
+                "persona_description": persona_description,
                 "motivation": str(motivations.get("primary", "curiosity") or "curiosity"),
                 "communication": communication,
                 "interaction_preferences": interaction,
@@ -191,6 +201,15 @@ class LearnerBriefService:
         if self.data_service and hasattr(self.data_service, "load_profile"):
             try:
                 return self.data_service.load_profile(user_id) or {}
+            except Exception:
+                return {}
+        return {}
+
+    def _load_tutor_config(self, user_id: str) -> Dict[str, Any]:
+        """Load per-user tutor.yaml when available."""
+        if self.data_service and hasattr(self.data_service, "load_tutor_config"):
+            try:
+                return dict(self.data_service.load_tutor_config(user_id) or {})
             except Exception:
                 return {}
         return {}

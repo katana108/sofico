@@ -276,7 +276,7 @@ If the recent history contains a line like [system-note] latest_intent=..., trea
                 msg = "I had trouble processing that."
             return {"intent": "error", "score": None, "response": msg, "error": True}
 
-    def answer_aside_with_search(self, question: str, notes_context: str = "") -> str:
+    def answer_aside_with_search(self, question: str, notes_context: str = "", tutor_name: str = "Sofico") -> str:
         """Answer a curiosity question during a quiz session, using web search + notes."""
         try:
             notes_block = (
@@ -284,7 +284,7 @@ If the recent history contains a line like [system-note] latest_intent=..., trea
             ) if notes_context else ""
 
             system = (
-                "You are Sofi, an educational tutor. "
+                f"You are {tutor_name}, an educational tutor. "
                 "Answer the student's question concisely in 2-3 sentences. "
                 "Use web search when the question is about a specific tool, product, or recent info. "
                 "Draw from the study notes below if they are relevant."
@@ -383,6 +383,7 @@ If the recent history contains a line like [system-note] latest_intent=..., trea
         archetype: str = "sophia",
         persona_description: str = "",
         communication_style: Optional[Dict[str, Any]] = None,
+        tutor_name: str = "Sofico",
     ) -> str:
         """Generate a fresh, LLM-written session opening."""
         voice = persona_description if persona_description else self._archetype_short_voice(archetype)
@@ -392,7 +393,7 @@ If the recent history contains a line like [system-note] latest_intent=..., trea
                 model=self.model,
                 max_tokens=80,
                 messages=[{"role": "user", "content": (
-                    f"You are Sofi, {voice}. "
+                    f"You are {tutor_name}, {voice}. "
                     f"The learner is about to study: {topics_str}. "
                     f"Write a vivid, original one or two sentence session opening in your voice. "
                     f"{style_guidance} "
@@ -411,6 +412,7 @@ If the recent history contains a line like [system-note] latest_intent=..., trea
         archetype: str = "sophia",
         persona_description: str = "",
         communication_style: Optional[Dict[str, Any]] = None,
+        tutor_name: str = "Sofico",
     ) -> str:
         """Generate a fresh, LLM-written session closing."""
         voice = persona_description if persona_description else self._archetype_short_voice(archetype)
@@ -426,7 +428,7 @@ If the recent history contains a line like [system-note] latest_intent=..., trea
                 model=self.model,
                 max_tokens=80,
                 messages=[{"role": "user", "content": (
-                    f"You are Sofi, {voice}. "
+                    f"You are {tutor_name}, {voice}. "
                     f"A study session just ended. Topics: {topics_str}. {perf} "
                     f"Write a brief, genuine closing — one or two sentences in your voice. "
                     f"{style_guidance} "

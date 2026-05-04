@@ -259,6 +259,7 @@ class ExplanationHandler:
         preference_overrides = session.get("preference_overrides") or {}
 
         style_brief = learner_brief.get("style", {}) or {}
+        tutor_name = style_brief.get("tutor_name") or "Sofico"
         archetype = style_brief.get("archetype") or profile.get("character", {}).get("archetype", "sophia")
         persona_description = style_brief.get("persona_description")
         if persona_description is None:
@@ -334,7 +335,7 @@ class ExplanationHandler:
         )
 
         history_block = "\n".join(
-            f"{'Sofi' if m['role'] == 'assistant' else 'Learner'}: {m['content'][:300]}"
+            f"{tutor_name if m['role'] == 'assistant' else 'Learner'}: {m['content'][:300]}"
             for m in history[-8:]
         ) or "(conversation just started)"
         learner_brief_block = self._format_learner_brief(learner_brief)

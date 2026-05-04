@@ -45,10 +45,11 @@ class StudyHandler:
         self,
         user: str,
         learner_brief: Optional[Dict[str, Any]] = None,
-    ) -> tuple[str, Optional[str], Dict[str, Any]]:
+    ) -> tuple[str, Optional[str], Dict[str, Any], str]:
         """Resolve persona and communication settings, preferring the learner brief."""
         brief = learner_brief or {}
         style_brief = brief.get("style", {}) or {}
+        tutor_name = style_brief.get("tutor_name") or "Sofico"
         try:
             profile = self.response_service.profile_service.load_profile(user)
             archetype = style_brief.get("archetype") or profile.get("character", {}).get("archetype", "sophia")
@@ -66,7 +67,7 @@ class StudyHandler:
             **communication_style,
             **((style_brief.get("communication_style", {}) or {})),
         }
-        return archetype, persona_description, communication_style
+        return archetype, persona_description, communication_style, tutor_name
 
     def _format_learner_brief_text(self, learner_brief: Optional[Dict[str, Any]]) -> str:
         """Render a compact learner brief for grading prompts."""
@@ -243,7 +244,7 @@ class StudyHandler:
             topics_str = ', '.join(set(q['topic'] for q in questions))
 
             # Load learner archetype/persona for personalized messages
-            archetype, persona_description, communication_style = self._resolve_voice_settings(
+            archetype, persona_description, communication_style, tutor_name = self._resolve_voice_settings(
                 user,
                 learner_brief=learner_brief,
             )
@@ -272,6 +273,7 @@ class StudyHandler:
                 archetype,
                 persona_description=persona_description,
                 communication_style=communication_style,
+                tutor_name=tutor_name,
             )
 
             say(
@@ -310,7 +312,7 @@ class StudyHandler:
             question.setdefault("topic", topic)
             question.setdefault("category", question.get("type", "Recall"))
 
-        archetype, persona_description, communication_style = self._resolve_voice_settings(
+        archetype, persona_description, communication_style, tutor_name = self._resolve_voice_settings(
             user,
             learner_brief=learner_brief,
         )
@@ -342,6 +344,7 @@ class StudyHandler:
             archetype,
             persona_description=persona_description,
             communication_style=communication_style,
+            tutor_name=tutor_name,
         )
 
         say(
@@ -379,7 +382,7 @@ class StudyHandler:
         questions = self._weighted_random_select(prepared_questions, 15)
         questions = self._interleave_questions(questions)
 
-        archetype, persona_description, communication_style = self._resolve_voice_settings(
+        archetype, persona_description, communication_style, tutor_name = self._resolve_voice_settings(
             user,
             learner_brief=learner_brief,
         )
@@ -412,6 +415,7 @@ class StudyHandler:
             archetype,
             persona_description=persona_description,
             communication_style=communication_style,
+            tutor_name=tutor_name,
         )
         preview_titles = ", ".join(document_titles[:3])
         if len(document_titles) > 3:
@@ -572,7 +576,8 @@ class StudyHandler:
         elif intent == "aside":
             # User asked a curiosity question.
             # Try web search + notes for a richer answer; fall back to LLM response.
-            enriched = self.response_service.answer_aside_with_search(message, notes_context)
+            aside_tutor_name = (session.get("learner_brief", {}).get("style", {}) or {}).get("tutor_name") or "Sofico"
+            enriched = self.response_service.answer_aside_with_search(message, notes_context, tutor_name=aside_tutor_name)
             say(enriched if enriched else result['response'])
             self.repeat_current_question(user, say)
 
@@ -679,6 +684,7 @@ class StudyHandler:
                 }
             close_persona = None
             learner_brief = session.get("learner_brief", {}) or {}
+            close_tutor_name = (learner_brief.get("style", {}) or {}).get("tutor_name") or "Sofico"
             if learner_brief:
                 close_persona = ((learner_brief.get("style", {}) or {}).get("persona_description"))
             if close_persona is None:
@@ -693,6 +699,7 @@ class StudyHandler:
                 close_archetype,
                 persona_description=close_persona,
                 communication_style=communication_style,
+                tutor_name=close_tutor_name,
             )
 
             # Performance indicator
@@ -779,6 +786,8 @@ class StudyHandler:
             learner_brief = session.get("learner_brief", {}) or {}
             style_brief = learner_brief.get("style", {}) or {}
             profile = self.response_service.profile_service.load_profile(user)
+            tutor_name = style_brief.get("tutor_name") or "Sofico"
+            persona_description = style_brief.get("persona_description")
             archetype = style_brief.get("archetype") or profile.get("character", {}).get("archetype", "sophia")
             motivation = style_brief.get("motivation") or profile.get("motivations", {}).get("primary", "curiosity")
             name = learner_brief.get("learner_name") or profile.get("metadata", {}).get("learner_name", "Learner")
@@ -802,8 +811,9 @@ class StudyHandler:
             ])
             topics = ", ".join(set(qa["topic"] for qa in qa_context))
 
+            voice_block = persona_description or archetype_voices.get(archetype, archetype_voices["sophia"])
             prompt = (
-                f"You are Sofi, {archetype_voices.get(archetype, archetype_voices['sophia'])}. "
+                f"You are {tutor_name}. {voice_block}\n"
                 f"You just finished a study session with {name}.\n\n"
                 f"These are the concepts {name} found difficult:\n\n{qa_text}\n\n"
                 f"Write a short study guide (200-300 words) that:\n"
