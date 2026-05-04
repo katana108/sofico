@@ -259,7 +259,7 @@ class ExplanationHandler:
         preference_overrides = session.get("preference_overrides") or {}
 
         style_brief = learner_brief.get("style", {}) or {}
-        tutor_name = style_brief.get("tutor_name") or "Sofi"
+        tutor_name = style_brief.get("tutor_name") or "Sofico"
         archetype = style_brief.get("archetype") or profile.get("character", {}).get("archetype", "sophia")
         persona_description = style_brief.get("persona_description")
         if persona_description is None:

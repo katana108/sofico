@@ -173,7 +173,7 @@ class ProfileService:
 
         profile = self.load_profile(user_id)
         tutor_config = self._load_tutor_config(user_id)
-        tutor_name = str(tutor_config.get("name", "") or "Sofi")
+        tutor_name = str(tutor_config.get("name", "") or "Sofico")
         persona_description = str(tutor_config.get("persona", "") or "").strip() or None
 
         # Fall back to legacy profile character block when no tutor.yaml exists

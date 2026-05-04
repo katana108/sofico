@@ -54,7 +54,7 @@ class LearnerBriefService:
         # Tutor.yaml is the canonical source for tutor name + persona.
         # profile.character is the legacy fallback for users without tutor.yaml.
         tutor_config = self._load_tutor_config(user_id)
-        tutor_name = str(tutor_config.get("name", "") or "").strip() or "Sofi"
+        tutor_name = str(tutor_config.get("name", "") or "").strip() or "Sofico"
         tutor_persona = str(tutor_config.get("persona", "") or "").strip() or None
         persona_description = tutor_persona or character.get("persona_description")
 

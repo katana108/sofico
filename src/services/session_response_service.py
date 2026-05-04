@@ -276,7 +276,7 @@ If the recent history contains a line like [system-note] latest_intent=..., trea
                 msg = "I had trouble processing that."
             return {"intent": "error", "score": None, "response": msg, "error": True}
 
-    def answer_aside_with_search(self, question: str, notes_context: str = "", tutor_name: str = "Sofi") -> str:
+    def answer_aside_with_search(self, question: str, notes_context: str = "", tutor_name: str = "Sofico") -> str:
         """Answer a curiosity question during a quiz session, using web search + notes."""
         try:
             notes_block = (
@@ -383,7 +383,7 @@ If the recent history contains a line like [system-note] latest_intent=..., trea
         archetype: str = "sophia",
         persona_description: str = "",
         communication_style: Optional[Dict[str, Any]] = None,
-        tutor_name: str = "Sofi",
+        tutor_name: str = "Sofico",
     ) -> str:
         """Generate a fresh, LLM-written session opening."""
         voice = persona_description if persona_description else self._archetype_short_voice(archetype)
@@ -412,7 +412,7 @@ If the recent history contains a line like [system-note] latest_intent=..., trea
         archetype: str = "sophia",
         persona_description: str = "",
         communication_style: Optional[Dict[str, Any]] = None,
-        tutor_name: str = "Sofi",
+        tutor_name: str = "Sofico",
     ) -> str:
         """Generate a fresh, LLM-written session closing."""
         voice = persona_description if persona_description else self._archetype_short_voice(archetype)
