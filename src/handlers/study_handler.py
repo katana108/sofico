@@ -49,7 +49,7 @@ class StudyHandler:
         """Resolve persona and communication settings, preferring the learner brief."""
         brief = learner_brief or {}
         style_brief = brief.get("style", {}) or {}
-        tutor_name = style_brief.get("tutor_name") or "Sofico"
+        tutor_name = style_brief.get("tutor_name") or "Sofi"
         try:
             profile = self.response_service.profile_service.load_profile(user)
             archetype = style_brief.get("archetype") or profile.get("character", {}).get("archetype", "sophia")
@@ -576,7 +576,7 @@ class StudyHandler:
         elif intent == "aside":
             # User asked a curiosity question.
             # Try web search + notes for a richer answer; fall back to LLM response.
-            aside_tutor_name = (session.get("learner_brief", {}).get("style", {}) or {}).get("tutor_name") or "Sofico"
+            aside_tutor_name = (session.get("learner_brief", {}).get("style", {}) or {}).get("tutor_name") or "Sofi"
             enriched = self.response_service.answer_aside_with_search(message, notes_context, tutor_name=aside_tutor_name)
             say(enriched if enriched else result['response'])
             self.repeat_current_question(user, say)
@@ -684,7 +684,7 @@ class StudyHandler:
                 }
             close_persona = None
             learner_brief = session.get("learner_brief", {}) or {}
-            close_tutor_name = (learner_brief.get("style", {}) or {}).get("tutor_name") or "Sofico"
+            close_tutor_name = (learner_brief.get("style", {}) or {}).get("tutor_name") or "Sofi"
             if learner_brief:
                 close_persona = ((learner_brief.get("style", {}) or {}).get("persona_description"))
             if close_persona is None:
@@ -786,7 +786,7 @@ class StudyHandler:
             learner_brief = session.get("learner_brief", {}) or {}
             style_brief = learner_brief.get("style", {}) or {}
             profile = self.response_service.profile_service.load_profile(user)
-            tutor_name = style_brief.get("tutor_name") or "Sofico"
+            tutor_name = style_brief.get("tutor_name") or "Sofi"
             persona_description = style_brief.get("persona_description")
             archetype = style_brief.get("archetype") or profile.get("character", {}).get("archetype", "sophia")
             motivation = style_brief.get("motivation") or profile.get("motivations", {}).get("primary", "curiosity")

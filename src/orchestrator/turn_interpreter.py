@@ -118,7 +118,7 @@ class TurnInterpreter:
     def _build_prompt(self, packet: SoficoContextPacket, fallback_capability: str) -> str:
         """Build a compact intent-classification prompt."""
         context = self._compact_packet(packet)
-        tutor_name = str((packet.tutor or {}).get("name", "") or "Sofico")
+        tutor_name = str((packet.tutor or {}).get("name", "") or "Sofi")
         return f"""
 You are {tutor_name}'s turn interpreter.
 
@@ -250,7 +250,7 @@ When capability is "batch_confirm", batch_operations must contain each individua
 
         return {
             "turn": packet.turn,
-            "tutor": {"name": str((packet.tutor or {}).get("name", "") or "Sofico")},
+            "tutor": {"name": str((packet.tutor or {}).get("name", "") or "Sofi")},
             "focus": focus,
             "active_workflows": asdict(packet.active_workflows),
             "learner": {
