@@ -1,0 +1,32 @@
+identity:
+  user_id: U08CZDXTD50
+  learner_folder: anna
+  learner_name: Anna
+  preferred_form_of_address: Anna
+  topic_proficiency:
+    general: intermediate
+goals_and_constraints:
+  preferred_subjects:
+  - beginner to intermediate, some prior familiarity with the subject
+  study_goals:
+  - Continue learning with Sofico
+  current_priorities:
+  - Continue learning with Sofico
+stated_preferences_about_self:
+  learning_preferences: &id001
+  - 'Explanation style: examples-first'
+  - 'Explanation depth: moderate'
+  - 'Feedback style: direct'
+  - 'Correction directness: high'
+  - 'Preferred metaphors: scientific, technology'
+  direct_statements: *id001
+inferred_profile: []
+progress_patterns: []
+relationship_memory: []
+metadata:
+  schema_version: 1
+  created_at: '2026-04-22T00:23:31+00:00'
+  last_updated: '2026-04-22T00:23:31+00:00'
+  imported_from: profile.yaml
+  imported_at: '2026-04-22T00:23:31+00:00'
+  legacy_profile_path: /Users/amikeda/Smithy/sofi/learners/anna/profile.yaml

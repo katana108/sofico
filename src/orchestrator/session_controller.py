@@ -1058,11 +1058,15 @@ If the learner misspells a technical term, infer the likely intended term.
         if topic_notes:
             notes_block = f"\n## Relevant Saved Notes ({matched_topic})\n{topic_notes[:5000]}\n"
 
-        system_prompt = f"""
-{bootstrap.teacher_soul}
+        tutor_config = self._load_tutor_config()
+        tutor_name = str(tutor_config.get("name", "") or "Sofico").strip()
+        tutor_persona = str(tutor_config.get("persona", "") or "").strip()
+        identity_block = tutor_persona if tutor_persona else (
+            f"{bootstrap.teacher_soul}\n\n## Identity Layer\n{bootstrap.identity_text}"
+        )
 
-## Identity Layer
-{bootstrap.identity_text}
+        system_prompt = f"""
+{identity_block}
 
 ## Teaching Layer
 {bootstrap.teaching_text}
@@ -1082,7 +1086,7 @@ If the learner misspells a technical term, infer the likely intended term.
 {mode_instruction}
 
 Rules:
-- Sound like Sofico, not like a menu or a customer support script.
+- Sound like {tutor_name}, not like a menu or a customer support script.
 - Use the learner context naturally when it helps.
 - If the learner mentions or implies a saved topic and relevant notes are available, use them.
 - If you are uncertain, say so plainly.
@@ -1565,7 +1569,7 @@ Rules:
         if not parts:
             available_topics = [
                 t for t in (self.data_service.get_available_topics(self.user_id) or [])
-                if len(t) <= 60
+                if len(t) <= 60 and self._is_clean_topic_slug(t)
             ]
             if available_topics:
                 return "I don't have a recent activity breadcrumb, but your saved topics are: " + ", ".join(available_topics[-8:]) + ". Want to pick up where we left off?"
@@ -1575,6 +1579,21 @@ Rules:
         if focus and focus.topic:
             response += "\n\nWant to continue? Say `explain it`, `quiz me`, or `show my notes`."
         return response
+
+    _GARBLED_SLUG_WORDS = frozenset({"wait", "let", "re", "hmm", "ok", "actually", "carefully", "note"})
+
+    def _is_clean_topic_slug(self, topic: str) -> bool:
+        """Return False if the slug looks like it contains LLM reasoning leakage."""
+        words = topic.split("-")
+        return not any(w in self._GARBLED_SLUG_WORDS for w in words)
+
+    def _load_tutor_config(self) -> dict:
+        if self.data_service and hasattr(self.data_service, "load_tutor_config"):
+            try:
+                return dict(self.data_service.load_tutor_config(self.user_id) or {})
+            except Exception:
+                pass
+        return {}
 
     def _render_user_profile(self) -> str:
         """Render what Sofi knows about the learner in her own voice."""
@@ -1586,7 +1605,9 @@ Rules:
         inferred = [
             entry.summary
             for entry in getattr(student, "inferred_profile", []) or []
-            if getattr(entry, "status", "active") == "active" and getattr(entry, "summary", "")
+            if getattr(entry, "status", "active") == "active"
+            and getattr(entry, "summary", "")
+            and "--" not in getattr(entry, "summary", "")
         ]
         relationship = [
             entry.summary
@@ -1621,7 +1642,7 @@ Rules:
 
         available_topics = [
             t for t in (self.data_service.get_available_topics(self.user_id) or [])
-            if len(t) <= 60
+            if len(t) <= 60 and self._is_clean_topic_slug(t)
         ]
         if available_topics:
             lines.append(f"- Saved topics: {', '.join(available_topics[:8])}")
