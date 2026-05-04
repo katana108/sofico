@@ -1,5 +1,13 @@
-character:
-  archetype: sophia
+communication:
+  explanation_depth: moderate
+  metaphor_preferences:
+    avoid: []
+    preferred:
+    - scientific
+    - technology
+explanation_preferences:
+  chunk_size: medium
+  style: examples-first
 feedback_preferences:
   criticism_directness: high
   detail_level: medium
@@ -8,12 +16,12 @@ feedback_preferences:
   use_emojis: false
 interests:
   background_knowledge:
-  - i like everything about ai, psychology, meditation and consciousness
+  - beginner to intermediate, some prior familiarity with the subject
 learning_level:
   general: intermediate
 metadata:
-  created: '2026-03-03'
-  last_updated: '2026-03-18'
+  created: '2026-04-05'
+  last_updated: '2026-05-03'
   learner_name: Anna
 motivations:
   primary: curiosity

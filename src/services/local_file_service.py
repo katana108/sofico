@@ -371,6 +371,16 @@ average_score: {avg_score:.2f}
             logger.warning(f"Could not load profile for {user_id}: {e}")
         return {}
 
+    def load_tutor_config(self, user_id: str) -> dict:
+        """Load per-user tutor personality from tutor.yaml, or empty dict if absent."""
+        try:
+            path = self.base_path / self._user_folder(user_id) / "tutor.yaml"
+            if path.exists():
+                return yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+        except Exception as e:
+            logger.warning(f"Could not load tutor config for {user_id}: {e}")
+        return {}
+
     def save_profile(self, user_id: str, profile: dict):
         """Save learner profile to profile.yaml"""
         learner_path = self.base_path / self._user_folder(user_id)

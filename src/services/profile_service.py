@@ -172,18 +172,24 @@ class ProfileService:
         from config.personality import get_system_prompt, get_archetype_voice, get_archetype_feedback_style
 
         profile = self.load_profile(user_id)
+        tutor_config = self._load_tutor_config(user_id)
+        tutor_name = str(tutor_config.get("name", "") or "Sofico")
+        persona_description = str(tutor_config.get("persona", "") or "").strip() or None
+
+        # Fall back to legacy profile character block when no tutor.yaml exists
         character = profile.get("character", {})
         archetype = character.get("archetype", "sophia")
-        persona_description = character.get("persona_description")
+        if not persona_description:
+            persona_description = character.get("persona_description") or None
 
         # Custom persona takes priority over preset archetype
         if persona_description:
-            base_prompt = f"You are Sofi, an educational tutor.\n\n{persona_description}"
+            base_prompt = f"You are {tutor_name}, an educational tutor.\n\n{persona_description}"
             archetype_feedback = get_archetype_feedback_style(archetype)
         else:
             archetype_voice = get_archetype_voice(archetype)
             archetype_feedback = get_archetype_feedback_style(archetype)
-            base_prompt = f"You are Sofi, an educational tutor.\n\n{archetype_voice}"
+            base_prompt = f"You are {tutor_name}, an educational tutor.\n\n{archetype_voice}"
 
         # Get profile-specific settings
         feedback = self.get_feedback_style(user_id)
@@ -252,7 +258,7 @@ class ProfileService:
         personalization = f"""
 ## Learner Profile Adaptations
 
-**Character: {('Custom persona' if persona_description else archetype.upper())}**
+**Tutor: {tutor_name}{(' (custom persona)' if persona_description else ' — ' + archetype.upper())}**
 - When correct: {archetype_feedback['on_correct']}
 - When wrong: {archetype_feedback['on_wrong']}
 
@@ -322,6 +328,14 @@ class ProfileService:
             personalization += f"\n\n{memory_context}"
 
         return base_prompt + "\n" + personalization
+
+    def _load_tutor_config(self, user_id: str) -> Dict[str, Any]:
+        if not self.data_service or not hasattr(self.data_service, "load_tutor_config"):
+            return {}
+        try:
+            return dict(self.data_service.load_tutor_config(user_id) or {})
+        except Exception:
+            return {}
 
     def _deep_merge_dicts(self, base: Dict[str, Any], updates: Dict[str, Any]) -> Dict[str, Any]:
         """Merge nested profile data without dropping default branches."""

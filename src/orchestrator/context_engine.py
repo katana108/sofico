@@ -80,6 +80,7 @@ class SoficoContextPacket:
     recent_messages: List[Dict[str, Any]]
     topics: List[TopicContext]
     capabilities: Dict[str, str]
+    tutor: Dict[str, Any] = field(default_factory=dict)
     notes: Dict[str, Any] = field(default_factory=dict)
 
 
@@ -141,6 +142,7 @@ class SoficoContextEngine:
             except Exception:
                 learner_brief = {}
 
+        tutor = self._load_tutor_config(turn.user_id)
         return SoficoContextPacket(
             turn={
                 "user_id": turn.user_id,
@@ -166,6 +168,7 @@ class SoficoContextEngine:
             recent_messages=recent_messages,
             topics=topics,
             capabilities=self.capability_registry.summarize(),
+            tutor=tutor,
             notes={
                 "topic_count": len(topics),
                 "document_count": sum(len(topic.documents) for topic in topics),
@@ -372,6 +375,14 @@ class SoficoContextEngine:
     def _question_count_for_document(self, filename: str, questions: List[Dict[str, Any]]) -> int:
         prefix = f"{filename}#"
         return sum(1 for question in questions if str(question.get("id", "")).startswith(prefix))
+
+    def _load_tutor_config(self, user_id: str) -> Dict[str, Any]:
+        if not self.data_service or not hasattr(self.data_service, "load_tutor_config"):
+            return {}
+        try:
+            return dict(self.data_service.load_tutor_config(user_id) or {})
+        except Exception:
+            return {}
 
     def _student_summary(self, student: StudentModel) -> Dict[str, Any]:
         return {
