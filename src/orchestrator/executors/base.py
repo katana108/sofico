@@ -34,6 +34,7 @@ class ControllerHooks:
     recall_recent_context: Callable[[], str]
     try_answer_from_matching_document: Callable[[str, str, Dict[str, Any], OrchestratorBootstrapContext], List[str]]
     refresh_focus_from_message: Callable[[str], None]
+    save_student_model: Callable[[Any], None]
 
 
 @dataclass

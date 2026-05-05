@@ -383,6 +383,9 @@ class SessionController:
                 )
             ),
             refresh_focus_from_message=self._refresh_focus_from_message,
+            save_student_model=lambda model: self.orchestrator.bootstrap_loader.save_student_model(
+                self.user_id, model
+            ),
         )
 
     def _render_executor_messages(self, messages: List[str]) -> List[str]:
@@ -1597,7 +1600,7 @@ Rules:
         return {}
 
     def _render_user_profile(self) -> str:
-        """Render what Sofi knows about the learner in her own voice."""
+        """Generate a natural Sofico-voiced reply about what she knows about the learner."""
         bootstrap = self.orchestrator.bootstrap_loader.load_context(self.user_id)
         student = bootstrap.student_model
         identity = getattr(student, "identity", {}) or {}
@@ -1610,49 +1613,61 @@ Rules:
             and getattr(entry, "summary", "")
             and "--" not in getattr(entry, "summary", "")
         ]
-        relationship = [
-            entry.summary
-            for entry in getattr(student, "relationship_memory", []) or []
-            if getattr(entry, "status", "active") == "active" and getattr(entry, "summary", "")
-        ]
-
-        name = (
-            identity.get("preferred_form_of_address")
-            or identity.get("learner_name")
-            or "you"
-        )
-        lines = [f"Here's what I have saved about *{name}*:", ""]
-
-        goal_list = goals.get("study_goals") or []
-        if goal_list:
-            lines.append(f"- Study goals: {', '.join(goal_list)}")
-
-        subjects = goals.get("preferred_subjects") or []
-        if subjects:
-            lines.append(f"- Preferred subjects: {', '.join(subjects)}")
-
-        prefs = preferences.get("learning_preferences") or []
-        if prefs:
-            lines.append(f"- Learning preferences: {', '.join(prefs)}")
-
-        if inferred:
-            lines.append(f"- What I've noticed: {'; '.join(inferred[-3:])}")
-
-        if relationship:
-            lines.append(f"- About our sessions: {'; '.join(relationship[-2:])}")
-
         available_topics = [
             t for t in (self.data_service.get_available_topics(self.user_id) or [])
             if len(t) <= 60 and self._is_clean_topic_slug(t)
         ]
+
+        name = identity.get("preferred_form_of_address") or identity.get("learner_name") or "you"
+        goal_list = goals.get("study_goals") or []
+        subjects = goals.get("preferred_subjects") or []
+        prefs = preferences.get("learning_preferences") or []
+
+        profile_data = []
+        if goal_list:
+            profile_data.append(f"Study goals: {', '.join(goal_list)}")
+        if subjects:
+            profile_data.append(f"Preferred subjects: {', '.join(subjects)}")
+        if prefs:
+            profile_data.append(f"Learning preferences: {', '.join(prefs)}")
+        if inferred:
+            profile_data.append(f"Observed patterns: {'; '.join(inferred[-3:])}")
         if available_topics:
-            lines.append(f"- Saved topics: {', '.join(available_topics[:8])}")
+            profile_data.append(f"Saved topics: {', '.join(available_topics[:8])}")
 
-        if len(lines) <= 2:
-            return "I don't have much saved about you yet — tell me about yourself and I'll remember it."
+        if not profile_data:
+            return "I don't have much on you yet. Tell me what you're working on and I'll start building a picture."
 
-        lines += ["", "Want to tell me something else, or shall we get back to studying?"]
-        return "\n".join(lines)
+        tutor_config = self._load_tutor_config()
+        tutor_name = str(tutor_config.get("name", "") or "Sofico").strip()
+        tutor_persona = str(tutor_config.get("persona", "") or "").strip()
+        identity_block = tutor_persona or f"{bootstrap.teacher_soul}\n\n## Identity Layer\n{bootstrap.identity_text}"
+
+        profile_text = "\n".join(f"- {line}" for line in profile_data)
+        system = (
+            f"{identity_block}\n\n"
+            f"Rules:\n"
+            f"- Sound like {tutor_name}.\n"
+            f"- Answer naturally and concisely — do NOT recite a bullet list verbatim. Synthesize.\n"
+            f"- You may mention a few items from the profile, but speak like a person, not a database.\n"
+            f"- No stage directions, no JSON, no meta-commentary.\n"
+            f"- End with something that invites action — what to work on, or whether to update the profile."
+        )
+        user_msg = (
+            f"The learner asked what you know about them. Here is their saved profile:\n"
+            f"{profile_text}\n\n"
+            f"Their name is {name}. Respond to their question in your own voice."
+        )
+        try:
+            resp = self.session_response_service.client.messages.create(
+                model=self.session_response_service.model,
+                max_tokens=300,
+                system=system,
+                messages=[{"role": "user", "content": user_msg}],
+            )
+            return "".join(b.text for b in resp.content if hasattr(b, "text")).strip()
+        except Exception:
+            return f"Here's what I have on {name}: " + "; ".join(profile_data[:4]) + "."
 
     def _should_continue_from_focus(self, user_input: str) -> bool:
         """Treat natural follow-up questions as explanation on the focused topic."""

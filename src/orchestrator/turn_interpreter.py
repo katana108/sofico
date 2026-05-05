@@ -34,6 +34,7 @@ VALID_CAPABILITIES = {
     "review",
     "show_progress",
     "research",
+    "update_user_model",
 }
 
 
@@ -142,6 +143,7 @@ Important rules:
 - Prefer "synthesize_topic" when the learner wants connections, comparisons, or recurring themes across several saved papers in one topic.
 - Prefer "repair_library" when the learner explicitly asks to reindex, repair, dedupe, or clean the saved document library.
 - Prefer "recall_context" when the learner asks what you know about them, their profile, their learning history, or their persona.
+- Prefer "update_user_model" when the learner is stating, correcting, or updating something about themselves — their goals, preferences, priorities, or interests. This includes affirmative declarations like "my goal is X", "I want to focus on Y", "I prefer Z", or corrections like "no, actually I want to learn X".
 - Use "batch_confirm" when the message contains TWO OR MORE distinct document/folder operations (moves, renames, deletes). Set capability="batch_confirm" and populate batch_operations with each individual operation. Each batch item must have a "capability" key plus the same target fields as a single-op request. batch_operations may ONLY contain "move_document", "rename_document", or "delete_topic" — never "converse", "recall_context", or any other capability.
 - For ordinal references like "the second paper" or "that first one", infer the document from its position in the topic's document list in the context packet.
 - Set confidence to reflect how certain you are: 0.95+ when the intent is unambiguous, 0.7-0.9 when likely but not explicit, below 0.5 when genuinely unclear (in which case prefer "converse").
@@ -188,6 +190,11 @@ Examples:
 - "notes please" or "show me the notes" when a paper is in focus -> capability "explain", intent "show_saved_notes".
 - "tell me more about that" -> capability "converse", intent "continue_discussion".
 - "find me papers on consciousness" -> capability "research", intent "find_external_sources".
+- "my study goals are to understand consciousness" -> capability "update_user_model", intent "update_study_goals".
+- "I prefer to learn with diagrams" -> capability "update_user_model", intent "update_learning_preferences".
+- "I want to focus on neuroscience right now" -> capability "update_user_model", intent "update_current_priorities".
+- "my goal is actually different — I want to understand the hard problem" -> capability "update_user_model", intent "update_study_goals".
+- "can I change my study goals?" -> capability "update_user_model", intent "update_study_goals".
 
 Return exactly this JSON shape:
 {{
