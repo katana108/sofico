@@ -343,6 +343,17 @@ average_score: {avg_score:.2f}
             logger.warning(f"Could not load profile for {user_id}: {e}")
             return {}
 
+    def load_tutor_config(self, user_id: str) -> dict:
+        """Load per-user tutor overrides from GitLab."""
+        try:
+            project = self.gl.projects.get(self.base_project)
+            learner_path = f"{self.learners_path}/{self._user_folder(user_id)}"
+            content = self._read_file(project, f"{learner_path}/tutor.yaml")
+            return yaml.safe_load(content) or {}
+        except Exception as e:
+            logger.warning(f"Could not load tutor config for {user_id}: {e}")
+            return {}
+
     def save_profile(self, user_id: str, profile: dict):
         """Save learner profile to GitLab"""
         try:
@@ -353,6 +364,18 @@ average_score: {avg_score:.2f}
             logger.info(f"Saved profile for {user_id}")
         except Exception as e:
             logger.error(f"Could not save profile for {user_id}: {e}")
+            raise
+
+    def save_tutor_config(self, user_id: str, config: dict):
+        """Save per-user tutor overrides to GitLab."""
+        try:
+            project = self.gl.projects.get(self.base_project)
+            learner_path = f"{self.learners_path}/{self._user_folder(user_id)}"
+            content = yaml.dump(config, default_flow_style=False, allow_unicode=True)
+            self._write_file(project, f"{learner_path}/tutor.yaml", content)
+            logger.info(f"Saved tutor config for {user_id}")
+        except Exception as e:
+            logger.error(f"Could not save tutor config for {user_id}: {e}")
             raise
 
     def save_study_document(self, user_id: str, topic: str, doc_name: str, content: str):

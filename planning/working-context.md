@@ -692,6 +692,420 @@ Remaining risks / next checks:
 - `research` still has no executor; currently it will surface as registered-but-not-executable if selected
 - `create_study_artifacts` is currently aliased to the ingest executor and should later become its own explicit artifact-regeneration executor
 
+## 2026-04-24 Graph-Ready Document Metadata Schema
+
+- Created `planning/document-manifest-graph-ready-schema.md` as the canonical document/topic metadata spec for the next storage redesign.
+- Decision: documents become the canonical learning objects; topics remain first-class metadata and query scopes.
+- Decision: the future system should support all three scopes:
+  - document scope
+  - topic scope
+  - future knowledge-graph scope
+- Decision: the interpreter may fill optional semantic metadata when it has evidence, but required operational identity fields remain code-owned and validated.
+- New schema direction includes:
+  - per-document `manifest.yaml`
+  - per-document `source.md`, `notes.md`, and `questions.yaml`
+  - topic indexes that store document ids
+  - graph-useful metadata such as authors, year, venue, doc type, topics, subtopics, schools of thought, theories, key concepts, and short summaries
+  - per-field provenance/confidence for interpreter-filled optional metadata
+- Important product requirement captured explicitly: users must be able to query both document scope and topic scope, including:
+  - `quiz me on my consciousness papers`
+  - `find connections between all papers in consciousness`
+- Recommendation for the next implementation slice:
+  1. per-document manifest
+  2. document-first storage layout
+  3. topic indexes by document id
+  4. interpreter fill policy + executor validation
+
+## 2026-04-24 Document-First Storage Slice Implemented
+
+- Implemented canonical per-document bundles under `learners/<user>/documents/<doc_id>/` with:
+  - `manifest.yaml`
+  - `source.md`
+  - `notes.md`
+  - `questions.yaml`
+- Upgraded the parser to return optional graph-ready metadata when available, including:
+  - authors
+  - year
+  - doc type
+  - subtopics
+  - disciplines
+  - schools of thought
+  - theories
+  - key concepts
+  - keywords
+  - short summary
+- Upload save flow now does both:
+  - legacy topic document + topic question index for compatibility
+  - canonical document bundle for the new storage model
+- Topic `_index.yaml` now carries a `documents` list alongside legacy `questions`.
+- Context assembly now exposes document metadata to the interpreter/runtime, including:
+  - `doc_id`
+  - `doc_type`
+  - authors
+  - year
+  - short summary
+- Important design correction:
+  - `doc_id` is now content-fingerprint-based, not `topic/doc_name`-based
+  - reason: the same paper must remain one canonical document even when saved into multiple topics
+- Duplicate upload behavior now:
+  - still avoids duplicate notes/questions
+  - still saves or merges the canonical document bundle
+  - still updates topic document indexes
+  - avoids duplicate artifact rows for the same `topic/doc` source path
+
+Smoke tests:
+
+- `py_compile` passed for the changed storage/parser/runtime files
+- smoke 1: exact re-upload to same topic/doc
+  - result: one canonical document bundle, one topic document entry, no duplicated questions/artifacts
+- smoke 2: same source content saved into two different topics
+  - result: one canonical document bundle with two topic memberships, and one document entry in each topic index
+
+Remaining gaps:
+
+- question IDs are still legacy topic-based for compatibility and should later migrate to document-based identity
+- existing pre-manifest documents need either re-upload or a backfill migration to gain canonical manifests
+- artifact operations still need explicit move/rename/reindex tools
+
+Recommended next move:
+
+- build document-first capabilities on top of this storage layer:
+  - list documents
+  - show document
+  - move document
+  - rename document
+  - regenerate notes/questions
+  - quiz/explain at document scope and topic scope
+
+## 2026-04-24 Document Retrieval And Follow-Up Fix
+
+- Fixed a retrieval bug in `SessionController` where Sofico could identify a saved paper but still answer with inventory/catalog output instead of opening that paper's notes or questions.
+- Added exact document retrieval behavior for requests like:
+  - `show notes`
+  - `give me notes`
+  - `summary`
+  - `what questions did you make`
+  when a single saved document is matched or the learner refers to the currently focused paper.
+- `show_matching_artifacts(...)` now sets artifact focus when there is one clear matched document, so follow-up turns like `this` and `that paper` resolve correctly.
+- Added exact question loading by document from the topic question index.
+- Fixed a second focus bug:
+  - duplicate uploads returned `status=duplicate`
+  - `_update_focus_from_ingest(...)` only handled `status=saved`
+  - result: after re-uploading an existing paper, follow-up `it/this` references could point at stale context
+- `_update_focus_from_ingest(...)` now handles both `saved` and `duplicate`.
+- `_apply_topic_focus(...)` now prefers the exact ingested document name when choosing a notes artifact inside a topic with multiple papers.
+
+Smoke tests:
+
+- `what about abstraction fallacy` -> returns matching material and sets exact artifact focus
+- `show notes on this` -> returns exact notes for the focused paper
+- `what questions did you make for this paper` -> returns exact document questions
+- duplicate ingest in a topic with multiple papers -> focus now lands on the duplicated paper, not an arbitrary notes artifact from that topic
+
+Recommended next move:
+
+- test this in Slack with:
+  - duplicate upload of an existing paper
+  - `show notes on this`
+  - `what questions did you make for this paper`
+  - `give me notes on <paper title>`
+
+## 2026-04-24 Document-Scoped Review Fix
+
+- Identified the higher-level bug:
+  - notes/explanation flow had become document-scoped
+  - quiz/review flow was still legacy topic-scoped
+  - result: the system switched granularity mid-conversation and lost the meaning of `this paper`
+- Implemented document-scoped review without replacing the whole quiz engine:
+  - `StudyHandler` now supports `start_document_session(...)`
+  - document-scoped sessions carry explicit session metadata:
+    - `scope_type=document`
+    - `scope_label`
+    - `scope_topic`
+    - `scope_doc_name`
+- During document review:
+  - the session header and repeated question prompt use the document title, not just the topic folder
+  - grading/support context uses exact document notes when available, falling back to topic notes only if needed
+- `SessionController._start_review_session(...)` now prefers a focused/matched document when the learner is clearly asking for questions about one paper.
+- `SessionController._should_escape_active_review(...)` now treats narrowing turns like:
+  - `only this paper`
+  - `only about this paper`
+  - `questions for this paper`
+  as scope-switch requests rather than answer attempts.
+- `SessionController._is_review_restart_request(...)` now recognizes natural quiz continuations like `now ask questions`.
+
+Smoke tests:
+
+- after `show me notes for ward`, `now ask questions` starts a document-scoped review session on Ward only
+- while in a broader review flow, `no only about this paper` escapes and restarts into a document-scoped Ward-only session
+
+Architectural note:
+
+- the interpreter was not the main problem here
+- it could identify intent, but the downstream quiz executor only knew how to operate at topic scope
+- lesson: good routing cannot compensate for a mismatched execution model
+
+## 2026-04-24 Document-Scoped Explanation Fix
+
+- Identified the parallel explanation bug:
+  - exact document answers were treated as one-off replies
+  - follow-ups like `yes` or `go on` then fell back into generic conversation because there was no active document explanation session
+- Added document-scoped explanation sessions in `ExplanationHandler`:
+  - `scope_type=document`
+  - `scope_label`
+  - `doc_name`
+- `SessionController` now:
+  - resolves document-scoped explanation targets from message/focus/interpreter hints
+  - starts document explanation sessions when one exact paper is requested
+  - seeds an active document explanation session after one-off exact-document answers
+  - allows explanation escape when the learner switches to a different paper inside the same topic folder
+- End result:
+  - `explain Lerchner`
+  - exact answer from Lerchner
+  - `yes`
+  now stays inside the Lerchner document session rather than dropping to generic converse mode.
+
+Smoke tests:
+
+- exact document answer for Lerchner seeded a live document explanation session
+- follow-up `yes` continued the same document explanation session
+- explicit `explain abstraction fallacy` started a document-scoped explanation session instead of a topic-scoped one
+
+Architectural note:
+
+- the interpreter was not the root problem here either
+- it can classify turns, but it cannot preserve paper-level continuity if the explanation executor has no paper-level session model
+- lesson: routing quality is downstream-limited by executor state design
+
+## 2026-04-27 Research + Study Artifact Slice
+
+- Implemented a real shared document resolver:
+  - new `DocumentResolverService`
+  - centralizes:
+    - artifact title/doc-name resolution
+    - fuzzy document matching from user language
+    - focused-artifact recovery
+    - document resolution for explanation/review/artifact requests
+- `SessionController` now delegates key document-selection logic to the resolver instead of duplicating it inline.
+- Implemented canonical document bundle readers in both storage backends:
+  - `get_document_source(...)`
+  - `get_document_notes(...)`
+  - `get_document_questions(...)`
+  - plus raw legacy `get_study_document_content(...)` fallback
+- Implemented a real artifact-regeneration pipeline:
+  - new `ArtifactGenerationService`
+  - new `StudyArtifactsExecutor`
+  - `create_study_artifacts` is no longer mapped to `IngestExecutor`
+- Artifact regeneration now:
+  - loads one existing canonical document bundle
+  - reparses the saved source
+  - rewrites canonical `notes.md` and/or `questions.yaml`
+  - rewrites legacy topic compatibility files
+  - replaces that document's question entries in topic `_index.yaml`
+  - upserts registry metadata in `artifacts.yaml`
+- Implemented a real research path:
+  - new `ResearchService`
+  - new `ResearchExecutor`
+  - `research` is now executable in the live executor registry
+- Strengthened interpreter context for document operations:
+  - document entries now include `notes_ready` and `quiz_ready`
+  - interpreter prompt now explicitly distinguishes:
+    - `ingest_material` for new uploads
+    - `create_study_artifacts` for regenerating from saved documents
+    - `research` for external-source discovery/comparison
+
+Smoke tests:
+
+- `py_compile` passed on all changed runtime files
+- temp smoke test in `/tmp/sofico_smoke` passed for:
+  - document resolver matching a saved paper by author/title words
+  - artifact regeneration refreshing canonical notes/questions
+  - topic index replacement for regenerated questions
+  - executor registry containing both `research` and `create_study_artifacts`
+
+What remains rough:
+
+- `SessionController` still owns too much artifact-display formatting
+- research answers are implemented, but not yet auto-saveable as new study artifacts
+- regeneration scope is now clean, but move/rename/reindex operations are still missing
+- legacy topic compatibility storage still coexists with canonical document bundles
+
+## 2026-04-27 Artifact View Cleanup
+
+- Extracted artifact-display rendering into a dedicated `ArtifactViewService`
+- moved out of `SessionController`:
+  - exact notes rendering
+  - exact question rendering
+  - matching-artifact list rendering
+  - recent-material inventory rendering
+  - note-preview formatting
+  - artifact display heuristics like `show notes` / `show questions`
+- `SessionController._show_artifacts(...)` is now a thin delegator:
+  - it asks `ArtifactViewService` for an `ArtifactViewOutcome`
+  - then applies runtime side effects like:
+    - clear active learning modes
+    - set focus artifact/topic
+    - remember activity
+- result:
+  - the controller is less of a mixed runtime/view layer
+  - artifact display logic now has one home instead of being scattered through the runtime shell
+
+Smoke test:
+
+- temp test in `/tmp/sofico_view_smoke` passed for:
+  - `show notes on this`
+  - `what questions did you make for this paper`
+  - `what materials do i have?`
+
+Architectural note:
+
+- this is the same pattern as the document resolver extraction
+- the controller should coordinate side effects, not own every formatting rule itself
+
+Recommended next move:
+
+- test in Slack:
+  - `regenerate notes for this paper`
+  - `regenerate questions for Ward`
+  - `research recent papers on predictive processing and consciousness`
+  - `compare Ward with newer external work`
+- after that, build:
+  - first-class `show_document`
+  - `list_documents`
+  - `move_document`
+  - `rename_document`
+
+## 2026-04-28 Document Operations Slice
+
+What changed:
+
+- Added a first-class document-library layer:
+  - new `DocumentLibraryService`
+  - new `DocumentOperationExecutor`
+- Added four explicit capabilities:
+  - `list_documents`
+  - `show_document`
+  - `move_document`
+  - `rename_document`
+- Wired capability selection and interpreter examples so paper-management turns no longer have to masquerade as generic artifact listing
+- `SessionController` now applies executor-supplied `state_delta`:
+  - focus updates
+  - activity breadcrumbs
+  - optional mode-clearing
+- Added `delete_study_document(...)` to local and GitLab storage services so a move can actually leave the old topic shelf
+- Fixed a subtle storage bug:
+  - `save_document_bundle(...)` used to always merge topic memberships
+  - that was correct for re-upload/regeneration
+  - but wrong for move
+  - it now supports `merge_manifest=False` for true overwrite-style document operations
+
+Why this matters:
+
+- before this slice, Sofico could create/regenerate papers but not really manage them
+- now the system has the beginnings of a real library desk:
+  - inventory
+  - per-document profile
+  - shelf move
+  - label rename
+
+Smoke tests:
+
+- `py_compile` passed on all changed runtime files
+- temp smoke test in `/tmp/sofico_doc_ops_smoke` passed for:
+  - `list_documents`
+  - `show_document`
+  - `rename_document`
+  - `move_document`
+  - manifest topic overwrite on move
+  - old compatibility file removal
+  - new topic index entry creation
+
+What remains rough:
+
+- document-operation Slack behavior still needs real-user testing
+- topic-scoped cross-document intelligence is still not built:
+  - `quiz me on my consciousness papers`
+  - `find connections between all papers in consciousness`
+- artifact registry cleanup is improved for moved/renamed docs, but full repair/dedupe tooling is still missing
+- `SessionController` is thinner than before, but still heavier than the ideal final runtime shell
+
+Recommended next move:
+
+- test in Slack:
+  - `what papers do you have?`
+  - `what papers are in consciousness?`
+  - `show Ward paper`
+  - `rename this paper to <new label>`
+  - `move this paper to <new topic>`
+- after that, build:
+  - topic-scoped review from multiple saved documents
+  - topic-scoped connection-finding / synthesis
+  - reindex / repair / dedupe commands
+
+## 2026-04-29 Topic Corpus And Library Repair
+
+What changed:
+
+- Added a shared topic-corpus layer:
+  - new `TopicCorpusService`
+  - treats one topic as a set of canonical saved documents
+  - loads notes + question sets per document
+  - uses topic index schedules when available, canonical questions as fallback
+- Added topic-scoped synthesis:
+  - new `TopicSynthesisService`
+  - new `TopicSynthesisExecutor`
+  - intended for prompts like:
+    - `find connections between all papers in consciousness`
+    - `compare papers in consciousness`
+- Added library repair / dedupe:
+  - new `LibraryMaintenanceService`
+  - new `LibraryMaintenanceExecutor`
+  - repairs topic indexes from canonical manifests
+  - restores missing questions from canonical bundles
+  - removes exact duplicate artifact rows safely
+- Updated review routing so topic-level quiz requests prefer the topic corpus over single-paper matching
+  - `quiz me on my consciousness papers` now starts a `topic_corpus` review session instead of collapsing to one paper
+
+Why this matters:
+
+- before this slice, Sofico had:
+  - single-document intelligence
+  - basic document management
+- after this slice, Sofico starts to reason at shelf level:
+  - all papers in one topic
+  - one quiz across multiple papers
+  - one synthesis across multiple papers
+
+Smoke tests:
+
+- `py_compile` passed on all changed runtime files
+- temp smoke verified:
+  - topic corpus loads multiple canonical documents
+  - topic-scoped review questions are aggregated across those papers
+  - `quiz me on my consciousness papers` starts `scope_type=topic_corpus`
+  - library repair restores missing topic-index questions from canonical bundles
+  - exact duplicate artifact rows are removed safely
+- topic synthesis service returns a clean configuration error when no Anthropic key is present
+
+What remains rough:
+
+- topic synthesis still needs real-material Slack testing
+- repair currently dedupes only exact duplicate artifact rows, not more semantic duplicates
+- synthesis answers are not yet saveable as durable study artifacts
+- `SessionController` still coordinates some review/explanation behavior that could later move deeper into executors/services
+
+Recommended next move:
+
+- test in Slack:
+  - `quiz me on my consciousness papers`
+  - `find connections between all papers in consciousness`
+  - `reindex my consciousness library`
+  - `repair my library`
+- after that, build:
+  - durable save-back for topic syntheses
+  - stronger duplicate/source identity handling
+  - Milestone 7 note/card schema tightening if current notes prove too weak for synthesis
+
 ## Update Template
 
 When updating this file in future sessions, add:
@@ -701,3 +1115,64 @@ When updating this file in future sessions, add:
 - what changed
 - what remains broken
 - recommended next move
+
+## 2026-05-01 Learner Brief Unification Slice
+
+What changed:
+
+- Added a shared runtime learner brief service:
+  - new `src/services/learner_brief_service.py`
+  - merges:
+    - `student_model.yaml`
+    - `memory.yaml`
+    - legacy `profile.yaml` style settings
+- Wired learner brief into the context engine so the turn interpreter sees richer learner state:
+  - study goals
+  - preferred subjects
+  - learning preferences
+  - inferred profile
+  - progress patterns
+  - relationship memory
+  - compact psychological profile
+  - recent session summaries
+- Wired learner brief into explanation sessions:
+  - explanation prompt now receives a compact learner brief block
+  - voice/style settings prefer learner brief values before falling back to legacy profile
+- Wired learner brief into review sessions:
+  - session opening/session state now prefer learner brief voice settings
+  - grading prompt now receives a compact runtime learner brief block
+- `SessionController` now ensures injected orchestrators also receive the learner-brief service.
+
+Why this matters:
+
+- before this slice, the system had split learner context:
+  - router saw only identity/goals/preferences
+  - generic teacher reply saw richer student model + memory
+  - explanation/review still leaned on legacy `profile.yaml`
+- after this slice, the runtime has the beginnings of a single clipboard for learner state instead of three partial views
+
+Smoke checks:
+
+- `py_compile` passed on the changed files
+- local venv smoke confirmed:
+  - learner brief builds from real learner files
+  - turn interpreter compact packet now includes learner brief keys and recent sessions
+
+What remains rough:
+
+- explanation and review still partly depend on legacy profile plumbing for some voice/style behavior
+- generic conversation path still uses its own prompt assembly instead of the same learner-brief block
+- learner brief currently improves runtime prompt visibility, but it does not yet revise the student model from session summaries in a stronger synthesis pass
+- self-model runtime wiring is still separate future work
+
+Recommended next move:
+
+- test in Slack:
+  - `what do you know about me?`
+  - `explain this paper`
+  - `quiz me on this`
+  - follow-up turns like `go on`, `why`, `give me recall questions`
+- after that, build:
+  - stronger learner-model synthesis from `memory.yaml` into `student_model.yaml`
+  - shared learner brief usage in generic converse path
+  - gradual retirement of legacy profile-only prompt assembly

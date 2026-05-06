@@ -22,6 +22,7 @@ Rule for this project:
 Canonical architecture reference:
 
 - see `planning/sofico-agent-loop-v1-spec.md`
+- see `planning/document-manifest-graph-ready-schema.md`
 
 Current implementation order for the next slice:
 
@@ -199,8 +200,9 @@ Executors:
 - explain executor
 - review/quiz executor
 - progress executor
-- later: study plan executor
-- later: research executor
+- study plan executor
+- research executor
+- study artifact regeneration executor
 
 Test gate:
 
@@ -211,7 +213,18 @@ Test gate:
 
 Status:
 
-- core executor set implemented on 2026-04-23; `research` and a dedicated `create_study_artifacts` executor still pending
+- core executor set implemented on 2026-04-23
+- updated on 2026-04-27:
+  - `research` now has a real executor and service
+  - `create_study_artifacts` now has a dedicated executor and regeneration service
+- updated on 2026-05-01:
+  - added a shared learner-brief runtime service
+  - turn interpreter now sees richer learner state than just identity/goals/preferences
+  - explanation and review now receive a compact learner brief instead of relying only on legacy profile state
+  - remaining work is cleanup/hardening:
+    - thinner `SessionController`
+    - real-material Slack tests
+    - stronger learner-model synthesis from session memory into student model
 
 ## Milestone 6 — Artifact Memory And Document Graph
 
@@ -224,6 +237,8 @@ Target pieces:
 - artifact registry cleanup
 - duplicate/source identity handling
 - document-level lookup
+- per-document manifest with graph-ready metadata
+- topic index storing document ids, not only topic-local file assumptions
 - links:
   - uploaded source -> notes
   - notes -> question set
@@ -233,13 +248,33 @@ Target pieces:
 Test gate:
 
 - Sofico can answer `what papers are in this folder?`
+- Sofico can answer `give me a quiz on my consciousness papers`
+- Sofico can answer `find connections between all papers in consciousness`
 - Sofico can distinguish two papers under one topic
 - duplicate source uploads are flagged, not repeated
 - old test artifacts can be cleaned safely
 
 Status:
 
-- pending
+- started on 2026-04-28:
+  - first-class document operations are now live:
+    - `list_documents`
+    - `show_document`
+    - `move_document`
+    - `rename_document`
+  - these operate on the canonical `documents/<doc_id>/` bundles, not only topic folders
+  - move now intentionally overwrites topic memberships instead of always unioning them
+- expanded on 2026-04-29:
+  - topic-scoped corpus plumbing is now live:
+    - topic corpus builder from canonical documents
+    - topic-scoped review across multiple saved papers
+    - topic-scoped synthesis capability
+    - repair/reindex/dedupe maintenance capability
+  - remaining work:
+    - real-material Slack testing of topic corpus review and synthesis
+    - artifact-registry normalization under more edge cases
+    - save-back path when a synthesis should become a durable artifact
+    - stronger duplicate/source identity policies for multi-topic documents
 
 ## Milestone 7 — Learning Notes And Review Cards
 
@@ -388,6 +423,36 @@ Test gate:
 Status:
 
 - contract added after 2026-04-21 persistence bug; continue enforcing in future memory/artifact work
+
+## Implementation Update — Document-First Storage
+
+Status:
+
+- core storage slice implemented in compatibility mode
+
+Built:
+
+- canonical per-document bundles under `learners/<user>/documents/<doc_id>/`
+- graph-ready `manifest.yaml` generation during upload ingest
+- topic indexes now store lightweight document entries
+- context engine now surfaces document metadata for interpreter/runtime use
+- duplicate upload path now backfills/merges canonical document bundles instead of only skipping work
+
+Validated:
+
+- exact duplicate re-upload keeps one canonical document bundle and does not duplicate review data
+- same source content can live in multiple topics while remaining one canonical document
+
+Next move:
+
+- promote document-first operations to first-class capabilities:
+  - `list_documents`
+  - `show_document`
+  - `move_document`
+  - `rename_document`
+  - `regenerate_notes`
+  - `regenerate_questions`
+  - document/topic scoped quiz and explanation
 
 ## Checkpoint Log
 

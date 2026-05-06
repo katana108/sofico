@@ -30,6 +30,7 @@ from services.session_response_service import SessionResponseService
 from services.learner_brief_service import LearnerBriefService
 from services.topic_corpus_service import TopicCorpusService
 from services.topic_synthesis_service import TopicSynthesisService
+from services.tutor_config_service import TutorConfigService
 
 from .artifact_store import ArtifactStore
 from .bootstrap_loader import OrchestratorBootstrapContext
@@ -85,6 +86,10 @@ class SessionController:
         self.artifact_store = artifact_store or ArtifactStore(self.project_root)
         self.learner_brief_service = LearnerBriefService(
             data_service=self.data_service,
+            profile_service=self.profile_service,
+        )
+        self.tutor_config_service = TutorConfigService(
+            self.data_service,
             profile_service=self.profile_service,
         )
         self.orchestrator = orchestrator or SofiOrchestrator(
@@ -334,6 +339,7 @@ class SessionController:
         return self.learner_brief_service.build(
             self.user_id,
             student_model=bootstrap.student_model,
+            bootstrap=bootstrap,
         )
 
     def _build_controller_hooks(self) -> ControllerHooks:
@@ -1061,11 +1067,12 @@ If the learner misspells a technical term, infer the likely intended term.
         if topic_notes:
             notes_block = f"\n## Relevant Saved Notes ({matched_topic})\n{topic_notes[:5000]}\n"
 
-        tutor_config = self._load_tutor_config()
-        tutor_name = str(tutor_config.get("name", "") or "Sofico").strip()
-        tutor_persona = str(tutor_config.get("persona", "") or "").strip()
-        identity_block = tutor_persona if tutor_persona else (
-            f"{bootstrap.teacher_soul}\n\n## Identity Layer\n{bootstrap.identity_text}"
+        resolved_tutor = self.tutor_config_service.resolve(self.user_id, bootstrap=bootstrap)
+        tutor_name = str(resolved_tutor.get("name", "") or "Sofico").strip()
+        identity_block = (
+            str(resolved_tutor.get("voice_prompt", "") or "").strip()
+            if resolved_tutor.get("customized")
+            else f"{bootstrap.teacher_soul}\n\n## Identity Layer\n{bootstrap.identity_text}"
         )
 
         system_prompt = f"""
@@ -1591,14 +1598,6 @@ Rules:
         words = topic.split("-")
         return not any(w in self._GARBLED_SLUG_WORDS for w in words)
 
-    def _load_tutor_config(self) -> dict:
-        if self.data_service and hasattr(self.data_service, "load_tutor_config"):
-            try:
-                return dict(self.data_service.load_tutor_config(self.user_id) or {})
-            except Exception:
-                pass
-        return {}
-
     def _render_user_profile(self) -> str:
         """Generate a natural Sofico-voiced reply about what she knows about the learner."""
         bootstrap = self.orchestrator.bootstrap_loader.load_context(self.user_id)
@@ -1638,10 +1637,13 @@ Rules:
         if not profile_data:
             return "I don't have much on you yet. Tell me what you're working on and I'll start building a picture."
 
-        tutor_config = self._load_tutor_config()
-        tutor_name = str(tutor_config.get("name", "") or "Sofico").strip()
-        tutor_persona = str(tutor_config.get("persona", "") or "").strip()
-        identity_block = tutor_persona or f"{bootstrap.teacher_soul}\n\n## Identity Layer\n{bootstrap.identity_text}"
+        resolved_tutor = self.tutor_config_service.resolve(self.user_id, bootstrap=bootstrap)
+        tutor_name = str(resolved_tutor.get("name", "") or "Sofico").strip()
+        identity_block = (
+            str(resolved_tutor.get("voice_prompt", "") or "").strip()
+            if resolved_tutor.get("customized")
+            else f"{bootstrap.teacher_soul}\n\n## Identity Layer\n{bootstrap.identity_text}"
+        )
 
         profile_text = "\n".join(f"- {line}" for line in profile_data)
         system = (

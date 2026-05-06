@@ -381,6 +381,15 @@ average_score: {avg_score:.2f}
             logger.warning(f"Could not load tutor config for {user_id}: {e}")
         return {}
 
+    def save_tutor_config(self, user_id: str, config: dict):
+        """Persist per-user tutor overrides to tutor.yaml."""
+        learner_path = self.base_path / self._user_folder(user_id)
+        learner_path.mkdir(parents=True, exist_ok=True)
+        path = learner_path / "tutor.yaml"
+        with open(path, 'w') as f:
+            yaml.dump(config, f, default_flow_style=False, allow_unicode=True)
+        logger.info(f"Saved tutor config for {user_id} to {path}")
+
     def save_profile(self, user_id: str, profile: dict):
         """Save learner profile to profile.yaml"""
         learner_path = self.base_path / self._user_folder(user_id)

@@ -1,10 +1,9 @@
 """
 Onboarding Handler
-LLM-driven conversational profile setup. No state machine — Claude conducts
-a natural conversation and extracts profile data when it has everything it needs.
+LLM-driven conversational customization flow. No state machine — Claude conducts
+a natural conversation and extracts preference data when it has enough.
 
-Triggered by: "customize", "my preferences", "set up profile"
-Also auto-triggered for new users with no profile on first greeting.
+Triggered by: "customize", "my preferences", "change how you teach"
 """
 
 import json
@@ -22,7 +21,7 @@ logger = logging.getLogger(__name__)
 
 ONBOARDING_STATE_MAX_AGE_HOURS = 2
 
-ONBOARDING_SYSTEM_PROMPT = """You are Sofi, a warm and curious learning companion. You are meeting a learner and want to understand how to teach them best.
+ONBOARDING_SYSTEM_PROMPT = """You are Sofi, a warm and curious learning companion. You are helping a learner refine how you teach them and how direct, supportive, or stylized you should be.
 
 Your goal is to naturally discover these things through friendly conversation:
 1. Their **name**
@@ -65,7 +64,7 @@ Guidelines:
 - If they give a vague or unexpected answer, explore it with a follow-up question
 - Keep your responses short: 2-4 sentences
 - It's fine if the conversation takes several turns — that's natural
-- Default to a **quick setup** first. Once you understand the core teaching preferences, you may ask if they want to fine-tune anything further. If they do not care, use sensible defaults for advanced tuning.
+- Default to a **quick customization** first. Once you understand the core teaching preferences, you may ask if they want to fine-tune anything further. If they do not care, use sensible defaults for advanced tuning.
 - **Name is optional**: if the learner declines to share their name, prefers to stay anonymous, or clearly doesn't want to give it, accept that warmly and use "friend" as the name. Never push for a name more than once.
 - **After 10 exchanges**: if you still don't have all fields, make reasonable inferences from what you do know and complete the profile. Don't leave the learner stuck forever.
 
@@ -496,11 +495,17 @@ class OnboardingHandler:
         return None
 
     def _save_and_confirm(self, user_id: str, profile_data: dict, say):
-        """Build and save the profile, then send confirmation in archetype voice."""
+        """Save learner preferences plus optional tutor customization."""
         session = self.active_onboardings.get(user_id, {})
         is_update = session.get("is_update", False)
         existing_profile = self.profile_service.load_profile(user_id) if is_update else {}
         existing_name = existing_profile.get("metadata", {}).get("learner_name", "")
+        existing_tutor = {}
+        if hasattr(self.data_service, "load_tutor_config"):
+            try:
+                existing_tutor = dict(self.data_service.load_tutor_config(user_id) or {})
+            except Exception:
+                existing_tutor = {}
 
         name = existing_name or profile_data.get("name", "Learner")
         archetype = profile_data.get("archetype", "sophia")
@@ -544,10 +549,6 @@ class OnboardingHandler:
                 "learner_name": name,
                 "created": created_date,
                 "last_updated": date.today().isoformat(),
-            },
-            "character": {
-                "archetype": archetype,
-                "persona_description": persona_description,
             },
             "learning_level": {
                 "general": learning_level,
@@ -595,8 +596,17 @@ class OnboardingHandler:
 
         try:
             self.data_service.save_profile(user_id, profile)
+            tutor_override = {
+                "name": str(existing_tutor.get("name", "") or "Sofico").strip() or "Sofico",
+                "persona": persona_description or "",
+                "voice_preset": archetype or "",
+                "customized_at": datetime.now().isoformat(),
+                "source": "customized_via_preferences_flow",
+            }
+            if hasattr(self.data_service, "save_tutor_config"):
+                self.data_service.save_tutor_config(user_id, tutor_override)
             self.profile_service.invalidate_cache(user_id)
-            logger.info(f"Saved onboarding profile for {user_id}")
+            logger.info(f"Saved customization profile for {user_id}")
         except Exception as e:
             logger.error(f"Failed to save profile for {user_id}: {e}")
             say("I had trouble saving your profile. Please try again later.")

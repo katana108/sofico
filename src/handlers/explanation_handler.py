@@ -260,10 +260,10 @@ class ExplanationHandler:
 
         style_brief = learner_brief.get("style", {}) or {}
         tutor_name = style_brief.get("tutor_name") or "Sofico"
-        archetype = style_brief.get("archetype") or profile.get("character", {}).get("archetype", "sophia")
         persona_description = style_brief.get("persona_description")
+        voice_prompt = style_brief.get("voice_prompt")
         if persona_description is None:
-            persona_description = profile.get("character", {}).get("persona_description")
+            persona_description = None
         name = learner_brief.get("learner_name") or profile.get("metadata", {}).get("learner_name", "")
         motivation = style_brief.get("motivation") or profile.get("motivations", {}).get("primary", "curiosity")
         style = (
@@ -286,11 +286,11 @@ class ExplanationHandler:
         humor_style = communication.get("humor_style", "light")
         proactivity = interaction_preferences.get("proactivity", "medium")
 
-        if persona_description:
-            voice_block = persona_description
-        else:
-            from config.personality import get_archetype_voice
-            voice_block = get_archetype_voice(archetype)
+        voice_block = (
+            str(voice_prompt or "").strip()
+            or persona_description
+            or "You are Sofico. Be clear, grounded, warm without being sugary, and genuinely useful."
+        )
 
         motivation_hints = {
             "curiosity": "Weave in surprising angles and unexpected connections naturally.",

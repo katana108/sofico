@@ -11,10 +11,11 @@ import re
 from pathlib import Path
 from typing import Dict, Any, Optional
 
+from services.tutor_config_service import TutorConfigService
+
 logger = logging.getLogger(__name__)
 
 
-VALID_ARCHETYPES = {"sophia", "sensei", "grandmother", "research-mentor"}
 VALID_MOTIVATIONS = {"curiosity", "achievement", "play", "social"}
 VALID_VERBOSITY = {"concise", "balanced", "chatty"}
 VALID_THEATRICALITY = {"subtle", "expressive", "vivid"}
@@ -39,6 +40,7 @@ class ProfileService:
     def __init__(self, data_service=None):
         self.data_service = data_service
         self.profile_cache = {}  # Cache loaded profiles
+        self.tutor_config_service = TutorConfigService(data_service, profile_service=self)
 
     def load_profile(self, user_id: str) -> Dict[str, Any]:
         """
@@ -169,27 +171,16 @@ class ProfileService:
         Returns:
             Enhanced system prompt with learner-specific instructions
         """
-        from config.personality import get_system_prompt, get_archetype_voice, get_archetype_feedback_style
+        from config.personality import get_archetype_feedback_style
 
         profile = self.load_profile(user_id)
-        tutor_config = self._load_tutor_config(user_id)
-        tutor_name = str(tutor_config.get("name", "") or "Sofico")
-        persona_description = str(tutor_config.get("persona", "") or "").strip() or None
+        resolved_tutor = self.tutor_config_service.resolve(user_id)
+        tutor_name = str(resolved_tutor.get("name", "") or "Sofico")
+        voice_prompt = str(resolved_tutor.get("voice_prompt", "") or "").strip()
+        voice_preset = str(resolved_tutor.get("voice_preset", "") or "sophia")
 
-        # Fall back to legacy profile character block when no tutor.yaml exists
-        character = profile.get("character", {})
-        archetype = character.get("archetype", "sophia")
-        if not persona_description:
-            persona_description = character.get("persona_description") or None
-
-        # Custom persona takes priority over preset archetype
-        if persona_description:
-            base_prompt = f"You are {tutor_name}, an educational tutor.\n\n{persona_description}"
-            archetype_feedback = get_archetype_feedback_style(archetype)
-        else:
-            archetype_voice = get_archetype_voice(archetype)
-            archetype_feedback = get_archetype_feedback_style(archetype)
-            base_prompt = f"You are {tutor_name}, an educational tutor.\n\n{archetype_voice}"
+        base_prompt = f"You are {tutor_name}, an educational tutor.\n\n{voice_prompt}"
+        archetype_feedback = get_archetype_feedback_style(voice_preset)
 
         # Get profile-specific settings
         feedback = self.get_feedback_style(user_id)
@@ -258,7 +249,7 @@ class ProfileService:
         personalization = f"""
 ## Learner Profile Adaptations
 
-**Tutor: {tutor_name}{(' (custom persona)' if persona_description else ' — ' + archetype.upper())}**
+**Tutor: {tutor_name}{(' (customized)' if resolved_tutor.get('customized') else ' (default)')}**
 - When correct: {archetype_feedback['on_correct']}
 - When wrong: {archetype_feedback['on_wrong']}
 
@@ -299,7 +290,7 @@ class ProfileService:
 **For this learner when giving feedback:**
 - Be direct and precise — name what was wrong and why
 - Skip excessive encouragement; this learner prefers honesty to comfort
-- Correct clearly, in your archetype's voice"""
+                - Correct clearly, in Sofico's voice"""
             elif sensitivity['error_sensitivity'] == 'high':
                 personalization += """
 **For this learner when giving feedback:**
@@ -329,14 +320,6 @@ class ProfileService:
 
         return base_prompt + "\n" + personalization
 
-    def _load_tutor_config(self, user_id: str) -> Dict[str, Any]:
-        if not self.data_service or not hasattr(self.data_service, "load_tutor_config"):
-            return {}
-        try:
-            return dict(self.data_service.load_tutor_config(user_id) or {})
-        except Exception:
-            return {}
-
     def _deep_merge_dicts(self, base: Dict[str, Any], updates: Dict[str, Any]) -> Dict[str, Any]:
         """Merge nested profile data without dropping default branches."""
         merged = copy.deepcopy(base)
@@ -357,16 +340,8 @@ class ProfileService:
             logger.warning(f"Ignoring malformed learner_name for {user_id}: {learner_name!r}")
             metadata.pop("learner_name", None)
 
-        character = profile.setdefault("character", {})
-        archetype = character.get("archetype", "sophia")
-        if archetype not in VALID_ARCHETYPES:
-            logger.warning(f"Falling back from invalid archetype for {user_id}: {archetype!r}")
-            character["archetype"] = "sophia"
-
-        persona_description = character.get("persona_description")
-        if persona_description and not self._is_sane_persona_description(persona_description):
-            logger.warning(f"Ignoring suspicious persona_description for {user_id}")
-            character["persona_description"] = None
+        if not isinstance(profile.get("character"), dict):
+            profile.pop("character", None)
 
         motivations = profile.setdefault("motivations", {})
         primary_motivation = motivations.get("primary")
@@ -406,40 +381,10 @@ class ProfileService:
             return False
         return bool(re.fullmatch(r"[A-Za-z][A-Za-z'\-\s]{1,39}", name))
 
-    def _is_sane_persona_description(self, value: Any) -> bool:
-        if not isinstance(value, str):
-            return False
-        text = value.strip()
-        if len(text) < 40 or len(text.split()) < 8 or len(text) > 600:
-            return False
-        if any(token in text for token in ["{", "}", "```"]):
-            return False
-
-        lowered = text.lower()
-        noisy_fragments = [
-            "start creating lessons",
-            "quiz me",
-            "explain it",
-            "show progress",
-            "save defaults",
-            "looks good",
-            "beginner yes",
-            "course info",
-        ]
-        if any(fragment in lowered for fragment in noisy_fragments):
-            return False
-        if lowered.count("?") > 1:
-            return False
-        return True
-
     def _get_default_profile(self) -> Dict[str, Any]:
         """Default profile for learners without a profile.yaml"""
         return {
             "metadata": {},
-            "character": {
-                "archetype": "sophia",
-                "persona_description": None,
-            },
             "learning_level": {
                 "general": "intermediate"
             },

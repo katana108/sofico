@@ -239,29 +239,29 @@ class SofiSlackBot:
             memory_say(self.sofico_onboarding.start(user))
             return
 
-        # ── FIRST: Active onboarding takes priority ───────────────────────────
-        # Check onboarding BEFORE timeout — timeout generates a 6-second API call
+        # ── FIRST: Active tutor customization takes priority ──────────────────
+        # Check customization BEFORE timeout — timeout generates a 6-second API call
         # which causes a noticeable delay and makes users re-send messages.
-        onboarding_active = self.onboarding_handler.is_active(user)
+        customization_active = self.onboarding_handler.is_active(user)
         onboarding_notice = self.onboarding_handler.take_state_notice(user)
-        if onboarding_active:
-            mode_request = self._classify_active_mode_shift(user, raw_text_stripped, normalized_text, "onboarding")
+        if customization_active:
+            mode_request = self._classify_active_mode_shift(user, raw_text_stripped, normalized_text, "customize")
             if mode_request and mode_request["kind"] == "explicit":
                 self.onboarding_handler.persist_partial_profile(user)
                 self._dispatch_direct_action(mode_request["action"], mode_request.get("params", {}), event, user, memory_say)
                 return
             if mode_request and mode_request["kind"] == "ambiguous":
                 self.memory_service.add_message(user, "user", raw_text_stripped)
-                memory_say("Do you want to keep shaping your setup, or switch to something like a lesson, quiz, or study plan?")
+                memory_say("Do you want to keep customizing how I teach, or switch to something like a lesson, quiz, or study plan?")
                 return
 
             if self._should_bypass_update_onboarding(user, normalized_text):
                 self.onboarding_handler.persist_partial_profile(user)
             else:
                 self.memory_service.add_message(user, "user", raw_text_stripped)
-                if normalized_text in ["skip setup", "skip", "skip onboarding"]:
+                if normalized_text in ["skip setup", "skip", "skip onboarding", "skip customization"]:
                     self.onboarding_handler.clear(user)
-                    memory_say("No problem! Say *quiz me* whenever you're ready.")
+                    memory_say("No problem. We can change my teaching style later whenever you want.")
                     return
                 self.onboarding_handler.handle(event, memory_say)
                 return
@@ -275,11 +275,6 @@ class SofiSlackBot:
 
         if onboarding_notice and self._should_surface_state_notice(normalized_text, "onboarding"):
             memory_say(onboarding_notice)
-
-        # ── AUTO-ONBOARD: Brand new user, but don't block explicit task requests ─────────
-        if self._should_auto_onboard(user, normalized_text):
-            self.onboarding_handler.start(user, memory_say)
-            return
 
         # ── PENDING UPLOAD: Topic confirmation waiting ────────────────────────
         if self.upload_handler.has_pending(user):
@@ -508,7 +503,6 @@ class SofiSlackBot:
                     "created": date.today().isoformat(),
                     "last_updated": date.today().isoformat(),
                 },
-                "character": {"archetype": "sophia", "persona_description": None},
                 "learning_level": {"general": "intermediate"},
                 "motivations": {"primary": "curiosity"},
                 "sensitivity": {"error_sensitivity": "medium"},
@@ -670,25 +664,6 @@ class SofiSlackBot:
             )
             return True
         return False
-
-    def _should_auto_onboard(self, user_id: str, text: str) -> bool:
-        """Only auto-start onboarding for new users when they are not already asking for a concrete task."""
-        if not self._is_new_user(user_id):
-            return False
-
-        normalized = text.lower().strip()
-        task_phrases = (
-            "quiz", "explain", "study", "lesson", "curriculum", "plan", "teach",
-            "process this", "upload", "review", "course", "flashcards", "anki",
-        )
-        greeting_phrases = {
-            "hi", "hello", "hey", "good morning", "good afternoon", "good evening",
-            "start", "help", "yo",
-        }
-
-        if any(phrase in normalized for phrase in task_phrases):
-            return False
-        return normalized in greeting_phrases or len(normalized.split()) <= 3
 
     def _should_bypass_update_onboarding(self, user_id: str, text: str) -> bool:
         """Let task requests escape a stale profile-update flow instead of being trapped inside it."""

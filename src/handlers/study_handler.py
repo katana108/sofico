@@ -51,16 +51,13 @@ class StudyHandler:
         style_brief = brief.get("style", {}) or {}
         tutor_name = style_brief.get("tutor_name") or "Sofico"
         try:
-            profile = self.response_service.profile_service.load_profile(user)
-            archetype = style_brief.get("archetype") or profile.get("character", {}).get("archetype", "sophia")
-            persona_description = style_brief.get("persona_description")
-            if persona_description is None:
-                persona_description = profile.get("character", {}).get("persona_description")
+            self.response_service.profile_service.load_profile(user)
+            archetype = style_brief.get("archetype") or "sophia"
+            persona_description = style_brief.get("voice_prompt") or style_brief.get("persona_description")
             communication_style = self.response_service.profile_service.get_communication_style(user)
         except Exception:
-            profile = {}
             archetype = style_brief.get("archetype") or "sophia"
-            persona_description = style_brief.get("persona_description")
+            persona_description = style_brief.get("voice_prompt") or style_brief.get("persona_description")
             communication_style = {}
 
         communication_style = {
@@ -686,13 +683,8 @@ class StudyHandler:
             learner_brief = session.get("learner_brief", {}) or {}
             close_tutor_name = (learner_brief.get("style", {}) or {}).get("tutor_name") or "Sofico"
             if learner_brief:
-                close_persona = ((learner_brief.get("style", {}) or {}).get("persona_description"))
-            if close_persona is None:
-                try:
-                    close_profile = self.response_service.profile_service.load_profile(user)
-                    close_persona = close_profile.get("character", {}).get("persona_description")
-                except Exception:
-                    close_persona = None
+                style_brief = learner_brief.get("style", {}) or {}
+                close_persona = style_brief.get("voice_prompt") or style_brief.get("persona_description")
             end_msg = self.response_service.generate_session_closing(
                 avg_score,
                 topics_in_session,
@@ -787,17 +779,9 @@ class StudyHandler:
             style_brief = learner_brief.get("style", {}) or {}
             profile = self.response_service.profile_service.load_profile(user)
             tutor_name = style_brief.get("tutor_name") or "Sofico"
-            persona_description = style_brief.get("persona_description")
-            archetype = style_brief.get("archetype") or profile.get("character", {}).get("archetype", "sophia")
+            persona_description = style_brief.get("voice_prompt") or style_brief.get("persona_description")
             motivation = style_brief.get("motivation") or profile.get("motivations", {}).get("primary", "curiosity")
             name = learner_brief.get("learner_name") or profile.get("metadata", {}).get("learner_name", "Learner")
-
-            archetype_voices = {
-                "sophia": "a wise, philosophical mentor who guides through reflection",
-                "sensei": "a direct, precise martial arts master who values mastery",
-                "grandmother": "a patient, warm teacher who reassures and encourages",
-                "research-mentor": "a rigorous research advisor who values evidence and depth",
-            }
             motivation_styles = {
                 "curiosity": "Highlight surprising connections and what's fascinating about each concept.",
                 "achievement": "Frame each explanation as a step toward mastery. Show the progress.",
@@ -811,7 +795,7 @@ class StudyHandler:
             ])
             topics = ", ".join(set(qa["topic"] for qa in qa_context))
 
-            voice_block = persona_description or archetype_voices.get(archetype, archetype_voices["sophia"])
+            voice_block = persona_description or "Be clear, grounded, and genuinely useful."
             prompt = (
                 f"You are {tutor_name}. {voice_block}\n"
                 f"You just finished a study session with {name}.\n\n"

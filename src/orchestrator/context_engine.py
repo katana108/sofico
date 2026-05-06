@@ -11,6 +11,8 @@ from dataclasses import asdict, dataclass, field
 from datetime import datetime
 from typing import Any, Dict, List, Optional
 
+from services.tutor_config_service import TutorConfigService
+
 from .artifact_store import ArtifactStore
 from .bootstrap_loader import BootstrapLoader, OrchestratorBootstrapContext
 from .capability_registry import CapabilityRegistry
@@ -103,6 +105,7 @@ class SoficoContextEngine:
         self.memory_service = memory_service
         self.artifact_store = artifact_store or ArtifactStore(bootstrap_loader.project_root)
         self.learner_brief_service = learner_brief_service
+        self.tutor_config_service = TutorConfigService(data_service)
         self.max_recent_messages = max_recent_messages
 
     def ingest(self, turn: TurnContext, state: ConversationState) -> Dict[str, Any]:
@@ -138,11 +141,17 @@ class SoficoContextEngine:
                 learner_brief = self.learner_brief_service.build(
                     turn.user_id,
                     student_model=bootstrap.student_model,
+                    bootstrap=bootstrap,
                 )
             except Exception:
                 learner_brief = {}
 
-        tutor = self._load_tutor_config(turn.user_id)
+        tutor_resolver = (
+            getattr(self.learner_brief_service, "tutor_config_service", None)
+            if self.learner_brief_service
+            else None
+        ) or self.tutor_config_service
+        tutor = tutor_resolver.resolve(turn.user_id, bootstrap=bootstrap)
         return SoficoContextPacket(
             turn={
                 "user_id": turn.user_id,
@@ -375,14 +384,6 @@ class SoficoContextEngine:
     def _question_count_for_document(self, filename: str, questions: List[Dict[str, Any]]) -> int:
         prefix = f"{filename}#"
         return sum(1 for question in questions if str(question.get("id", "")).startswith(prefix))
-
-    def _load_tutor_config(self, user_id: str) -> Dict[str, Any]:
-        if not self.data_service or not hasattr(self.data_service, "load_tutor_config"):
-            return {}
-        try:
-            return dict(self.data_service.load_tutor_config(user_id) or {})
-        except Exception:
-            return {}
 
     def _student_summary(self, student: StudentModel) -> Dict[str, Any]:
         return {

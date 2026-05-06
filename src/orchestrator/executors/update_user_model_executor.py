@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 import logging
 
+from services.tutor_config_service import TutorConfigService
+
 from .base import ExecutionResult
 
 logger = logging.getLogger(__name__)
@@ -119,16 +121,14 @@ class UpdateUserModelExecutor:
     ) -> str:
         bootstrap = ctx.bootstrap
         student = bootstrap.student_model
-        tutor_config = {}
-        if hasattr(ctx, "data_service") and hasattr(ctx.data_service, "load_tutor_config"):
-            try:
-                tutor_config = ctx.data_service.load_tutor_config(user_id) or {}
-            except Exception:
-                pass
-        tutor_name = str(tutor_config.get("name", "") or "Sofico").strip()
-        tutor_persona = str(tutor_config.get("persona", "") or "").strip()
-        identity_block = tutor_persona or (
-            f"{bootstrap.teacher_soul}\n\n## Identity Layer\n{bootstrap.identity_text}"
+        resolved_tutor = TutorConfigService(
+            getattr(ctx, "data_service", None),
+        ).resolve(user_id, bootstrap=bootstrap)
+        tutor_name = str(resolved_tutor.get("name", "") or "Sofico").strip()
+        identity_block = (
+            str(resolved_tutor.get("voice_prompt", "") or "").strip()
+            if resolved_tutor.get("customized")
+            else f"{bootstrap.teacher_soul}\n\n## Identity Layer\n{bootstrap.identity_text}"
         )
 
         if field and saved_values:
