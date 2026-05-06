@@ -17,6 +17,7 @@ class TutorConfigService:
     def __init__(self, data_service: Any, profile_service: Any = None):
         self.data_service = data_service
         self.profile_service = profile_service
+        self._resolved_cache: Dict[str, Dict[str, Any]] = {}
 
     def load_raw(self, user_id: str) -> Dict[str, Any]:
         """Load per-user tutor overrides from tutor.yaml when available."""
@@ -33,6 +34,11 @@ class TutorConfigService:
         if not self.data_service or not hasattr(self.data_service, "save_tutor_config"):
             raise RuntimeError("Data service does not support save_tutor_config")
         self.data_service.save_tutor_config(user_id, config)
+        self.invalidate(user_id)
+
+    def invalidate(self, user_id: str) -> None:
+        """Drop any cached resolution for this user (called after writes)."""
+        self._resolved_cache.pop(user_id, None)
 
     def resolve(
         self,
@@ -46,7 +52,14 @@ class TutorConfigService:
         1. `tutor.yaml` override if present
         2. legacy `profile.character` migrated once into `tutor.yaml`
         3. bootstrap defaults for a neutral new-user tutor
+
+        Result is cached per user for the process lifetime; `save()` and
+        `invalidate()` clear the cache on writes.
         """
+        cached = self._resolved_cache.get(user_id)
+        if cached is not None:
+            return cached
+
         raw = self.load_raw(user_id)
         if not raw and migrate_legacy:
             raw = self._migrate_legacy_profile_character(user_id, bootstrap) or {}
@@ -71,7 +84,7 @@ class TutorConfigService:
             source = "bootstrap"
             customized = False
 
-        return {
+        resolved = {
             "name": tutor_name,
             "persona": persona,
             "voice_preset": voice_preset,
@@ -79,6 +92,8 @@ class TutorConfigService:
             "customized": customized,
             "source": source,
         }
+        self._resolved_cache[user_id] = resolved
+        return resolved
 
     def _migrate_legacy_profile_character(
         self,

@@ -37,10 +37,16 @@ class ProfileService:
     - Strengths and growth areas
     """
 
-    def __init__(self, data_service=None):
+    def __init__(self, data_service=None, tutor_config_service=None):
         self.data_service = data_service
         self.profile_cache = {}  # Cache loaded profiles
-        self.tutor_config_service = TutorConfigService(data_service, profile_service=self)
+        self.tutor_config_service = tutor_config_service or TutorConfigService(
+            data_service, profile_service=self
+        )
+
+    def set_tutor_config_service(self, tutor_config_service) -> None:
+        """Late-bind the shared TutorConfigService when constructed by SessionController."""
+        self.tutor_config_service = tutor_config_service
 
     def load_profile(self, user_id: str) -> Dict[str, Any]:
         """

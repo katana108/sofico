@@ -440,7 +440,7 @@ If the recent history contains a line like [system-note] latest_intent=..., trea
             logger.warning(f"generate_session_closing failed: {e}")
             return "Good work today."
 
-    # ── Onboarding (used by onboarding_handler) ───────────────────────────────
+    # ── Onboarding (used by customization_handler) ───────────────────────────
 
     def generate_onboarding_opening(self, learner_name: str = "", is_update: bool = False) -> str:
         """Generate a warm onboarding opener."""

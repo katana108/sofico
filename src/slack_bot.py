@@ -13,12 +13,13 @@ from slack_bolt.adapter.socket_mode import SocketModeHandler
 from handlers.study_handler import StudyHandler
 from handlers.upload_handler import UploadHandler
 from handlers.progress_handler import ProgressHandler
-from handlers.onboarding_handler import OnboardingHandler
+from handlers.customization_handler import CustomizationHandler
 from handlers.explanation_handler import ExplanationHandler
 from handlers.curriculum_handler import CurriculumHandler
 from services.sm2_service import SM2Service
 from services.session_response_service import SessionResponseService
 from services.profile_service import ProfileService
+from services.tutor_config_service import TutorConfigService
 from services.conversation_memory_service import ConversationMemoryService
 from orchestrator import ConversationState, SofiOrchestrator, SoficoOnboardingFlow, TurnContext
 from orchestrator.session_controller import SessionController
@@ -47,6 +48,11 @@ class SofiSlackBot:
 
         self.sm2_service = SM2Service()
         self.profile_service = ProfileService(data_service=self.data_service)
+        self.tutor_config_service = TutorConfigService(
+            data_service=self.data_service,
+            profile_service=self.profile_service,
+        )
+        self.profile_service.set_tutor_config_service(self.tutor_config_service)
         self.memory_service = ConversationMemoryService(data_service=self.data_service)
         self.session_response_service = SessionResponseService(
             data_service=self.data_service,
@@ -57,6 +63,7 @@ class SofiSlackBot:
             memory_service=self.memory_service,
             data_service=self.data_service,
             session_response_service=self.session_response_service,
+            tutor_config_service=self.tutor_config_service,
         )
         self.sofico_onboarding = SoficoOnboardingFlow(
             student_model_store=self.sofico_orchestrator.bootstrap_loader.student_model_store,
@@ -77,10 +84,11 @@ class SofiSlackBot:
         self.progress_handler = ProgressHandler(
             gitlab_service=self.data_service
         )
-        self.onboarding_handler = OnboardingHandler(
+        self.customization_handler = CustomizationHandler(
             data_service=self.data_service,
             profile_service=self.profile_service,
-            session_response_service=self.session_response_service
+            session_response_service=self.session_response_service,
+            tutor_config_service=self.tutor_config_service,
         )
         self.explanation_handler = ExplanationHandler(
             data_service=self.data_service,
@@ -242,12 +250,12 @@ class SofiSlackBot:
         # ── FIRST: Active tutor customization takes priority ──────────────────
         # Check customization BEFORE timeout — timeout generates a 6-second API call
         # which causes a noticeable delay and makes users re-send messages.
-        customization_active = self.onboarding_handler.is_active(user)
-        onboarding_notice = self.onboarding_handler.take_state_notice(user)
+        customization_active = self.customization_handler.is_active(user)
+        onboarding_notice = self.customization_handler.take_state_notice(user)
         if customization_active:
             mode_request = self._classify_active_mode_shift(user, raw_text_stripped, normalized_text, "customize")
             if mode_request and mode_request["kind"] == "explicit":
-                self.onboarding_handler.persist_partial_profile(user)
+                self.customization_handler.persist_partial_profile(user)
                 self._dispatch_direct_action(mode_request["action"], mode_request.get("params", {}), event, user, memory_say)
                 return
             if mode_request and mode_request["kind"] == "ambiguous":
@@ -256,14 +264,14 @@ class SofiSlackBot:
                 return
 
             if self._should_bypass_update_onboarding(user, normalized_text):
-                self.onboarding_handler.persist_partial_profile(user)
+                self.customization_handler.persist_partial_profile(user)
             else:
                 self.memory_service.add_message(user, "user", raw_text_stripped)
                 if normalized_text in ["skip setup", "skip", "skip onboarding", "skip customization"]:
-                    self.onboarding_handler.clear(user)
+                    self.customization_handler.clear(user)
                     memory_say("No problem. We can change my teaching style later whenever you want.")
                     return
-                self.onboarding_handler.handle(event, memory_say)
+                self.customization_handler.handle(event, memory_say)
                 return
 
         # ── Memory: check timeout, add to buffer ─────────────────────────────
@@ -462,7 +470,7 @@ class SofiSlackBot:
                     "updated_at": datetime.now().isoformat(),
                 }
             )
-            self.onboarding_handler.start(user, say, is_update=True, opening=sofi_message or None)
+            self.customization_handler.start(user, say, is_update=True, opening=sofi_message or None)
             return
 
         if action == "curriculum":
@@ -493,7 +501,7 @@ class SofiSlackBot:
             history = self.memory_service.get_history(user_id)
             # Convert memory history format to the format _extract_name_from_history expects
             msgs = [{"role": m.get("role", "user"), "content": m.get("content", "")} for m in history]
-            name = self.onboarding_handler._extract_name_from_history(msgs)
+            name = self.customization_handler._extract_name_from_history(msgs)
             if not name:
                 return
             from datetime import date
@@ -667,7 +675,7 @@ class SofiSlackBot:
 
     def _should_bypass_update_onboarding(self, user_id: str, text: str) -> bool:
         """Let task requests escape a stale profile-update flow instead of being trapped inside it."""
-        session = self.onboarding_handler.active_onboardings.get(user_id, {})
+        session = self.customization_handler.active_onboardings.get(user_id, {})
         if not session.get("is_update"):
             return False
 
@@ -815,7 +823,7 @@ class SofiSlackBot:
         topic = post_action.get("topic")
 
         if action == "customize":
-            self.onboarding_handler.start(user_id, say, is_update=True)
+            self.customization_handler.start(user_id, say, is_update=True)
             return
 
         if action == "quiz":
@@ -893,6 +901,7 @@ class SofiSlackBot:
             study_handler=self.study_handler,
             progress_handler=self.progress_handler,
             curriculum_handler=self.curriculum_handler,
+            tutor_config_service=self.tutor_config_service,
             source="slack",
             include_debug=False,
         )

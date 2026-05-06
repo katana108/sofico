@@ -22,10 +22,17 @@ from services.tutor_config_service import TutorConfigService
 class LearnerBriefService:
     """Synthesize one learner brief for runtime use."""
 
-    def __init__(self, data_service: Any, profile_service: Any = None):
+    def __init__(
+        self,
+        data_service: Any,
+        profile_service: Any = None,
+        tutor_config_service: Any = None,
+    ):
         self.data_service = data_service
         self.profile_service = profile_service
-        self.tutor_config_service = TutorConfigService(data_service, profile_service=profile_service)
+        self.tutor_config_service = tutor_config_service or TutorConfigService(
+            data_service, profile_service=profile_service
+        )
 
     def build(
         self,
@@ -84,7 +91,6 @@ class LearnerBriefService:
             "style": {
                 "tutor_name": str(resolved_tutor.get("name", "") or "Sofico"),
                 "archetype": str(resolved_tutor.get("voice_preset", "") or "sophia"),
-                "persona_description": resolved_tutor.get("persona"),
                 "voice_prompt": str(resolved_tutor.get("voice_prompt", "") or ""),
                 "tutor_customized": bool(resolved_tutor.get("customized")),
                 "tutor_source": str(resolved_tutor.get("source", "") or "bootstrap"),

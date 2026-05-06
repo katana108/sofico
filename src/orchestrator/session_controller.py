@@ -68,6 +68,7 @@ class SessionController:
         study_handler: Optional[StudyHandler] = None,
         progress_handler: Optional[ProgressHandler] = None,
         curriculum_handler: Optional[CurriculumHandler] = None,
+        tutor_config_service: Optional[TutorConfigService] = None,
         source: str = "cli",
         include_debug: bool = True,
     ):
@@ -84,25 +85,31 @@ class SessionController:
             memory_service=self.memory_service,
         )
         self.artifact_store = artifact_store or ArtifactStore(self.project_root)
+        self.tutor_config_service = tutor_config_service or TutorConfigService(
+            self.data_service,
+            profile_service=self.profile_service,
+        )
+        # Late-bind shared TutorConfigService so ProfileService stops creating its own.
+        if hasattr(self.profile_service, "set_tutor_config_service"):
+            self.profile_service.set_tutor_config_service(self.tutor_config_service)
         self.learner_brief_service = LearnerBriefService(
             data_service=self.data_service,
             profile_service=self.profile_service,
-        )
-        self.tutor_config_service = TutorConfigService(
-            self.data_service,
-            profile_service=self.profile_service,
+            tutor_config_service=self.tutor_config_service,
         )
         self.orchestrator = orchestrator or SofiOrchestrator(
             data_service=self.data_service,
             memory_service=self.memory_service,
             session_response_service=self.session_response_service,
             learner_brief_service=self.learner_brief_service,
+            tutor_config_service=self.tutor_config_service,
             project_root=self.project_root,
         )
         if not getattr(self.orchestrator, "learner_brief_service", None):
             self.orchestrator.learner_brief_service = self.learner_brief_service
         if getattr(self.orchestrator, "context_engine", None):
             self.orchestrator.context_engine.learner_brief_service = self.learner_brief_service
+            self.orchestrator.context_engine.tutor_config_service = self.tutor_config_service
         self.onboarding_flow = onboarding_flow or SoficoOnboardingFlow(
             student_model_store=self.orchestrator.bootstrap_loader.student_model_store,
             profile_service=self.profile_service,
@@ -301,6 +308,7 @@ class SessionController:
             topic_synthesis_service=self.topic_synthesis_service,
             library_maintenance_service=self.library_maintenance_service,
             learner_brief_service=self.learner_brief_service,
+            tutor_config_service=self.tutor_config_service,
             hooks=self._build_controller_hooks(),
         )
 

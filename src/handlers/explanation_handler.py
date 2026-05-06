@@ -260,10 +260,7 @@ class ExplanationHandler:
 
         style_brief = learner_brief.get("style", {}) or {}
         tutor_name = style_brief.get("tutor_name") or "Sofico"
-        persona_description = style_brief.get("persona_description")
         voice_prompt = style_brief.get("voice_prompt")
-        if persona_description is None:
-            persona_description = None
         name = learner_brief.get("learner_name") or profile.get("metadata", {}).get("learner_name", "")
         motivation = style_brief.get("motivation") or profile.get("motivations", {}).get("primary", "curiosity")
         style = (
@@ -288,7 +285,6 @@ class ExplanationHandler:
 
         voice_block = (
             str(voice_prompt or "").strip()
-            or persona_description
             or "You are Sofico. Be clear, grounded, warm without being sugary, and genuinely useful."
         )
 

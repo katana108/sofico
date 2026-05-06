@@ -1,5 +1,5 @@
 """
-Onboarding Handler
+Customization Handler
 LLM-driven conversational customization flow. No state machine — Claude conducts
 a natural conversation and extracts preference data when it has enough.
 
@@ -109,7 +109,7 @@ ERROR_STYLE_MAP = {
 }
 
 
-class OnboardingHandler:
+class CustomizationHandler:
     """
     Manages conversational profile setup using Claude.
     No state machine — the LLM conducts the conversation and signals
@@ -118,10 +118,11 @@ class OnboardingHandler:
     active_onboardings: user_id → { history: [...], is_update: bool }
     """
 
-    def __init__(self, data_service, profile_service, session_response_service=None):
+    def __init__(self, data_service, profile_service, session_response_service=None, tutor_config_service=None):
         self.data_service = data_service
         self.profile_service = profile_service
         self.response_service = session_response_service
+        self.tutor_config_service = tutor_config_service
         self.active_onboardings: Dict[str, Dict[str, Any]] = {}
         self._state_notices: Dict[str, str] = {}
         self.client = anthropic.Anthropic(api_key=os.getenv("ANTHROPIC_API_KEY"))
@@ -603,7 +604,9 @@ class OnboardingHandler:
                 "customized_at": datetime.now().isoformat(),
                 "source": "customized_via_preferences_flow",
             }
-            if hasattr(self.data_service, "save_tutor_config"):
+            if self.tutor_config_service is not None:
+                self.tutor_config_service.save(user_id, tutor_override)
+            elif hasattr(self.data_service, "save_tutor_config"):
                 self.data_service.save_tutor_config(user_id, tutor_override)
             self.profile_service.invalidate_cache(user_id)
             logger.info(f"Saved customization profile for {user_id}")

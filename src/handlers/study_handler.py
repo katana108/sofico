@@ -53,11 +53,11 @@ class StudyHandler:
         try:
             self.response_service.profile_service.load_profile(user)
             archetype = style_brief.get("archetype") or "sophia"
-            persona_description = style_brief.get("voice_prompt") or style_brief.get("persona_description")
+            persona_description = style_brief.get("voice_prompt")
             communication_style = self.response_service.profile_service.get_communication_style(user)
         except Exception:
             archetype = style_brief.get("archetype") or "sophia"
-            persona_description = style_brief.get("voice_prompt") or style_brief.get("persona_description")
+            persona_description = style_brief.get("voice_prompt")
             communication_style = {}
 
         communication_style = {
@@ -684,7 +684,7 @@ class StudyHandler:
             close_tutor_name = (learner_brief.get("style", {}) or {}).get("tutor_name") or "Sofico"
             if learner_brief:
                 style_brief = learner_brief.get("style", {}) or {}
-                close_persona = style_brief.get("voice_prompt") or style_brief.get("persona_description")
+                close_persona = style_brief.get("voice_prompt")
             end_msg = self.response_service.generate_session_closing(
                 avg_score,
                 topics_in_session,
@@ -779,7 +779,7 @@ class StudyHandler:
             style_brief = learner_brief.get("style", {}) or {}
             profile = self.response_service.profile_service.load_profile(user)
             tutor_name = style_brief.get("tutor_name") or "Sofico"
-            persona_description = style_brief.get("voice_prompt") or style_brief.get("persona_description")
+            persona_description = style_brief.get("voice_prompt")
             motivation = style_brief.get("motivation") or profile.get("motivations", {}).get("primary", "curiosity")
             name = learner_brief.get("learner_name") or profile.get("metadata", {}).get("learner_name", "Learner")
             motivation_styles = {

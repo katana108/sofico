@@ -97,6 +97,7 @@ class SoficoContextEngine:
         memory_service: Any = None,
         artifact_store: Optional[ArtifactStore] = None,
         learner_brief_service: Any = None,
+        tutor_config_service: Any = None,
         max_recent_messages: int = 10,
     ):
         self.bootstrap_loader = bootstrap_loader
@@ -105,7 +106,7 @@ class SoficoContextEngine:
         self.memory_service = memory_service
         self.artifact_store = artifact_store or ArtifactStore(bootstrap_loader.project_root)
         self.learner_brief_service = learner_brief_service
-        self.tutor_config_service = TutorConfigService(data_service)
+        self.tutor_config_service = tutor_config_service or TutorConfigService(data_service)
         self.max_recent_messages = max_recent_messages
 
     def ingest(self, turn: TurnContext, state: ConversationState) -> Dict[str, Any]:
@@ -146,12 +147,7 @@ class SoficoContextEngine:
             except Exception:
                 learner_brief = {}
 
-        tutor_resolver = (
-            getattr(self.learner_brief_service, "tutor_config_service", None)
-            if self.learner_brief_service
-            else None
-        ) or self.tutor_config_service
-        tutor = tutor_resolver.resolve(turn.user_id, bootstrap=bootstrap)
+        tutor = self.tutor_config_service.resolve(turn.user_id, bootstrap=bootstrap)
         return SoficoContextPacket(
             turn={
                 "user_id": turn.user_id,
