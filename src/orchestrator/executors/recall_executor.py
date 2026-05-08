@@ -12,7 +12,8 @@ class RecallExecutor:
 
     def execute(self, ctx, decision):
         intent = str(getattr(decision, "intent", "") or "")
-        output = ctx.hooks.recall_recent_context(intent=intent)
+        user_message = str(getattr(ctx.turn, "message", "") or "")
+        output = ctx.hooks.compose_recall_reply(user_message, intent)
         return ExecutionResult(
             capability=self.capability_name,
             messages=[output],

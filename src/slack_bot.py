@@ -21,6 +21,9 @@ from services.session_response_service import SessionResponseService
 from services.profile_service import ProfileService
 from services.tutor_config_service import TutorConfigService
 from services.conversation_memory_service import ConversationMemoryService
+from services.consolidator_service import ConsolidatorService
+from services.observation_service import ObservationService
+from services.scheduler_service import SchedulerService
 from orchestrator import ConversationState, SofiOrchestrator, SoficoOnboardingFlow, TurnContext
 from orchestrator.session_controller import SessionController
 
@@ -106,6 +109,18 @@ class SofiSlackBot:
         self._pending_preference_updates: dict = {}
         self._temporary_preference_overrides: dict = {}
         self._sofico_sessions: dict = {}
+
+        # Theory-of-mind: per-turn observer + daily consolidator + scheduler.
+        self.observation_service = ObservationService(data_service=self.data_service)
+        self.consolidator_service = ConsolidatorService(
+            student_model_store=self.sofico_orchestrator.bootstrap_loader.student_model_store,
+            observation_service=self.observation_service,
+            data_service=self.data_service,
+        )
+        self.scheduler_service = SchedulerService(
+            consolidator=self.consolidator_service,
+            learners_root=self.observation_service.learners_root,
+        )
 
         # Register event handlers
         self._register_handlers()
@@ -902,6 +917,7 @@ class SofiSlackBot:
             progress_handler=self.progress_handler,
             curriculum_handler=self.curriculum_handler,
             tutor_config_service=self.tutor_config_service,
+            observation_service=self.observation_service,
             source="slack",
             include_debug=False,
         )
@@ -942,5 +958,9 @@ class SofiSlackBot:
     def run(self):
         """Start the bot"""
         logger.info("Sofi is starting...")
+        try:
+            self.scheduler_service.start()
+        except Exception as exc:
+            logger.error("Failed to start scheduler: %s", exc, exc_info=True)
         handler = SocketModeHandler(self.app, os.getenv("SLACK_APP_TOKEN"))
         handler.start()

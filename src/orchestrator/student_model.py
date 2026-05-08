@@ -33,7 +33,26 @@ STUDENT_MEMORY_SECTIONS = {
     "inferred_profile",
     "progress_patterns",
     "relationship_memory",
+    "emotional_landscape",
+    "motivations",
+    "limitations",
+    "self_narrative",
+    "life_context",
+    "values",
+    "relationship_dynamics",
+    "unspoken",
 }
+
+THEORY_OF_MIND_SECTIONS = (
+    "emotional_landscape",
+    "motivations",
+    "limitations",
+    "self_narrative",
+    "life_context",
+    "values",
+    "relationship_dynamics",
+    "unspoken",
+)
 
 
 def utc_now_iso() -> str:
@@ -82,6 +101,14 @@ class StudentModel:
     inferred_profile: List[StudentMemoryEntry] = field(default_factory=list)
     progress_patterns: List[StudentMemoryEntry] = field(default_factory=list)
     relationship_memory: List[StudentMemoryEntry] = field(default_factory=list)
+    emotional_landscape: List[StudentMemoryEntry] = field(default_factory=list)
+    motivations: List[StudentMemoryEntry] = field(default_factory=list)
+    limitations: List[StudentMemoryEntry] = field(default_factory=list)
+    self_narrative: List[StudentMemoryEntry] = field(default_factory=list)
+    life_context: List[StudentMemoryEntry] = field(default_factory=list)
+    values: List[StudentMemoryEntry] = field(default_factory=list)
+    relationship_dynamics: List[StudentMemoryEntry] = field(default_factory=list)
+    unspoken: List[StudentMemoryEntry] = field(default_factory=list)
     metadata: Dict[str, Any] = field(default_factory=dict)
 
 
@@ -268,8 +295,16 @@ class StudentModelStore:
             inferred_profile=[],
             progress_patterns=[],
             relationship_memory=[],
+            emotional_landscape=[],
+            motivations=[],
+            limitations=[],
+            self_narrative=[],
+            life_context=[],
+            values=[],
+            relationship_dynamics=[],
+            unspoken=[],
             metadata={
-                "schema_version": 1,
+                "schema_version": 2,
                 "created_at": now,
                 "last_updated": now,
             },
@@ -286,6 +321,8 @@ class StudentModelStore:
         model.inferred_profile = self._parse_entries(data.get("inferred_profile", []), "inferred_profile")
         model.progress_patterns = self._parse_entries(data.get("progress_patterns", []), "progress_patterns")
         model.relationship_memory = self._parse_entries(data.get("relationship_memory", []), "relationship_memory")
+        for section in THEORY_OF_MIND_SECTIONS:
+            setattr(model, section, self._parse_entries(data.get(section, []), section))
         model.metadata = self._merged_metadata(model.metadata, data.get("metadata", {}))
         return model
 
@@ -314,15 +351,18 @@ class StudentModelStore:
 
     def _to_dict(self, model: StudentModel) -> Dict[str, Any]:
         """Convert the student model to a YAML-safe dict."""
-        return {
+        out: Dict[str, Any] = {
             "identity": model.identity,
             "goals_and_constraints": model.goals_and_constraints,
             "stated_preferences_about_self": model.stated_preferences_about_self,
             "inferred_profile": [asdict(entry) for entry in model.inferred_profile],
             "progress_patterns": [asdict(entry) for entry in model.progress_patterns],
             "relationship_memory": [asdict(entry) for entry in model.relationship_memory],
-            "metadata": model.metadata,
         }
+        for section in THEORY_OF_MIND_SECTIONS:
+            out[section] = [asdict(entry) for entry in getattr(model, section, [])]
+        out["metadata"] = model.metadata
+        return out
 
     def _append_entry(self, model: StudentModel, update: StudentMemoryUpdate) -> StudentMemoryEntry:
         """Create a fresh active memory entry."""

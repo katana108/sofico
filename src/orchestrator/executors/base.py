@@ -32,6 +32,7 @@ class ControllerHooks:
     compose_teacher_reply: Callable[[str, str, OrchestratorBootstrapContext], str]
     show_artifacts: Callable[[str], List[str]]
     recall_recent_context: Callable[[], str]
+    compose_recall_reply: Callable[[str, str], str]
     try_answer_from_matching_document: Callable[[str, str, Dict[str, Any], OrchestratorBootstrapContext], List[str]]
     refresh_focus_from_message: Callable[[str], None]
     save_student_model: Callable[[Any], None]

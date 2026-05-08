@@ -6,10 +6,14 @@ transport like the terminal harness or Slack adapter.
 
 from __future__ import annotations
 
+import logging
+import threading
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
+
+logger = logging.getLogger(__name__)
 
 from handlers.curriculum_handler import CurriculumHandler
 from handlers.explanation_handler import ExplanationHandler
@@ -28,6 +32,7 @@ from services.profile_service import ProfileService
 from services.research_service import ResearchService
 from services.session_response_service import SessionResponseService
 from services.learner_brief_service import LearnerBriefService
+from services.observation_service import ObservationService
 from services.topic_corpus_service import TopicCorpusService
 from services.topic_synthesis_service import TopicSynthesisService
 from services.tutor_config_service import TutorConfigService
@@ -69,6 +74,7 @@ class SessionController:
         progress_handler: Optional[ProgressHandler] = None,
         curriculum_handler: Optional[CurriculumHandler] = None,
         tutor_config_service: Optional[TutorConfigService] = None,
+        observation_service: Optional[ObservationService] = None,
         source: str = "cli",
         include_debug: bool = True,
     ):
@@ -167,6 +173,9 @@ class SessionController:
         )
         self.research_service = ResearchService(
             model=self.session_response_service.model,
+        )
+        self.observation_service = observation_service or ObservationService(
+            data_service=self.data_service,
         )
 
         self.state = self._load_conversation_state()
@@ -277,7 +286,33 @@ class SessionController:
         outputs = [f"[capability] {execution.capability}"] if self.include_debug else []
         outputs.extend(self._render_executor_messages(execution.messages))
         outputs.extend(execution.extra_outputs)
+
+        self._fire_observer_async(user_input, execution.messages)
         return outputs
+
+    def _fire_observer_async(self, user_message: str, assistant_messages: List[str]) -> None:
+        """Run the per-turn observer in a daemon thread so it never blocks the reply.
+
+        Failures are logged but never propagate — observation is best-effort.
+        """
+        message = (user_message or "").strip()
+        if not message:
+            return
+        joined_reply = "\n\n".join(
+            self._strip_transport_prefix(msg) for msg in (assistant_messages or []) if msg
+        )
+
+        def _run():
+            try:
+                self.observation_service.observe(
+                    user_id=self.user_id,
+                    user_message=message,
+                    assistant_reply=joined_reply,
+                )
+            except Exception as exc:
+                logger.warning(f"observation_service failed: {exc}")
+
+        threading.Thread(target=_run, daemon=True, name="sofico-observer").start()
 
     def _build_executor_context(
         self,
@@ -387,6 +422,9 @@ class SessionController:
             ),
             recall_recent_context=lambda intent="": self._strip_transport_prefix(
                 self._recall_recent_context(intent=intent)
+            ),
+            compose_recall_reply=lambda user_message, intent="": self._strip_transport_prefix(
+                self._compose_recall_reply(user_message=user_message, intent=intent)
             ),
             try_answer_from_matching_document=lambda user_input, capability, result, bootstrap: self._strip_transport_prefixes(
                 self._try_answer_from_matching_document(
@@ -1522,82 +1560,130 @@ Rules:
         return list(dict.fromkeys(term for term in terms if len(term) >= 4))
 
     def _recall_recent_context(self, intent: str = "") -> str:
-        """Answer what we were doing, or render the learner's profile for self-inquiries."""
-        # LLM intent is the primary signal — use it directly when available.
-        if intent == "user_self_inquiry":
-            return self._render_user_profile()
+        """Build a compact breadcrumb of recent activity for background prompt inclusion.
 
-        # Fallback: keyword detection on the most recent user message.
-        history = self.memory_service.get_history(self.user_id)
-        last_user_msg = next(
-            (m.get("content", "") for m in reversed(history) if m.get("role") == "user"), ""
-        )
-        self_inquiry_signals = (
-            "what do you know about me",
-            "what you know about me",
-            "what do you remember about me",
-            "what do you remember",
-            "remember about me",
-            "tell me about me",
-            "tell me about yourself",
-            "who am i",
-            "what am i",
-            "my profile",
-            "my persona",
-            "about my persona",
-            "my learning profile",
-            "my learning history",
-            "my goals",
-            "what are my goals",
-            "about yourself",
-        )
-        if any(signal in last_user_msg.lower() for signal in self_inquiry_signals):
-            return self._render_user_profile()
-
+        Used by topic_synthesis / research executors when they want a short summary of
+        what the learner has been doing. NOT user-facing — for that, see
+        ``_compose_recall_reply`` which runs the full LLM composer.
+        """
         focus = self.state.current_focus
         metadata = self.state.metadata or {}
         memory = self.data_service.load_memory(self.user_id)
         sessions = memory.get("session_history", []) if isinstance(memory, dict) else []
 
         parts: list[str] = []
-
-        # Most recent meaningful activity (quiz / explain / research take priority
-        # over document_answer — see _ACTIVITY_PRIORITY in _set_activity_metadata)
         last_summary = metadata.get("last_activity_summary", "")
-        last_kind = metadata.get("last_activity_kind", "")
         if last_summary:
             parts.append(last_summary)
-
-        # Current focus — only add doc_title if it's not already in last_summary
         if focus and focus.topic:
             doc_title = (focus.metadata or {}).get("document_title", "")
             if doc_title and doc_title.lower() not in (last_summary or "").lower():
-                parts.append(f"We were looking at *{doc_title}*.")
-            elif not doc_title and (last_kind not in ("explain", "review") or not last_summary):
-                parts.append(f"Last topic: *{focus.topic}*.")
-
-        # Previous session summary — only show if there's nothing more recent above
+                parts.append(f"We were looking at {doc_title}.")
+            elif not doc_title and not last_summary:
+                parts.append(f"Last topic: {focus.topic}.")
         if not parts and sessions:
             latest_session = sessions[-1]
-            summary = latest_session.get("summary", "")
-            topics_str = ", ".join(latest_session.get("topics", []) or [])
+            summary = (latest_session.get("summary") or "").strip()
             if summary:
+                topics_str = ", ".join(latest_session.get("topics", []) or [])
                 label = f"From last session ({topics_str})" if topics_str else "From last session"
                 parts.append(f"{label}: {summary}")
+        return " ".join(parts)
 
-        if not parts:
-            available_topics = [
-                t for t in (self.data_service.get_available_topics(self.user_id) or [])
-                if len(t) <= 60 and self._is_clean_topic_slug(t)
-            ]
-            if available_topics:
-                return "I don't have a recent activity breadcrumb, but your saved topics are: " + ", ".join(available_topics[-8:]) + ". Want to pick up where we left off?"
-            return "I don't have anything saved about recent activity yet — what would you like to work on?"
+    def _compose_recall_reply(self, user_message: str, intent: str = "") -> str:
+        """Compose a Sofico-voiced reply to identity / recall / self-inquiry questions.
 
-        response = " ".join(parts)
+        One LLM call, all available context as a packet. No keyword detection,
+        no template branches, no canned tail. Replaces the old breadcrumb +
+        boilerplate path.
+        """
+        bootstrap = self.orchestrator.bootstrap_loader.load_context(self.user_id)
+        learner_brief = self.learner_brief_service.build(
+            self.user_id, student_model=bootstrap.student_model, bootstrap=bootstrap
+        )
+        learner_block = str(learner_brief.get("prompt_block", "") or "").strip()
+
+        focus = self.state.current_focus
+        metadata = self.state.metadata or {}
+        memory = self.data_service.load_memory(self.user_id) or {}
+        sessions = (memory.get("session_history") or [])[-3:]
+
+        available_topics = [
+            t for t in (self.data_service.get_available_topics(self.user_id) or [])
+            if len(t) <= 60 and self._is_clean_topic_slug(t)
+        ][-10:]
+
+        resolved_tutor = self.tutor_config_service.resolve(self.user_id, bootstrap=bootstrap)
+        tutor_name = str(resolved_tutor.get("name", "") or "Sofico").strip() or "Sofico"
+        voice_block = (
+            str(resolved_tutor.get("voice_prompt", "") or "").strip()
+            if resolved_tutor.get("customized")
+            else f"{bootstrap.teacher_soul}\n\n## Identity Layer\n{bootstrap.identity_text}"
+        )
+
+        ctx_parts: list[str] = []
+        ctx_parts.append(f"Your name: {tutor_name}")
+        if learner_block:
+            ctx_parts.append(f"What you know about the learner:\n{learner_block}")
         if focus and focus.topic:
-            response += "\n\nWant to continue? Say `explain it`, `quiz me`, or `show my notes`."
-        return response
+            doc_title = (focus.metadata or {}).get("document_title", "")
+            ctx_parts.append(f"Current focus: {focus.topic}" + (f" (looking at: {doc_title})" if doc_title else ""))
+        last_activity = metadata.get("last_activity_summary", "")
+        if last_activity:
+            ctx_parts.append(f"Last activity: {last_activity}")
+        if sessions:
+            recent = []
+            for s in sessions:
+                date = str(s.get("date", "") or "")
+                summary = str(s.get("summary", "") or "")[:200]
+                if summary:
+                    recent.append(f"  {date}: {summary}")
+            if recent:
+                ctx_parts.append("Recent sessions:\n" + "\n".join(recent))
+        if available_topics:
+            ctx_parts.append("Saved topics: " + ", ".join(available_topics))
+        if intent:
+            ctx_parts.append(f"Router hint (not authoritative): {intent}")
+
+        context_block = "\n\n".join(ctx_parts)
+
+        system = (
+            f"{voice_block}\n\n"
+            f"You are {tutor_name}. The learner has asked something about themselves, "
+            f"about you, or about your shared history. Compose a natural, conversational "
+            f"reply using the context below.\n\n"
+            f"Rules:\n"
+            f"- Speak in your own voice. Don't recite the context as a database dump.\n"
+            f"- If they ask your name, say your name.\n"
+            f"- If they ask what you know about them, synthesize honestly from the context.\n"
+            f"- If they ask what you were doing together, draw from focus / last activity / sessions.\n"
+            f"- If they ask several things at once, answer all of them naturally.\n"
+            f"- Don't append boilerplate menus or 'Say X, Y, or Z' suggestions.\n"
+            f"- If you don't know something, say so plainly.\n"
+            f"- No stage directions, no JSON, no meta-commentary.\n\n"
+            f"Context:\n{context_block}"
+        )
+
+        try:
+            resp = self.session_response_service.client.messages.create(
+                model=self.session_response_service.model,
+                max_tokens=400,
+                system=system,
+                messages=[{"role": "user", "content": user_message or "(no message provided)"}],
+            )
+            return "".join(b.text for b in resp.content if hasattr(b, "text")).strip()
+        except Exception as exc:
+            logger.warning(f"_compose_recall_reply failed: {exc}")
+            fallback: list[str] = [f"I'm {tutor_name}."]
+            breadcrumb = self._recall_recent_context()
+            if breadcrumb:
+                fallback.append(breadcrumb)
+            if learner_block:
+                fallback.append("Here's what I have on you:")
+                fallback.append(learner_block)
+            else:
+                fallback.append("I don't have much on you yet — tell me what you're working on.")
+            return "\n\n".join(fallback)
 
     _GARBLED_SLUG_WORDS = frozenset({"wait", "let", "re", "hmm", "ok", "actually", "carefully", "note"})
 
@@ -1605,79 +1691,6 @@ Rules:
         """Return False if the slug looks like it contains LLM reasoning leakage."""
         words = topic.split("-")
         return not any(w in self._GARBLED_SLUG_WORDS for w in words)
-
-    def _render_user_profile(self) -> str:
-        """Generate a natural Sofico-voiced reply about what she knows about the learner."""
-        bootstrap = self.orchestrator.bootstrap_loader.load_context(self.user_id)
-        student = bootstrap.student_model
-        identity = getattr(student, "identity", {}) or {}
-        goals = getattr(student, "goals_and_constraints", {}) or {}
-        preferences = getattr(student, "stated_preferences_about_self", {}) or {}
-        inferred = [
-            entry.summary
-            for entry in getattr(student, "inferred_profile", []) or []
-            if getattr(entry, "status", "active") == "active"
-            and getattr(entry, "summary", "")
-            and "--" not in getattr(entry, "summary", "")
-        ]
-        available_topics = [
-            t for t in (self.data_service.get_available_topics(self.user_id) or [])
-            if len(t) <= 60 and self._is_clean_topic_slug(t)
-        ]
-
-        name = identity.get("preferred_form_of_address") or identity.get("learner_name") or "you"
-        goal_list = goals.get("study_goals") or []
-        subjects = goals.get("preferred_subjects") or []
-        prefs = preferences.get("learning_preferences") or []
-
-        profile_data = []
-        if goal_list:
-            profile_data.append(f"Study goals: {', '.join(goal_list)}")
-        if subjects:
-            profile_data.append(f"Preferred subjects: {', '.join(subjects)}")
-        if prefs:
-            profile_data.append(f"Learning preferences: {', '.join(prefs)}")
-        if inferred:
-            profile_data.append(f"Observed patterns: {'; '.join(inferred[-3:])}")
-        if available_topics:
-            profile_data.append(f"Saved topics: {', '.join(available_topics[:8])}")
-
-        if not profile_data:
-            return "I don't have much on you yet. Tell me what you're working on and I'll start building a picture."
-
-        resolved_tutor = self.tutor_config_service.resolve(self.user_id, bootstrap=bootstrap)
-        tutor_name = str(resolved_tutor.get("name", "") or "Sofico").strip()
-        identity_block = (
-            str(resolved_tutor.get("voice_prompt", "") or "").strip()
-            if resolved_tutor.get("customized")
-            else f"{bootstrap.teacher_soul}\n\n## Identity Layer\n{bootstrap.identity_text}"
-        )
-
-        profile_text = "\n".join(f"- {line}" for line in profile_data)
-        system = (
-            f"{identity_block}\n\n"
-            f"Rules:\n"
-            f"- Sound like {tutor_name}.\n"
-            f"- Answer naturally and concisely — do NOT recite a bullet list verbatim. Synthesize.\n"
-            f"- You may mention a few items from the profile, but speak like a person, not a database.\n"
-            f"- No stage directions, no JSON, no meta-commentary.\n"
-            f"- End with something that invites action — what to work on, or whether to update the profile."
-        )
-        user_msg = (
-            f"The learner asked what you know about them. Here is their saved profile:\n"
-            f"{profile_text}\n\n"
-            f"Their name is {name}. Respond to their question in your own voice."
-        )
-        try:
-            resp = self.session_response_service.client.messages.create(
-                model=self.session_response_service.model,
-                max_tokens=300,
-                system=system,
-                messages=[{"role": "user", "content": user_msg}],
-            )
-            return "".join(b.text for b in resp.content if hasattr(b, "text")).strip()
-        except Exception:
-            return f"Here's what I have on {name}: " + "; ".join(profile_data[:4]) + "."
 
     def _should_continue_from_focus(self, user_input: str) -> bool:
         """Treat natural follow-up questions as explanation on the focused topic."""

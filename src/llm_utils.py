@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 MODEL_DEFAULT = "claude-sonnet-4-6"
+MODEL_HAIKU = "claude-haiku-4-5"
 
 
 def llm_text(response: Any, fallback: str = "") -> str:
