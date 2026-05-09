@@ -185,6 +185,7 @@ Examples:
 - "who am i" -> capability "recall_context", intent "user_self_inquiry".
 - "tell me about my learning profile" -> capability "recall_context", intent "user_self_inquiry".
 - "what is my persona / about my persona" -> capability "recall_context", intent "user_self_inquiry".
+- "who are you?" / "what are you?" / "tell me about yourself" / "what makes you special?" / "what's your deal?" -> capability "recall_context", intent "tutor_self_inquiry". These ask about the tutor, not a study topic — never inherit current focus to answer them.
 - "how am I doing?" -> capability "show_progress", intent "show_learning_progress".
 - "make me a study plan" -> capability "plan_study", intent "create_study_plan".
 - "notes please" or "show me the notes" when a paper is in focus -> capability "explain", intent "show_saved_notes".

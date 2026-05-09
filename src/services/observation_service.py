@@ -151,6 +151,12 @@ class ObservationService:
             "salience": str(envelope.get("salience", "low") or "low").lower(),
         }
         self._append_pending(user_id, record, learner_folder=learner_folder)
+        logger.info(
+            "observation staged for %s: salience=%s sections=%s",
+            user_id,
+            record["salience"],
+            [k for k, v in record["signals"].items() if v],
+        )
         return record
 
     def load_pending(self, user_id: str, learner_folder: Optional[str] = None) -> List[Dict[str, Any]]:
