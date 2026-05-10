@@ -11,9 +11,21 @@ class ArtifactExecutor:
     capability_name = "show_artifacts"
 
     def execute(self, ctx, decision):
-        outputs = ctx.hooks.show_artifacts(ctx.turn.message)
+        service = getattr(ctx, "artifact_view_service", None)
+        if not service:
+            return ExecutionResult(
+                capability=self.capability_name,
+                messages=["I know how to inspect saved materials, but the artifact view service is not wired in yet."],
+                messages_recorded=False,
+            )
+        outcome = service.handle_request(
+            user_id=ctx.turn.user_id,
+            user_input=ctx.turn.message,
+            current_focus=ctx.state.current_focus,
+        )
         return ExecutionResult(
             capability=self.capability_name,
-            messages=outputs,
+            messages=[outcome.message],
+            state_delta=outcome.state_delta or {},
             messages_recorded=False,
         )

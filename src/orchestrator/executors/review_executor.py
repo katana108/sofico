@@ -13,18 +13,20 @@ class ReviewExecutor:
 
     def execute(self, ctx, decision):
         user_id = ctx.turn.user_id
-        active = user_id in ctx.study_handler.active_sessions
+        workflow_service = getattr(ctx, "learning_workflow_service", None)
+        if not workflow_service:
+            return ExecutionResult(
+                capability=self.capability_name,
+                messages=["I know how to run a review session, but the learning workflow service is not wired in yet."],
+                messages_recorded=False,
+            )
 
-        if active:
-            if ctx.hooks.is_review_restart_request(ctx.turn.message):
-                ctx.study_handler.cancel_session(user_id)
-                outputs = ctx.hooks.start_review_session(ctx.turn.message)
-            elif not ctx.hooks.should_escape_active_review(ctx.turn.message):
-                outputs = ctx.hooks.handle_active_review(ctx.turn.message)
-            else:
-                outputs = ctx.hooks.start_review_session(ctx.turn.message)
-        else:
-            outputs = ctx.hooks.start_review_session(ctx.turn.message)
+        outcome = workflow_service.run_review_turn(
+            user_id=user_id,
+            user_input=ctx.turn.message,
+            current_focus=ctx.state.current_focus,
+            bootstrap=ctx.bootstrap,
+        )
 
         reflection_input = None
         if hasattr(ctx.study_handler, "take_last_completed_session"):
@@ -34,7 +36,8 @@ class ReviewExecutor:
 
         return ExecutionResult(
             capability=self.capability_name,
-            messages=outputs,
+            messages=outcome.messages,
+            state_delta=outcome.state_delta,
             reflection_input=reflection_input,
             messages_recorded=True,
         )

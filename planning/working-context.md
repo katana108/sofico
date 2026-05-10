@@ -1,6 +1,6 @@
 # Sofico Working Context
 
-Last updated: 2026-04-21
+Last updated: 2026-05-09
 
 ## Purpose
 
@@ -37,6 +37,185 @@ Main problem observed by user:
 - Sofi does not consistently feel like a good conversational agent
 - Some flows lead to dead ends, handler traps, or repeated prompts
 - Parts of the system feel brittle instead of smooth and companion-like
+
+## Current Architecture Checkpoint
+
+This section is the current truth for the latest refactor slice, even if older sections below still describe earlier phases.
+
+Current layered shape:
+
+```mermaid
+flowchart TB
+    subgraph L1["Layer 1: Channels"]
+        A["Slack / CLI"]
+    end
+
+    subgraph L2["Layer 2: Runtime Shell"]
+        B["SessionController"]
+    end
+
+    subgraph L3["Layer 3: Brain"]
+        C["SofiOrchestrator"]
+        D["ContextEngine"]
+        E["TurnInterpreter"]
+    end
+
+    subgraph L4["Layer 4: Capability Workers"]
+        F["Executors"]
+        G["Handlers + services"]
+    end
+
+    subgraph L5["Layer 5: Persistence"]
+        H["student_model / memory / tutor / documents / artifacts"]
+    end
+
+    A --> B --> C
+    C --> D --> E --> C
+    C --> F --> G --> H
+```
+
+Meaning:
+
+- `SessionController` should be the runtime shell:
+  it receives a turn, loads state, builds `ExecutorContext`, calls the orchestrator, applies `state_delta`, and persists state.
+- `SofiOrchestrator` should decide which capability runs.
+- executors should call services and handlers, not bounce back into the controller for domain thinking.
+
+### What changed in this slice
+
+Phase 1 of the Layer 2 thinning plan is now done:
+
+- added `src/services/recall_service.py`
+- moved recall/profile composition out of `SessionController`
+- removed recall-related controller hooks
+- wired `RecallService` into `ExecutorContext`
+- updated recall, research, and topic-synthesis executors to use the service directly
+
+Why this matters:
+
+- recall is a product/domain concept, not a runtime-shell mechanic
+- removing it from the controller makes Layer 2 more parsimonious
+- it narrows the `ControllerHooks` bridge
+
+Checkpoint result:
+
+- `src/orchestrator/session_controller.py` dropped from 2310 lines to 2179 lines in this slice
+- compile check passed for the touched files
+- direct smoke test of `RecallService` fallback passed:
+  when no LLM client is available, it still returns a sane answer using activity breadcrumb + learner brief
+
+Phase 2 is now also done:
+
+- added `src/services/reply_composer_service.py`
+- moved generic conversation reply composition out of `SessionController`
+- moved document-grounded answer composition out of `SessionController`
+- updated `ConversationExecutor` to call the reply composer directly
+- removed the `compose_teacher_reply` controller hook
+
+Why this matters:
+
+- `SessionController` should not be a hidden prompt engine
+- reply writing is domain logic, not runtime-shell mechanics
+- conversation and document-answer wording now have one dedicated home
+
+Checkpoint result after Phase 2:
+
+- `src/orchestrator/session_controller.py` dropped again, from 2179 lines to 2023 lines
+- `ControllerHooks` dropped from 19 callables to 18 in this slice
+- compile check passed for the touched files
+- repo-venv smoke check showed the new `ReplyComposerService` seam is wired correctly
+
+Known rough edge:
+
+- generic conversation fallback still returns a runtime-error sentence when no model client is available
+- this is inherited behavior, not a new regression from the refactor
+
+Phase 3 is now also done:
+
+- added `src/services/focus_service.py`
+- moved topic resolution, focus-object construction, ingest-focus updates, and activity-priority rules out of `SessionController`
+- rewired `ReplyComposerService` to use the same focus resolver, so generic replies and controller focus logic no longer guess topics separately
+- removed the old controller-owned focus cluster:
+  - topic resolution
+  - focus setters
+  - ingest focus application
+  - activity-priority bookkeeping
+
+Why this matters:
+
+- focus is where `"this"`, `"that paper"`, and current-topic continuity live
+- wrong-paper bugs often come from split focus logic
+- one bookmark-maker is better than three people stuffing receipts into different chapters
+
+Checkpoint result after Phase 3:
+
+- `src/orchestrator/session_controller.py` dropped again, from 2023 lines to 1968 lines
+- from the start of Layer 2 thinning, the controller is down from 2310 to 1968
+- `ControllerHooks` did not shrink in count in this slice, but one large cluster of focus logic left Layer 2 anyway
+- compile check passed for touched files
+- direct repo-venv smoke passed for:
+  - focus refresh from current topic
+  - ingest-driven focus change
+  - artifact/document focus construction
+
+Known boundary after Phase 3:
+
+- the `refresh_focus_from_message` hook still exists because it mutates live runtime state
+- that is acceptable for now, but later focus changes should increasingly arrive as explicit `state_delta` or dedicated workflow/service calls
+
+Phase 4 is now also done:
+
+- added `src/services/ingest_workflow_service.py`
+- moved ingest/capture heuristics, ingest result handling, pending-save conversation logic, and delayed explain-after-save logic out of `SessionController`
+- kept the actual live paste buffer in `SessionController`, because that is runtime shell state
+- updated executors to read ingest heuristics from the service instead of controller hooks
+
+Why this matters:
+
+- the ingest flow was a small state machine living inside the front desk
+- it mixed parsing, follow-up planning, save confirmation, and focus changes
+- now the controller mainly stores the clipboard, while the ingest service does the thinking
+
+Checkpoint result after Phase 4:
+
+- `src/orchestrator/session_controller.py` dropped from 1968 lines to 1669 lines
+- from the start of Layer 2 thinning, the controller is down from 2310 to 1669
+- `ControllerHooks` dropped from 18 callables to 15 in this slice
+- compile check passed for touched files
+- repo-venv smoke passed for:
+  - direct ingest with explain follow-up
+  - pending upload confirmation resolving into saved topic + explain follow-up
+
+Important subtle fix made during this slice:
+
+- finishing `/paste` returns early from `handle_input`, so it bypasses the usual end-of-turn persistence
+- the refactor now explicitly persists state after capture finalization
+
+Current Layer 2 truth:
+
+- hooks are now narrower and more runtime-oriented
+- reply composition, recall, focus logic, and ingest workflow no longer belong to the controller
+- the biggest remaining Layer 2 cluster is workflow coordination:
+  - active review/explanation continuation
+  - escape rules
+  - session starts
+
+### Current Layer 2 cleanup plan
+
+Approved extraction order:
+
+1. `RecallService` - done
+2. `ReplyComposerService` - done
+3. `FocusService` - done
+4. `IngestWorkflowService` - done
+5. `WorkflowCoordinator`
+
+Rule of thumb:
+
+- hooks may remain for runtime-state mutation
+- hooks should not remain for data reading + thinking + reply composition
+
+That is the current architectural direction for making `SessionController` truly thin.
 
 ## Problems Found So Far
 
@@ -1176,3 +1355,199 @@ Recommended next move:
   - stronger learner-model synthesis from `memory.yaml` into `student_model.yaml`
   - shared learner brief usage in generic converse path
   - gradual retirement of legacy profile-only prompt assembly
+
+## 2026-05-09 Layer 2 Thinning Checkpoint
+
+What changed:
+
+- Continued the `SessionController` thinning work in four structural slices:
+  - `src/services/recall_service.py`
+  - `src/services/reply_composer_service.py`
+  - `src/services/focus_service.py`
+  - `src/services/ingest_workflow_service.py`
+- Added a fifth slice for learning-mode workflow coordination:
+  - new `src/services/learning_workflow_service.py`
+- Moved review/explanation workflow logic out of `src/orchestrator/session_controller.py` and into the new learning workflow service:
+  - restart/escape decisions
+  - active review continuation
+  - active explanation continuation
+  - topic/document explanation start
+  - topic/document/topic-corpus review start
+- Executors now call the workflow service directly instead of boomeranging through controller hooks:
+  - `src/orchestrator/executors/review_executor.py`
+  - `src/orchestrator/executors/conversation_executor.py`
+- Shared exact-document notes/questions loading now lives with the workflow service and is reused by document-answer flow inside the controller.
+- `ControllerHooks` in `src/orchestrator/executors/base.py` is now a much smaller bridge:
+  - capture start
+  - ingest execution
+  - pending ingest confirmation
+  - artifact display
+  - document-answer helper
+  - focus refresh
+  - save student model
+
+Why this matters:
+
+- Layer 2 is now much closer to a real runtime shell instead of a hidden second brain.
+- The main anti-pattern we were removing was:
+  - executor -> hook -> controller -> domain logic
+- The cleaner shape is now:
+  - executor -> service -> state_delta -> controller applies runtime change
+- That is more parsimonious because the controller coordinates state, while services own feature thinking.
+
+Verification:
+
+- `py_compile` passed for:
+  - `src/services/learning_workflow_service.py`
+  - `src/orchestrator/session_controller.py`
+  - updated executors/base contracts
+- local runtime smoke passed:
+  - `SessionController` still constructs
+  - `learning_workflow_service` is wired
+  - hook bundle size is now 7
+
+Current numbers:
+
+- `src/orchestrator/session_controller.py`
+  - started this thinning sequence at about 2310 lines
+  - after focus/reply/recall/ingest cuts: 1669 lines
+  - after learning-workflow extraction: 1128 lines
+- `ControllerHooks`
+  - started at 19 callables
+  - now 7 callables
+
+What still remains in Layer 2:
+
+- artifact display still goes through a hook and controller-owned wrapper
+- document-answer path is still controller-owned
+- batch confirmation and some transport-oriented confirmation flow still live here
+- observer sidecar and persistence are still correctly controller-owned
+
+Recommended next move:
+
+- Slack-test the new thinner runtime on real flows:
+  - `show notes for Ward -> go on -> quiz me on this`
+  - `quiz me on my consciousness papers`
+  - upload/paste -> save confirmation -> explain follow-up
+- Then choose between:
+  - extracting document-answer into a dedicated service
+  - extracting artifact display into a direct executor/service path
+
+## 2026-05-09 Artifact Display Slice
+
+What changed:
+
+- Completed the `show_artifacts` extraction so the artifact path no longer bounces through `SessionController`.
+- `src/services/artifact_view_service.py` now:
+  - resolves its own artifact/topic request context
+  - owns inventory detection and current-material heuristics for this feature
+  - emits `state_delta` when the artifact view implies a focus change or learning-mode clear
+- `src/orchestrator/executors/artifact_executor.py` now calls `artifact_view_service` directly.
+- `src/orchestrator/executors/base.py` now passes `artifact_view_service` through `ExecutorContext`.
+- `src/orchestrator/session_controller.py` no longer owns:
+  - `_show_artifacts`
+  - artifact-display topic resolution wrappers
+  - that hook branch in `ControllerHooks`
+
+Why this matters:
+
+- the `show_artifacts` feature now has one clear home instead of:
+  - executor -> hook -> controller -> service
+- this keeps Layer 2 more purely about runtime mechanics
+- it also reduces the hook ring again, which is the cleanest proxy for how much controller-owned behavior is left
+
+Verification:
+
+- `py_compile` passed on:
+  - `src/services/artifact_view_service.py`
+  - `src/orchestrator/session_controller.py`
+  - `src/orchestrator/executors/artifact_executor.py`
+  - `src/orchestrator/executors/base.py`
+- local runtime smoke passed:
+  - `SessionController` still constructs
+  - `ArtifactExecutor` runs against a live `ExecutorContext`
+  - hook count is now 6
+
+Current numbers:
+
+- `src/orchestrator/session_controller.py`
+  - now 930 lines
+- `ControllerHooks`
+  - now 6 callables
+
+What remains as the biggest Layer 2 leftovers:
+
+- exact document-answer path is still controller-owned
+- some confirmation/batch flow still lives in the controller
+- observer + persistence remain correctly controller-owned
+
+Recommended next move:
+
+- extract document-answer into a dedicated service if we want to keep thinning Layer 2
+- then do Slack testing on:
+  - material inventory
+  - exact notes/questions display
+  - document answer -> follow-up explanation -> quiz handoff
+
+## 2026-05-09 Document Answer Slice
+
+What changed:
+
+- Added `src/services/document_answer_service.py`
+- Moved the exact saved-document answer flow out of `src/orchestrator/session_controller.py`
+- `ConversationExecutor` now calls `document_answer_service` directly instead of bouncing through a controller hook
+- `DocumentAnswerService` now owns:
+  - deciding whether a turn is a true saved-document content question
+  - matching the target saved document
+  - loading canonical notes for that exact document
+  - composing the grounded answer
+  - seeding the follow-up explanation session
+  - emitting the `state_delta` for focus/activity updates
+- `ControllerHooks` lost the document-answer bridge again
+
+Why this matters:
+
+- the conversation path is now cleaner:
+  - executor -> service -> `state_delta` -> controller applies runtime update
+- `SessionController` no longer acts as the hidden document-answer engine
+- exact document answering is now a first-class feature module instead of a private controller branch
+
+Verification:
+
+- `py_compile` passed for:
+  - `src/services/document_answer_service.py`
+  - `src/orchestrator/session_controller.py`
+  - `src/orchestrator/executors/conversation_executor.py`
+  - `src/orchestrator/executors/base.py`
+- runtime smoke passed:
+  - `SessionController` still constructs
+  - `ExecutorContext` now carries `document_answer_service`
+  - hook count is now 5
+- note:
+  - the local `anna` fixture currently has zero saved artifacts, so this smoke proved the wiring and construction path, not a full grounded-answer content case
+
+Current numbers:
+
+- `src/orchestrator/session_controller.py`
+  - now 827 lines
+- `ControllerHooks`
+  - now 5 callables
+
+What remains in Layer 2 now:
+
+- batch confirmation flow
+- pending upload confirmation bridge
+- paste buffer mechanics
+- observer / persistence / render path
+
+Recommended next move:
+
+- stop thinning Layer 2 for a moment and Slack-test the new shape on real material:
+  - `what papers do you have?`
+  - `show notes for <paper>`
+  - `what does this paper say about <x>?`
+  - `go on`
+  - `quiz me on this`
+- after that, decide whether the next cleanup target should be:
+  - batch/confirmation flows
+  - or leaving Layer 2 alone and moving to learner/self-model work

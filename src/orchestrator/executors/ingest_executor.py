@@ -12,8 +12,20 @@ class IngestExecutor:
     capability_name = "ingest_material"
 
     def execute(self, ctx, decision):
-        if ctx.hooks.should_auto_capture(ctx.turn.message, self.capability_name):
-            inferred_intent = ctx.hooks.infer_capture_intent(ctx.turn.message)
+        service = getattr(ctx, "ingest_workflow_service", None)
+        if not service:
+            return ExecutionResult(
+                capability=self.capability_name,
+                messages=["I know how to process study material, but the ingest workflow service is not wired in yet."],
+                messages_recorded=False,
+            )
+
+        if service.should_auto_capture(
+            user_id=ctx.turn.user_id,
+            user_input=ctx.turn.message,
+            capability=self.capability_name,
+        ):
+            inferred_intent = service.infer_capture_intent(ctx.turn.message)
             outputs = ctx.hooks.start_capture(
                 inferred_intent,
                 ctx.turn.message,
@@ -25,7 +37,7 @@ class IngestExecutor:
                 messages_recorded=False,
             )
 
-        followup = "explain" if ctx.hooks.infer_capture_intent(ctx.turn.message) == "explain" else None
+        followup = "explain" if service.infer_capture_intent(ctx.turn.message) == "explain" else None
         outputs = ctx.hooks.execute_ingest(ctx.turn.message, requested_followup=followup)
 
         reflection_input = self._build_reflection_input(ctx)

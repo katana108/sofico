@@ -28,7 +28,15 @@ class ResearchExecutor:
             if not artifact:
                 artifact = resolver.focused_artifact(ctx.turn.user_id, ctx.state.current_focus)
 
-        learner_context = ctx.hooks.recall_recent_context() if ctx.hooks else ""
+        recall_service = getattr(ctx, "recall_service", None)
+        learner_context = (
+            recall_service.recent_context(
+                user_id=ctx.turn.user_id,
+                current_focus=ctx.state.current_focus,
+                state_metadata=ctx.state.metadata or {},
+            )
+            if recall_service else ""
+        )
         document_context = None
         topic_hint = ""
         if artifact and resolver:

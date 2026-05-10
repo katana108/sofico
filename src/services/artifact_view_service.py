@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from orchestrator.artifact_store import ArtifactStore
-from orchestrator.models import CurrentFocus
+from orchestrator.models import CurrentFocus, FocusKind
 from services.document_resolver_service import DocumentResolverService
 
 
@@ -16,12 +16,7 @@ class ArtifactViewOutcome:
     """Rendered artifact response plus the state updates it implies."""
 
     message: str
-    focus_artifact: Any = None
-    focus_topic: str = ""
-    clear_learning_modes: bool = False
-    activity_kind: str = ""
-    activity_summary: str = ""
-    activity_topic: str = ""
+    state_delta: Dict[str, Any] | None = None
 
 
 class ArtifactViewService:
@@ -32,10 +27,47 @@ class ArtifactViewService:
         data_service: Any,
         artifact_store: ArtifactStore,
         document_resolver: DocumentResolverService,
+        focus_service: Any,
     ):
         self.data_service = data_service
         self.artifact_store = artifact_store
         self.document_resolver = document_resolver
+        self.focus_service = focus_service
+
+    def handle_request(
+        self,
+        *,
+        user_id: str,
+        user_input: str,
+        current_focus: CurrentFocus,
+    ) -> ArtifactViewOutcome:
+        """Resolve an artifact/material request and include the implied state delta."""
+        explicit_topic = self.document_resolver.extract_topic_reference(
+            user_input,
+            self.data_service.get_available_topics(user_id),
+        )
+        resolved_topic = self._resolve_artifact_topic(
+            user_id=user_id,
+            user_input=user_input,
+            current_focus=current_focus,
+        )
+        references_current_material = self._references_current_material(user_input.lower())
+        inventory_request = self.is_material_inventory_request(user_input.lower())
+
+        outcome = self.show_artifacts(
+            user_id=user_id,
+            user_input=user_input,
+            current_focus=current_focus,
+            explicit_topic=explicit_topic,
+            resolved_topic=resolved_topic,
+            references_current_material=references_current_material,
+            inventory_request=inventory_request,
+        )
+        return self._attach_state_delta(
+            outcome=outcome,
+            user_id=user_id,
+            user_input=user_input,
+        )
 
     def show_artifacts(
         self,
@@ -167,13 +199,21 @@ class ArtifactViewService:
             lines.append("- Questions: no review questions yet — upload a doc and I'll generate some!")
 
         lines.append("\nYou can say `explain it` or `quiz me` and I’ll use this topic.")
-        return ArtifactViewOutcome(
-            message="\n".join(lines),
-            focus_topic=topic,
-            activity_kind="artifact_review",
-            activity_summary=f"Reviewed saved notes and questions for {topic}.",
-            activity_topic=topic,
-        )
+        return ArtifactViewOutcome(message="\n".join(lines), state_delta={
+            "focus": self._focus_to_dict(
+                self.focus_service.topic_focus(
+                    user_id=user_id,
+                    topic=topic,
+                    source_message=f"show artifacts {topic}",
+                    metadata={"manually_set": True},
+                )
+            ),
+            "activity": {
+                "kind": "artifact_review",
+                "summary": f"Reviewed saved notes and questions for {topic}.",
+                "topic": topic,
+            },
+        })
 
     def _show_matching_artifacts(self, artifacts: List[Any]) -> ArtifactViewOutcome:
         """Render a grouped list of matching saved documents."""
@@ -201,7 +241,10 @@ class ArtifactViewService:
         lines.append("\nYou can ask me to `explain this paper`, `show notes on <topic>`, or `quiz me on <topic>`.")
         return ArtifactViewOutcome(
             message="\n".join(lines),
-            focus_artifact=selected if selected and len(unique_documents) == 1 else None,
+            state_delta=self._state_delta_for_artifact(
+                selected if selected and len(unique_documents) == 1 else None,
+                user_input="show matching artifacts",
+            ),
         )
 
     def _show_exact_artifact_notes(self, user_id: str, artifact: Any) -> ArtifactViewOutcome:
@@ -223,8 +266,10 @@ class ArtifactViewService:
                 f"{rendered_notes}\n\n"
                 "You can say `explain this paper`, `quiz me on this`, or `what questions did you make for this paper`."
             ),
-            focus_artifact=artifact,
-            clear_learning_modes=True,
+            state_delta=self._merge_state_delta(
+                self._state_delta_for_artifact(artifact, user_input=f"show notes for {title}"),
+                {"clear_learning_modes": True},
+            ),
         )
 
     def _show_exact_artifact_questions(self, user_id: str, artifact: Any) -> ArtifactViewOutcome:
@@ -253,8 +298,10 @@ class ArtifactViewService:
         lines.append("\nYou can say `quiz me on this` and I’ll use this document.")
         return ArtifactViewOutcome(
             message="\n".join(lines),
-            focus_artifact=artifact,
-            clear_learning_modes=True,
+            state_delta=self._merge_state_delta(
+                self._state_delta_for_artifact(artifact, user_input=f"show questions for {title}"),
+                {"clear_learning_modes": True},
+            ),
         )
 
     def _show_recent_artifacts(self, user_id: str, user_input: str = "") -> ArtifactViewOutcome:
@@ -297,6 +344,162 @@ class ArtifactViewService:
 
         lines.append("\nAsk `show notes on <topic>` or `what questions did you make for <topic>` for details.")
         return ArtifactViewOutcome(message="\n".join(lines))
+
+    def _attach_state_delta(
+        self,
+        *,
+        outcome: ArtifactViewOutcome,
+        user_id: str,
+        user_input: str,
+    ) -> ArtifactViewOutcome:
+        """Backfill state deltas for legacy branches that only set a message."""
+        if outcome.state_delta:
+            return outcome
+        return outcome
+
+    def _state_delta_for_artifact(
+        self,
+        artifact: Any,
+        *,
+        user_input: str,
+    ) -> Dict[str, Any]:
+        """Build focus delta for one exact artifact when present."""
+        if not artifact:
+            return {}
+        focus = self.focus_service.artifact_focus(artifact, user_input)
+        return {"focus": self._focus_to_dict(focus)} if focus else {}
+
+    def _focus_to_dict(self, focus: Optional[CurrentFocus]) -> Dict[str, Any]:
+        if not focus:
+            return {}
+        return {
+            "kind": focus.kind.value if isinstance(focus.kind, FocusKind) else str(focus.kind or FocusKind.NONE.value),
+            "artifact_id": focus.artifact_id,
+            "topic": focus.topic,
+            "lesson_id": focus.lesson_id,
+            "curriculum_id": focus.curriculum_id,
+            "source_message": focus.source_message,
+            "updated_at": focus.updated_at,
+            "metadata": focus.metadata,
+        }
+
+    def _merge_state_delta(self, base: Dict[str, Any], extra: Dict[str, Any]) -> Dict[str, Any]:
+        merged = dict(base or {})
+        merged.update(extra or {})
+        return merged
+
+    def _references_current_material(self, lowered_input: str) -> bool:
+        current_signals = (
+            "just gave you",
+            "just uploaded",
+            "just saved",
+            "article i gave",
+            "paper i gave",
+            "document i gave",
+            "from the article",
+            "from this article",
+            "from the paper",
+            "from this paper",
+            "from the document",
+            "from this document",
+        )
+        return any(signal in lowered_input for signal in current_signals)
+
+    def is_material_inventory_request(self, text: str) -> bool:
+        """Return True when the learner asks what saved materials exist."""
+        direct_patterns = [
+            "what materials",
+            "which materials",
+            "materials do i have",
+            "available for explanation",
+            "available for quiz",
+            "what can you explain",
+            "what can i quiz",
+            "what files",
+            "uploaded files",
+            "what did you create",
+            "what notes",
+            "show notes",
+            "show my notes",
+            "what questions",
+            "show questions",
+            "what have we uploaded",
+            "uploaded recently",
+            "key concepts",
+            "what did you save",
+            "what topics",
+            "list topics",
+            "list materials",
+        ]
+        if any(pattern in text for pattern in direct_patterns):
+            return True
+
+        material_terms = ("paper", "article", "document", "file", "upload", "uploaded", "material", "topic")
+        inventory_terms = ("what about", "do i have", "you have", "have available", "saved", "uploaded")
+        return any(term in text for term in material_terms) and any(term in text for term in inventory_terms)
+
+    def _resolve_artifact_topic(
+        self,
+        *,
+        user_id: str,
+        user_input: str,
+        current_focus: CurrentFocus,
+    ) -> Optional[str]:
+        lowered = user_input.lower()
+        available_topics = self.data_service.get_available_topics(user_id)
+        for topic in available_topics:
+            normalized_topic = topic.lower().replace("-", " ").replace("_", " ")
+            if topic.lower() in lowered or normalized_topic in lowered:
+                return topic
+
+        if self.is_material_inventory_request(lowered):
+            return None
+
+        if self._is_folder_document_followup(lowered):
+            focused_topic = self.focus_service.focused_topic(current_focus)
+            if focused_topic:
+                return focused_topic
+
+        resolved_topic = self.focus_service.resolve_topic(
+            user_id=user_id,
+            user_input=user_input,
+            current_focus=current_focus,
+        )
+        if resolved_topic:
+            return resolved_topic
+
+        focus_signals = (
+            "this",
+            "it",
+            "that",
+            "paper",
+            "article",
+            "document",
+            "upload",
+            "create",
+            "created",
+            "saved",
+            "notes",
+            "questions",
+            "key concepts",
+        )
+        if any(signal in lowered for signal in focus_signals):
+            return self.focus_service.focused_topic(current_focus)
+        return None
+
+    def _is_folder_document_followup(self, lowered_input: str) -> bool:
+        folder_followups = (
+            "another paper",
+            "other paper",
+            "another document",
+            "other document",
+            "in that folder",
+            "in this folder",
+            "in the folder",
+            "do you not see",
+            "in the title",
+        )
+        return any(phrase in lowered_input for phrase in folder_followups)
 
     def _extract_named_document(self, user_input: str) -> str:
         """Pull the document name from 'show me notes for X' / 'notes on X' patterns."""

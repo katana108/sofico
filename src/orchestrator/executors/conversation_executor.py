@@ -14,43 +14,64 @@ class ConversationExecutor:
     def execute(self, ctx, decision):
         capability = decision.capability or self.capability_name
         user_id = ctx.turn.user_id
+        workflow_service = getattr(ctx, "learning_workflow_service", None)
 
-        if ctx.explanation_handler.is_active(user_id) and not ctx.hooks.should_escape_active_explanation(ctx.turn.message, decision.target):
-            outputs = ctx.hooks.handle_active_explanation(ctx.turn.message)
-            reflection_input = None
-            if hasattr(ctx.explanation_handler, "take_last_completed_explanation"):
-                completed = ctx.explanation_handler.take_last_completed_explanation(user_id)
-                if completed:
-                    reflection_input = self._build_explanation_reflection(user_id, completed)
-            return ExecutionResult(
-                capability=capability,
-                messages=outputs,
-                reflection_input=reflection_input,
-                messages_recorded=True,
+        if workflow_service and ctx.explanation_handler.is_active(user_id):
+            active_outcome = workflow_service.maybe_continue_active_explanation(
+                user_id=user_id,
+                user_input=ctx.turn.message,
+                current_focus=ctx.state.current_focus,
+                bootstrap=ctx.bootstrap,
+                target=decision.target,
             )
+            if active_outcome:
+                reflection_input = None
+                if hasattr(ctx.explanation_handler, "take_last_completed_explanation"):
+                    completed = ctx.explanation_handler.take_last_completed_explanation(user_id)
+                    if completed:
+                        reflection_input = self._build_explanation_reflection(user_id, completed)
+                return ExecutionResult(
+                    capability=capability,
+                    messages=active_outcome.messages,
+                    state_delta=active_outcome.state_delta,
+                    reflection_input=reflection_input,
+                    messages_recorded=True,
+                )
 
-        document_answer = ctx.hooks.try_answer_from_matching_document(
-            ctx.turn.message,
-            capability,
-            {
-                "capability": decision.capability,
-                "intent": decision.intent,
-                "target": decision.target,
-            },
-            ctx.bootstrap,
-        )
+        document_answer_service = getattr(ctx, "document_answer_service", None)
+        document_answer = None
+        if document_answer_service:
+            document_answer = document_answer_service.try_answer(
+                user_id=user_id,
+                user_input=ctx.turn.message,
+                capability=capability,
+                bootstrap=ctx.bootstrap,
+                current_focus=ctx.state.current_focus,
+                turn_decision={
+                    "capability": decision.capability,
+                    "intent": decision.intent,
+                    "target": decision.target,
+                },
+            )
         if document_answer:
             return ExecutionResult(
                 capability=capability,
-                messages=document_answer,
+                messages=document_answer.messages,
+                state_delta=document_answer.state_delta,
                 messages_recorded=True,
             )
 
         llm_confident = decision.source == "llm" and decision.confidence >= 0.6
         ingest_intent = decision.intent in {"save_new_material", "ingest_material", "paste_content"}
+        ingest_service = getattr(ctx, "ingest_workflow_service", None)
 
         if not (llm_confident and not ingest_intent):
-            if ctx.hooks.should_start_capture(ctx.turn.message, capability):
+            if ingest_service and ingest_service.should_start_capture(
+                user_id=ctx.turn.user_id,
+                user_input=ctx.turn.message,
+                capability=capability,
+                current_focus=ctx.state.current_focus,
+            ):
                 outputs = ctx.hooks.start_capture("explain", ctx.turn.message, None)
                 return ExecutionResult(
                     capability=capability,
@@ -58,7 +79,11 @@ class ConversationExecutor:
                     messages_recorded=False,
                 )
 
-            if ctx.hooks.should_auto_capture(ctx.turn.message, capability):
+            if ingest_service and ingest_service.should_auto_capture(
+                user_id=ctx.turn.user_id,
+                user_input=ctx.turn.message,
+                capability=capability,
+            ):
                 inferred_intent = "explain" if capability == "explain" else "ingest_material"
                 outputs = ctx.hooks.start_capture(
                     inferred_intent,
@@ -72,29 +97,69 @@ class ConversationExecutor:
                 )
 
         if capability == "explain":
-            explanation_outputs = ctx.hooks.try_start_explanation(ctx.turn.message, decision.target)
-            if explanation_outputs:
+            if not workflow_service:
                 return ExecutionResult(
                     capability=capability,
-                    messages=explanation_outputs,
+                    messages=["I know this should enter explanation mode, but the learning workflow service is not wired in yet."],
+                    messages_recorded=False,
+                )
+            explanation_outcome = workflow_service.try_start_explanation(
+                user_id=user_id,
+                user_input=ctx.turn.message,
+                current_focus=ctx.state.current_focus,
+                bootstrap=ctx.bootstrap,
+                target=decision.target,
+            )
+            if explanation_outcome:
+                return ExecutionResult(
+                    capability=capability,
+                    messages=explanation_outcome.messages,
+                    state_delta=explanation_outcome.state_delta,
                     messages_recorded=True,
                 )
 
-        if capability == "converse" and ctx.hooks.should_continue_from_focus(ctx.turn.message):
-            explanation_outputs = ctx.hooks.try_start_explanation(ctx.turn.message, decision.target)
-            if explanation_outputs:
+        if (
+            capability == "converse"
+            and workflow_service
+            and workflow_service.should_continue_from_focus(
+                user_input=ctx.turn.message,
+                current_focus=ctx.state.current_focus,
+            )
+        ):
+            explanation_outcome = workflow_service.try_start_explanation(
+                user_id=user_id,
+                user_input=ctx.turn.message,
+                current_focus=ctx.state.current_focus,
+                bootstrap=ctx.bootstrap,
+                target=decision.target,
+            )
+            if explanation_outcome:
                 return ExecutionResult(
                     capability=capability,
-                    messages=explanation_outputs,
+                    messages=explanation_outcome.messages,
+                    state_delta=explanation_outcome.state_delta,
                     messages_recorded=True,
                 )
 
         ctx.hooks.refresh_focus_from_message(ctx.turn.message)
-        reply = ctx.hooks.compose_teacher_reply(ctx.turn.message, capability, ctx.bootstrap)
+        reply_service = getattr(ctx, "reply_composer_service", None)
+        if not reply_service:
+            return ExecutionResult(
+                capability=capability,
+                messages=["I know how to continue the conversation, but the reply composer is not wired in yet."],
+                messages_recorded=False,
+            )
+        reply = reply_service.compose_teacher_reply(
+            user_id=ctx.turn.user_id,
+            user_input=ctx.turn.message,
+            capability=capability,
+            bootstrap=ctx.bootstrap,
+            current_focus=ctx.state.current_focus,
+        )
         return ExecutionResult(
             capability=capability,
             messages=[reply],
-            messages_recorded=True,
+            messages_recorded=False,
         )
 
     def _build_explanation_reflection(self, user_id: str, session: dict) -> SessionReflectionInput | None:

@@ -30,7 +30,15 @@ class TopicSynthesisExecutor:
             )
 
         corpus = corpus_service.load_corpus(ctx.turn.user_id, topic)
-        learner_context = ctx.hooks.recall_recent_context() if ctx.hooks else ""
+        recall_service = getattr(ctx, "recall_service", None)
+        learner_context = (
+            recall_service.recent_context(
+                user_id=ctx.turn.user_id,
+                current_focus=ctx.state.current_focus,
+                state_metadata=ctx.state.metadata or {},
+            )
+            if recall_service else ""
+        )
         result = synthesis_service.synthesize(
             topic=topic,
             corpus=corpus,
