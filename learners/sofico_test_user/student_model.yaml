@@ -1,26 +1,65 @@
-identity:
-  user_id: sofico_test_user
-  learner_name: Anna
-  preferred_form_of_address: Anna
-  topic_proficiency:
-    Python for data analysis: beginner
+communication_preferences:
+  explanation_depth: moderate
+  humor_style: light
+  metaphor_preferences:
+    avoid: []
+    preferred:
+    - natural-processes
+    - ancient-wisdom
+  theatricality: subtle
+  verbosity: concise
+explanation_preferences:
+  chunk_size: medium
+  style: narrative
+feedback_preferences:
+  criticism_directness: medium
+  detail_level: medium
+  error_sensitivity: medium
+  praise_style: specific
+  style: analytical-encouraging
+  tone: formal-warm
+  use_emojis: false
 goals_and_constraints:
-  study_goals:
-  - Python for data analysis
   current_priorities:
   - Python for data analysis
   preferred_subjects:
   - Python for data analysis
+  study_goals:
+  - Python for data analysis
+inferred_profile: []
+interaction_preferences:
+  customization_mode: quick
+  preference_update_style: confirm-before-saving
+  proactivity: medium
+limitations: []
+metadata:
+  created_at: '2026-04-16T20:59:50+00:00'
+  last_updated: '2026-05-10T15:26:41+00:00'
+  onboarding_completed_at: '2026-04-16T20:59:50+00:00'
+  schema_version: 1
+motivations:
+- confidence: 0.9
+  created_at: '2026-05-10T15:25:16+00:00'
+  entry_id: 7a41453d652c4482b7c73003af73f7e7
+  evidence:
+  - Saved from compatibility profile
+  metadata: {}
+  section: motivations
+  source: compat_profile_save
+  status: active
+  summary: curiosity
+  superseded_by: ''
+  updated_at: '2026-05-10T15:26:41+00:00'
+progress_patterns: []
+relationship_dynamics: []
+relationship_memory: []
+session_preferences:
+  interleaving_enabled: true
+  learning_level:
+    general: intermediate
+  preferred_session_size: 15
 stated_preferences_about_self:
   direct_statements:
   - examples first and concise
   learning_preferences:
   - examples first and concise
-inferred_profile: []
-progress_patterns: []
-relationship_memory: []
-metadata:
-  schema_version: 1
-  created_at: '2026-04-16T20:59:50+00:00'
-  last_updated: '2026-04-16T20:59:50+00:00'
-  onboarding_completed_at: '2026-04-16T20:59:50+00:00'

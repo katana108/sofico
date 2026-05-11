@@ -11,6 +11,13 @@ from pathlib import Path
 from datetime import date
 from typing import List, Dict, Any
 
+from services.markdown_renderer import (
+    render_memory,
+    render_student_model,
+    render_student_profile,
+    render_tutor,
+)
+
 logger = logging.getLogger(__name__)
 
 
@@ -360,15 +367,15 @@ average_score: {avg_score:.2f}
 
         return content
 
-    def load_profile(self, user_id: str) -> dict:
-        """Load learner profile from local file"""
+    def load_student_profile(self, user_id: str) -> dict:
+        """Load canonical student_profile.yaml from local file."""
         try:
-            profile_path = self.base_path / self._user_folder(user_id) / "profile.yaml"
+            profile_path = self.base_path / self._user_folder(user_id) / "student_profile.yaml"
             if profile_path.exists():
                 with open(profile_path, 'r') as f:
                     return yaml.safe_load(f) or {}
         except Exception as e:
-            logger.warning(f"Could not load profile for {user_id}: {e}")
+            logger.warning(f"Could not load student profile for {user_id}: {e}")
         return {}
 
     def load_tutor_config(self, user_id: str) -> dict:
@@ -381,25 +388,39 @@ average_score: {avg_score:.2f}
             logger.warning(f"Could not load tutor config for {user_id}: {e}")
         return {}
 
+    def load_student_model(self, user_id: str) -> dict:
+        """Load canonical student_model.yaml as a raw dict."""
+        try:
+            path = self.base_path / self._user_folder(user_id) / "student_model.yaml"
+            if path.exists():
+                return yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+        except Exception as e:
+            logger.warning(f"Could not load student model for {user_id}: {e}")
+        return {}
+
     def save_tutor_config(self, user_id: str, config: dict):
         """Persist per-user tutor overrides to tutor.yaml."""
         learner_path = self.base_path / self._user_folder(user_id)
         learner_path.mkdir(parents=True, exist_ok=True)
         path = learner_path / "tutor.yaml"
-        with open(path, 'w') as f:
-            yaml.dump(config, f, default_flow_style=False, allow_unicode=True)
+        self._write_yaml_and_md(path, config, render_tutor(config))
         logger.info(f"Saved tutor config for {user_id} to {path}")
 
-    def save_profile(self, user_id: str, profile: dict):
-        """Save learner profile to profile.yaml"""
+    def save_student_profile(self, user_id: str, profile: dict):
+        """Save canonical learner profile to student_profile.yaml."""
         learner_path = self.base_path / self._user_folder(user_id)
         learner_path.mkdir(parents=True, exist_ok=True)
-        profile_path = learner_path / "profile.yaml"
+        profile_path = learner_path / "student_profile.yaml"
+        self._write_yaml_and_md(profile_path, profile, render_student_profile(profile))
+        logger.info(f"Saved student profile for {user_id} to {profile_path}")
 
-        with open(profile_path, 'w') as f:
-            yaml.dump(profile, f, default_flow_style=False, allow_unicode=True)
-
-        logger.info(f"Saved profile for {user_id} to {profile_path}")
+    def save_student_model(self, user_id: str, model: dict):
+        """Save canonical student model to student_model.yaml."""
+        learner_path = self.base_path / self._user_folder(user_id)
+        learner_path.mkdir(parents=True, exist_ok=True)
+        model_path = learner_path / "student_model.yaml"
+        self._write_yaml_and_md(model_path, model, render_student_model(model))
+        logger.info(f"Saved student model for {user_id} to {model_path}")
 
     def save_study_guide(self, user_id: str, date: str, content: str):
         """Save a post-session study guide to local file."""
@@ -427,8 +448,7 @@ average_score: {avg_score:.2f}
             learner_path = self.base_path / self._user_folder(user_id)
             learner_path.mkdir(parents=True, exist_ok=True)
             memory_path = learner_path / "memory.yaml"
-            with open(memory_path, 'w') as f:
-                yaml.dump(memory, f, default_flow_style=False, allow_unicode=True)
+            self._write_yaml_and_md(memory_path, memory, render_memory(memory))
         except Exception as e:
             logger.error(f"Could not save memory for {user_id}: {e}")
             raise
@@ -458,6 +478,17 @@ average_score: {avg_score:.2f}
             path.unlink(missing_ok=True)
         except Exception as e:
             logger.warning(f"Could not clear onboarding state for {user_id}: {e}")
+
+    def _write_yaml_and_md(self, yaml_path: Path, payload: dict, markdown: str) -> None:
+        """Write a YAML file and its Markdown companion."""
+        yaml_text = yaml.dump(payload, default_flow_style=False, allow_unicode=True)
+        yaml_tmp = yaml_path.with_suffix(yaml_path.suffix + ".tmp")
+        md_path = yaml_path.with_suffix(".md")
+        md_tmp = md_path.with_suffix(md_path.suffix + ".tmp")
+        yaml_tmp.write_text(yaml_text, encoding="utf-8")
+        md_tmp.write_text(markdown, encoding="utf-8")
+        yaml_tmp.replace(yaml_path)
+        md_tmp.replace(md_path)
 
     def save_pending_upload_state(self, user_id: str, state: dict):
         """Persist pending upload confirmation state so it survives restarts."""
@@ -595,6 +626,57 @@ average_score: {avg_score:.2f}
         except Exception as e:
             logger.warning(f"Could not load conversation for {user_id}: {e}")
         return []
+
+    def save_session_state(self, user_id: str, state: dict):
+        """Persist session timing so timeout detection survives pod restarts."""
+        try:
+            learner_path = self.base_path / self._user_folder(user_id)
+            learner_path.mkdir(parents=True, exist_ok=True)
+            path = learner_path / "session_state.yaml"
+            with open(path, 'w') as f:
+                yaml.dump(state, f, default_flow_style=False, allow_unicode=True)
+        except Exception as e:
+            logger.warning(f"Could not save session state for {user_id}: {e}")
+
+    def load_session_state(self, user_id: str) -> dict:
+        """Load persisted session state, or empty dict if none."""
+        try:
+            path = self.base_path / self._user_folder(user_id) / "session_state.yaml"
+            if path.exists():
+                with open(path, 'r') as f:
+                    return yaml.safe_load(f) or {}
+        except Exception as e:
+            logger.warning(f"Could not load session state for {user_id}: {e}")
+        return {}
+
+    def clear_session_state(self, user_id: str):
+        """Delete persisted session state once a session has been closed."""
+        try:
+            path = self.base_path / self._user_folder(user_id) / "session_state.yaml"
+            path.unlink(missing_ok=True)
+        except Exception as e:
+            logger.warning(f"Could not clear session state for {user_id}: {e}")
+
+    def list_learner_folders(self) -> list:
+        """Return slack user_ids (or folder names) for every learner directory on disk."""
+        try:
+            if not self.base_path.exists():
+                return []
+            user_map_path = self.base_path / "user_map.yaml"
+            user_map = {}
+            if user_map_path.exists():
+                with open(user_map_path, 'r') as f:
+                    user_map = yaml.safe_load(f) or {}
+            folder_to_user = {folder: user for user, folder in user_map.items()}
+            ids: list = []
+            for child in self.base_path.iterdir():
+                if not child.is_dir():
+                    continue
+                ids.append(folder_to_user.get(child.name, child.name))
+            return ids
+        except Exception as e:
+            logger.warning(f"Could not list learner folders: {e}")
+            return []
 
     def _user_folder(self, user_id: str) -> str:
         """Convert Slack user ID to folder name by reading learners/user_map.yaml"""

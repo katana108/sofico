@@ -1,0 +1,16 @@
+active_mode: ''
+current_focus:
+  artifact_id: ''
+  curriculum_id: ''
+  kind: topic
+  lesson_id: ''
+  metadata:
+    manually_set: true
+  source_message: what questions did you make?
+  topic: ai-consciousness
+  updated_at: '2026-04-21T18:17:24'
+metadata: {}
+pending_action: ''
+recent_intent: ''
+temporary_overrides: {}
+updated_at: '2026-04-21T18:17:24'

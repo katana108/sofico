@@ -37,9 +37,10 @@ class DocumentLibraryService:
         user_input: str,
         current_focus: CurrentFocus,
         explicit_topic: str = "",
+        author: str = "",
         intent: str = "",
     ) -> Dict[str, Any]:
-        """Render a document inventory, optionally scoped to one topic."""
+        """Render a document inventory, optionally scoped to one topic or author."""
         if intent == "list_topic_folders":
             return self._list_topics_view(user_id)
         if intent == "list_authors":
@@ -51,6 +52,19 @@ class DocumentLibraryService:
             self.data_service.list_document_manifests(user_id)
         )
         manifests = self._sorted_manifests(manifests)
+
+        author_query = author.strip()
+        if author_query:
+            manifests = self._filter_by_author(manifests, author_query)
+            if not manifests:
+                return {
+                    "status": "empty",
+                    "message": (
+                        f"I don't have any saved papers by *{author_query}*"
+                        + (f" under *{topic}*." if topic else ".")
+                        + " Try `list all authors` to see who you do have saved."
+                    ),
+                }
 
         if not manifests:
             if topic:
@@ -72,7 +86,11 @@ class DocumentLibraryService:
             }
 
         count = len(manifests)
-        if topic:
+        if author_query and topic:
+            lines = [f"Here's what I have by *{author_query}* under *{topic}* ({count}):"]
+        elif author_query:
+            lines = [f"Here's what I have by *{author_query}* ({count}):"]
+        elif topic:
             lines = [f"Here's what I have saved under *{topic}*:"]
         elif count == 1:
             lines = ["You have one saved paper so far:"]
@@ -897,6 +915,21 @@ class DocumentLibraryService:
             ),
             reverse=True,
         )
+
+    def _filter_by_author(
+        self, manifests: List[Dict[str, Any]], author_query: str
+    ) -> List[Dict[str, Any]]:
+        """Return only manifests whose author list contains the query token."""
+        needle = author_query.strip().lower()
+        if not needle:
+            return list(manifests)
+        matches: List[Dict[str, Any]] = []
+        for manifest in manifests:
+            authors = list(((manifest.get("bibliography") or {}).get("authors") or []))
+            haystack = " ".join(str(a or "") for a in authors).lower()
+            if needle in haystack:
+                matches.append(manifest)
+        return matches
 
     def _summary_from_notes(self, notes: str) -> str:
         """Fall back to the first paragraph of notes when no short summary exists."""

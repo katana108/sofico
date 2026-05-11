@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
 import logging
 from typing import Any, Dict, Optional
 
@@ -12,11 +11,10 @@ logger = logging.getLogger(__name__)
 
 
 class TutorConfigService:
-    """Centralize tutor config persistence, migration, and runtime resolution."""
+    """Centralize tutor config persistence and runtime resolution."""
 
-    def __init__(self, data_service: Any, profile_service: Any = None):
+    def __init__(self, data_service: Any):
         self.data_service = data_service
-        self.profile_service = profile_service
         self._resolved_cache: Dict[str, Dict[str, Any]] = {}
 
     def load_raw(self, user_id: str) -> Dict[str, Any]:
@@ -44,14 +42,12 @@ class TutorConfigService:
         self,
         user_id: str,
         bootstrap: Optional[Any] = None,
-        migrate_legacy: bool = True,
     ) -> Dict[str, Any]:
         """Return the effective tutor identity for one user.
 
         Resolution order:
         1. `tutor.yaml` override if present
-        2. legacy `profile.character` migrated once into `tutor.yaml`
-        3. bootstrap defaults for a neutral new-user tutor
+        2. bootstrap defaults for a neutral new-user tutor
 
         Result is cached per user for the process lifetime; `save()` and
         `invalidate()` clear the cache on writes.
@@ -61,97 +57,37 @@ class TutorConfigService:
             return cached
 
         raw = self.load_raw(user_id)
-        if not raw and migrate_legacy:
-            raw = self._migrate_legacy_profile_character(user_id, bootstrap) or {}
-
         default_name = self._default_name(bootstrap)
         default_voice = self._default_voice_prompt(default_name, bootstrap)
 
         tutor_name = str(raw.get("name", "") or default_name).strip() or default_name
         persona = str(raw.get("persona", "") or "").strip() or None
         voice_preset = str(raw.get("voice_preset", "") or raw.get("archetype", "") or "").strip() or None
+        teaching_style = str(raw.get("teaching_style", "") or "").strip()
+        learner_requested_style = str(raw.get("learner_requested_style", "") or "").strip()
 
-        if persona:
-            voice_prompt = persona
-            source = "tutor.yaml"
-            customized = True
-        elif voice_preset:
-            voice_prompt = get_archetype_voice(voice_preset)
-            source = "tutor.yaml"
-            customized = True
-        else:
-            voice_prompt = default_voice
-            source = "bootstrap"
-            customized = False
+        base_persona = persona or (get_archetype_voice(voice_preset) if voice_preset else "")
+        custom_sections = [
+            section.strip()
+            for section in (base_persona, teaching_style, learner_requested_style)
+            if section and section.strip()
+        ]
+        customized = bool(custom_sections)
+        voice_prompt = "\n\n".join(custom_sections) if custom_sections else default_voice
+        source = "tutor.yaml" if customized else "bootstrap"
 
         resolved = {
             "name": tutor_name,
             "persona": persona,
             "voice_preset": voice_preset,
+            "teaching_style": teaching_style,
+            "learner_requested_style": learner_requested_style,
             "voice_prompt": voice_prompt,
             "customized": customized,
             "source": source,
         }
         self._resolved_cache[user_id] = resolved
         return resolved
-
-    def _migrate_legacy_profile_character(
-        self,
-        user_id: str,
-        bootstrap: Optional[Any],
-    ) -> Dict[str, Any]:
-        """Move old profile.character tutor settings into tutor.yaml once."""
-        profile = self._load_profile(user_id)
-        character = dict((profile.get("character", {}) or {}))
-        persona = str(character.get("persona_description", "") or "").strip() or None
-        voice_preset = str(character.get("archetype", "") or "").strip() or None
-        if not persona and not voice_preset:
-            return {}
-
-        tutor_config = {
-            "name": self._default_name(bootstrap),
-            "persona": persona or "",
-            "voice_preset": voice_preset or "",
-            "customized_at": datetime.now(timezone.utc).isoformat(),
-            "source": "migrated_from_profile_character",
-        }
-        try:
-            self.save(user_id, tutor_config)
-            self._strip_legacy_character(user_id, profile)
-            logger.info(f"Migrated legacy profile.character into tutor.yaml for {user_id}")
-        except Exception as exc:
-            logger.warning(f"Could not migrate tutor config for {user_id}: {exc}")
-            return {}
-        return tutor_config
-
-    def _load_profile(self, user_id: str) -> Dict[str, Any]:
-        if self.profile_service is not None:
-            try:
-                return dict(self.profile_service.load_profile(user_id) or {})
-            except Exception:
-                pass
-        if self.data_service and hasattr(self.data_service, "load_profile"):
-            try:
-                return dict(self.data_service.load_profile(user_id) or {})
-            except Exception:
-                pass
-        return {}
-
-    def _strip_legacy_character(self, user_id: str, profile: Dict[str, Any]) -> None:
-        if not profile or "character" not in profile:
-            return
-        profile = dict(profile)
-        profile.pop("character", None)
-        metadata = dict((profile.get("metadata", {}) or {}))
-        metadata["tutor_migrated_at"] = datetime.now(timezone.utc).isoformat()
-        profile["metadata"] = metadata
-        if self.data_service and hasattr(self.data_service, "save_profile"):
-            self.data_service.save_profile(user_id, profile)
-        if self.profile_service is not None:
-            try:
-                self.profile_service.invalidate_cache(user_id)
-            except Exception:
-                pass
 
     def _default_name(self, bootstrap: Optional[Any]) -> str:
         if bootstrap:
@@ -192,3 +128,41 @@ class TutorConfigService:
             f"You are {tutor_name}, a calm and grounded tutor. "
             "Be concise, clear, warm without being sugary, and understand before responding."
         )
+
+    def append_learner_requested_style(self, user_id: str, text: str, evidence: Optional[str] = None) -> None:
+        """Append a learner-explicit style request into tutor.yaml without duplicating it."""
+        self._append_text_field(
+            user_id=user_id,
+            field="learner_requested_style",
+            text=text,
+            evidence=evidence,
+        )
+
+    def append_teaching_style(self, user_id: str, text: str, evidence: Optional[str] = None) -> None:
+        """Append a teaching-style rule into tutor.yaml without duplicating it."""
+        self._append_text_field(
+            user_id=user_id,
+            field="teaching_style",
+            text=text,
+            evidence=evidence,
+        )
+
+    def _append_text_field(
+        self,
+        *,
+        user_id: str,
+        field: str,
+        text: str,
+        evidence: Optional[str] = None,
+    ) -> None:
+        """Append a free-text tutor field conservatively."""
+        cleaned = str(text or "").strip()
+        if not cleaned:
+            return
+        config = self.load_raw(user_id)
+        current = str(config.get(field, "") or "").strip()
+        if cleaned.lower() in current.lower():
+            return
+        addition = cleaned if not evidence else f"{cleaned}\n(evidence: {evidence.strip()})"
+        config[field] = f"{current}\n\n{addition}".strip() if current else addition
+        self.save(user_id, config)

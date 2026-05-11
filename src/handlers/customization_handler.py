@@ -16,6 +16,7 @@ from typing import Dict, Any
 import anthropic
 
 from llm_utils import MODEL_DEFAULT, llm_text
+from orchestrator.student_model import utc_now_iso
 
 logger = logging.getLogger(__name__)
 
@@ -118,9 +119,8 @@ class CustomizationHandler:
     active_onboardings: user_id → { history: [...], is_update: bool }
     """
 
-    def __init__(self, data_service, profile_service, session_response_service=None, tutor_config_service=None):
+    def __init__(self, data_service, session_response_service=None, tutor_config_service=None):
         self.data_service = data_service
-        self.profile_service = profile_service
         self.response_service = session_response_service
         self.tutor_config_service = tutor_config_service
         self.active_onboardings: Dict[str, Dict[str, Any]] = {}
@@ -159,8 +159,7 @@ class CustomizationHandler:
         if not opening:
             learner_name = ""
             if is_update:
-                existing_profile = self.profile_service.load_profile(user_id)
-                learner_name = existing_profile.get("metadata", {}).get("learner_name", "")
+                learner_name = self.response_service.get_learner_name(user_id) if self.response_service else ""
 
             if self.response_service:
                 opening = self.response_service.generate_onboarding_opening(learner_name, is_update)
@@ -267,8 +266,7 @@ class CustomizationHandler:
         prompt = ONBOARDING_SYSTEM_PROMPT
         existing_name = ""
         if is_update and user_id:
-            profile = self.profile_service.load_profile(user_id)
-            existing_name = profile.get("metadata", {}).get("learner_name", "")
+            existing_name = self.response_service.get_learner_name(user_id) if self.response_service else ""
             if existing_name:
                 prompt += (
                     f"\n\nThis is an UPDATE to an existing learner profile, not a first meeting. "
@@ -371,8 +369,8 @@ class CustomizationHandler:
 
         # Backward-compatible cleanup for old saved update sessions with no timestamp.
         if session.get("is_update"):
-            profile = self.profile_service.load_profile(user_id)
-            if profile.get("metadata", {}).get("learner_name") and not updated_at:
+            learner_name = self.response_service.get_learner_name(user_id) if self.response_service else ""
+            if learner_name and not updated_at:
                 logger.info(f"Clearing legacy update-onboarding state for {user_id}")
                 return True
         return False
@@ -495,12 +493,75 @@ class CustomizationHandler:
                 continue
         return None
 
+    def _load_student_profile(self, user_id: str) -> dict:
+        """Load canonical learner profile data."""
+        if hasattr(self.data_service, "load_student_profile"):
+            return dict(self.data_service.load_student_profile(user_id) or {})
+        return {}
+
+    def _load_student_model(self, user_id: str) -> dict:
+        """Load canonical learner model data."""
+        if hasattr(self.data_service, "load_student_model"):
+            return dict(self.data_service.load_student_model(user_id) or {})
+        return {}
+
+    def _save_canonical_learner_state(
+        self,
+        user_id: str,
+        student_profile: dict,
+        student_model: dict,
+    ) -> None:
+        """Persist the canonical learner files."""
+        if not hasattr(self.data_service, "save_student_profile") or not hasattr(self.data_service, "save_student_model"):
+            raise RuntimeError("Data service does not support canonical learner saves")
+        self.data_service.save_student_profile(user_id, student_profile)
+        self.data_service.save_student_model(user_id, student_model)
+
+    def _motivation_entry(self, motivation: str, existing: list) -> list:
+        """Store the primary motivation as a canonical active memory entry."""
+        clean = str(motivation or "").strip() or "curiosity"
+        now = utc_now_iso()
+        entries = list(existing or [])
+        for idx, entry in enumerate(entries):
+            if not isinstance(entry, dict):
+                continue
+            if entry.get("status", "active") != "active":
+                continue
+            updated = dict(entry)
+            updated["summary"] = clean
+            updated["section"] = "motivations"
+            updated["updated_at"] = now
+            entries[idx] = updated
+            return entries
+        return [
+            {
+                "entry_id": f"motivation-{now}",
+                "summary": clean,
+                "section": "motivations",
+                "evidence": ["Saved from customization flow"],
+                "confidence": 0.9,
+                "source": "customization_flow",
+                "status": "active",
+                "superseded_by": "",
+                "created_at": now,
+                "updated_at": now,
+                "metadata": {},
+            }
+        ]
+
     def _save_and_confirm(self, user_id: str, profile_data: dict, say):
         """Save learner preferences plus optional tutor customization."""
         session = self.active_onboardings.get(user_id, {})
         is_update = session.get("is_update", False)
-        existing_profile = self.profile_service.load_profile(user_id) if is_update else {}
-        existing_name = existing_profile.get("metadata", {}).get("learner_name", "")
+        student_profile = self._load_student_profile(user_id)
+        student_model = self._load_student_model(user_id)
+        identity = dict(student_profile.get("identity", {}) or {})
+        profile_metadata = dict(student_profile.get("metadata", {}) or {})
+        existing_name = (
+            str(identity.get("preferred_form_of_address", "") or "").strip()
+            or str(identity.get("learner_name", "") or "").strip()
+            or str(profile_metadata.get("learner_name", "") or "").strip()
+        ) if is_update else ""
         existing_tutor = {}
         if hasattr(self.data_service, "load_tutor_config"):
             try:
@@ -537,70 +598,89 @@ class CustomizationHandler:
             customization_mode = "quick"
 
         error_prefs = ERROR_STYLE_MAP.get(error_sensitivity, ERROR_STYLE_MAP["medium"])
+        teaching_style = (
+            f"Use {profile_data.get('explanation_style', 'narrative')} explanations. "
+            f"Keep verbosity {verbosity}, proactivity {proactivity}, theatricality {theatricality}, "
+            f"and humor {humor_style}. Give feedback in a {error_prefs['feedback_style']} style "
+            f"with {error_prefs['criticism_directness']} correction directness."
+        )
 
-        created_date = existing_profile.get("metadata", {}).get("created", date.today().isoformat())
-        learning_level = existing_profile.get("learning_level", {}).get("general", "intermediate")
-        session_preferences = existing_profile.get("session_preferences", {
-            "preferred_session_size": 15,
-            "interleaving_enabled": True,
-        })
+        now = utc_now_iso()
+        created_at = profile_metadata.get("created_at") or profile_metadata.get("created") or now
+        session_preferences = dict(student_model.get("session_preferences", {}) or {})
+        learning_level = dict(session_preferences.get("learning_level", {}) or {"general": "intermediate"})
 
-        profile = {
-            "metadata": {
-                "learner_name": name,
-                "created": created_date,
-                "last_updated": date.today().isoformat(),
+        identity["learner_name"] = name
+        identity["preferred_form_of_address"] = name
+        identity.setdefault("user_id", user_id)
+        student_profile["identity"] = identity
+
+        interests = dict(student_profile.get("interests", {}) or {})
+        if background:
+            interests["background_knowledge"] = [background]
+        student_profile["interests"] = interests
+        student_profile["metadata"] = {
+            **profile_metadata,
+            "learner_name": name,
+            "created_at": created_at,
+            "last_updated": now,
+        }
+
+        student_model["communication_preferences"] = {
+            **dict(student_model.get("communication_preferences", {}) or {}),
+            "verbosity": verbosity,
+            "theatricality": theatricality,
+            "humor_style": humor_style,
+            "metaphor_preferences": {
+                "preferred": profile_data.get("metaphors", ["natural-processes"]),
+                "avoid": [],
             },
-            "learning_level": {
-                "general": learning_level,
-            },
-            "motivations": {
-                "primary": motivation,
-            },
-            "sensitivity": {
-                "error_sensitivity": error_prefs["error_sensitivity"],
-            },
-            "feedback_preferences": {
-                "style": error_prefs["feedback_style"],
-                "criticism_directness": error_prefs["criticism_directness"],
-                "tone": "formal-warm",
-                "detail_level": "medium",
-                "use_emojis": False,
-            },
-            "interests": {
-                "background_knowledge": [background],
-            },
-            "explanation_preferences": {
-                "chunk_size": "medium",
-                "style": profile_data.get("explanation_style", "narrative"),
-            },
-            "communication": {
-                "verbosity": verbosity,
-                "theatricality": theatricality,
-                "humor_style": humor_style,
-                "metaphor_preferences": {
-                    "preferred": profile_data.get("metaphors", ["natural-processes"]),
-                    "avoid": []
-                },
-                "explanation_depth": "moderate"
-            },
-            "interaction_preferences": {
-                "proactivity": proactivity,
-                "customization_mode": customization_mode,
-                "preference_update_style": "confirm-before-saving",
-            },
-            "session_preferences": {
-                "preferred_session_size": session_preferences.get("preferred_session_size", 15),
-                "interleaving_enabled": session_preferences.get("interleaving_enabled", True),
-            },
+            "explanation_depth": "moderate",
+        }
+        student_model["interaction_preferences"] = {
+            **dict(student_model.get("interaction_preferences", {}) or {}),
+            "proactivity": proactivity,
+            "customization_mode": customization_mode,
+            "preference_update_style": "confirm-before-saving",
+        }
+        student_model["explanation_preferences"] = {
+            **dict(student_model.get("explanation_preferences", {}) or {}),
+            "chunk_size": "medium",
+            "style": profile_data.get("explanation_style", "narrative"),
+        }
+        student_model["feedback_preferences"] = {
+            **dict(student_model.get("feedback_preferences", {}) or {}),
+            "style": error_prefs["feedback_style"],
+            "criticism_directness": error_prefs["criticism_directness"],
+            "tone": "formal-warm",
+            "detail_level": "medium",
+            "use_emojis": False,
+            "error_sensitivity": error_prefs["error_sensitivity"],
+        }
+        student_model["session_preferences"] = {
+            **session_preferences,
+            "preferred_session_size": session_preferences.get("preferred_session_size", 15),
+            "interleaving_enabled": session_preferences.get("interleaving_enabled", True),
+            "customization_mode": customization_mode,
+            "learning_level": learning_level,
+        }
+        student_model["motivations"] = self._motivation_entry(
+            motivation,
+            student_model.get("motivations", []),
+        )
+        student_model["metadata"] = {
+            **dict(student_model.get("metadata", {}) or {}),
+            "last_updated": now,
         }
 
         try:
-            self.data_service.save_profile(user_id, profile)
+            self._save_canonical_learner_state(user_id, student_profile, student_model)
             tutor_override = {
                 "name": str(existing_tutor.get("name", "") or "Sofico").strip() or "Sofico",
                 "persona": persona_description or "",
                 "voice_preset": archetype or "",
+                "teaching_style": teaching_style,
+                "learner_requested_style": str(existing_tutor.get("learner_requested_style", "") or "").strip(),
                 "customized_at": datetime.now().isoformat(),
                 "source": "customized_via_preferences_flow",
             }
@@ -608,7 +688,6 @@ class CustomizationHandler:
                 self.tutor_config_service.save(user_id, tutor_override)
             elif hasattr(self.data_service, "save_tutor_config"):
                 self.data_service.save_tutor_config(user_id, tutor_override)
-            self.profile_service.invalidate_cache(user_id)
             logger.info(f"Saved customization profile for {user_id}")
         except Exception as e:
             logger.error(f"Failed to save profile for {user_id}: {e}")

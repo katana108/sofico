@@ -21,15 +21,39 @@ class TopicSynthesisExecutor:
                 messages_recorded=False,
             )
 
+        target = dict(getattr(decision, "target", {}) or {})
+        author = str(target.get("author") or "").strip()
         topic = self._resolve_topic(ctx, decision, corpus_service)
-        if not topic:
+
+        if not topic and author:
+            corpus = corpus_service.load_author_corpus(ctx.turn.user_id, author)
+            if corpus.document_count == 0:
+                return ExecutionResult(
+                    capability=self.capability_name,
+                    messages=[
+                        f"I don't have any saved papers by *{author}* yet. Try `list all authors` to see who I do have."
+                    ],
+                    messages_recorded=False,
+                )
+            topic = corpus.topic
+        elif topic:
+            corpus = corpus_service.load_corpus(ctx.turn.user_id, topic)
+        else:
+            available = list(ctx.data_service.get_available_topics(ctx.turn.user_id) or [])
+            topic_hint = (
+                ", ".join(f"*{t}*" for t in available[:6]) if available else "_(no saved topics yet)_"
+            )
             return ExecutionResult(
                 capability=self.capability_name,
-                messages=["Tell me which topic to synthesize. For example: `find connections between all papers in consciousness`."],
+                messages=[
+                    "I can synthesize across your saved papers, but I'm not sure which slice you want — "
+                    "a topic, or an author's work?\n\n"
+                    f"Your topics: {topic_hint}.\n"
+                    "Try `find connections across consciousness papers` or `look across bach's papers`."
+                ],
                 messages_recorded=False,
             )
 
-        corpus = corpus_service.load_corpus(ctx.turn.user_id, topic)
         recall_service = getattr(ctx, "recall_service", None)
         learner_context = (
             recall_service.recent_context(

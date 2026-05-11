@@ -12,10 +12,11 @@ class OnboardingExecutor:
 
     def execute(self, ctx, decision):
         model = ctx.bootstrap.student_model
-        if not ctx.onboarding_flow.needs_onboarding(model):
+        profile = ctx.bootstrap.student_profile
+        if not ctx.onboarding_flow.needs_onboarding(model, profile):
             name = (
-                (model.identity or {}).get("preferred_form_of_address")
-                or (model.identity or {}).get("learner_name")
+                (profile.identity or {}).get("preferred_form_of_address")
+                or (profile.identity or {}).get("learner_name")
                 or "there"
             )
             reply = f"Welcome back, {name}. I already have your learner profile loaded."

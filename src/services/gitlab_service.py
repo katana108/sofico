@@ -11,6 +11,13 @@ from datetime import date, datetime
 from typing import List, Dict, Any, Optional
 import gitlab
 
+from services.markdown_renderer import (
+    render_memory,
+    render_student_model,
+    render_student_profile,
+    render_tutor,
+)
+
 logger = logging.getLogger(__name__)
 
 
@@ -332,15 +339,15 @@ average_score: {avg_score:.2f}
             logger.warning(f"Could not load user_map.yaml: {e}")
             return user_id
 
-    def load_profile(self, user_id: str) -> dict:
-        """Load learner profile from GitLab"""
+    def load_student_profile(self, user_id: str) -> dict:
+        """Load canonical student_profile.yaml from GitLab."""
         try:
             project = self.gl.projects.get(self.base_project)
             learner_path = f"{self.learners_path}/{self._user_folder(user_id)}"
-            content = self._read_file(project, f"{learner_path}/profile.yaml")
+            content = self._read_file(project, f"{learner_path}/student_profile.yaml")
             return yaml.safe_load(content) or {}
         except Exception as e:
-            logger.warning(f"Could not load profile for {user_id}: {e}")
+            logger.warning(f"Could not load student profile for {user_id}: {e}")
             return {}
 
     def load_tutor_config(self, user_id: str) -> dict:
@@ -354,16 +361,41 @@ average_score: {avg_score:.2f}
             logger.warning(f"Could not load tutor config for {user_id}: {e}")
             return {}
 
-    def save_profile(self, user_id: str, profile: dict):
-        """Save learner profile to GitLab"""
+    def load_student_model(self, user_id: str) -> dict:
+        """Load canonical student_model.yaml from GitLab."""
+        try:
+            project = self.gl.projects.get(self.base_project)
+            learner_path = f"{self.learners_path}/{self._user_folder(user_id)}"
+            content = self._read_file(project, f"{learner_path}/student_model.yaml")
+            return yaml.safe_load(content) or {}
+        except Exception as e:
+            logger.warning(f"Could not load student model for {user_id}: {e}")
+            return {}
+
+    def save_student_profile(self, user_id: str, profile: dict):
+        """Save canonical learner profile to GitLab."""
         try:
             project = self.gl.projects.get(self.base_project)
             learner_path = f"{self.learners_path}/{self._user_folder(user_id)}"
             content = yaml.dump(profile, default_flow_style=False, allow_unicode=True)
-            self._write_file(project, f"{learner_path}/profile.yaml", content)
-            logger.info(f"Saved profile for {user_id}")
+            self._write_file(project, f"{learner_path}/student_profile.yaml", content)
+            self._write_file(project, f"{learner_path}/student_profile.md", render_student_profile(profile))
+            logger.info(f"Saved student profile for {user_id}")
         except Exception as e:
-            logger.error(f"Could not save profile for {user_id}: {e}")
+            logger.error(f"Could not save student profile for {user_id}: {e}")
+            raise
+
+    def save_student_model(self, user_id: str, model: dict):
+        """Save canonical student model to GitLab."""
+        try:
+            project = self.gl.projects.get(self.base_project)
+            learner_path = f"{self.learners_path}/{self._user_folder(user_id)}"
+            content = yaml.dump(model, default_flow_style=False, allow_unicode=True)
+            self._write_file(project, f"{learner_path}/student_model.yaml", content)
+            self._write_file(project, f"{learner_path}/student_model.md", render_student_model(model))
+            logger.info(f"Saved student model for {user_id}")
+        except Exception as e:
+            logger.error(f"Could not save student model for {user_id}: {e}")
             raise
 
     def save_tutor_config(self, user_id: str, config: dict):
@@ -373,6 +405,7 @@ average_score: {avg_score:.2f}
             learner_path = f"{self.learners_path}/{self._user_folder(user_id)}"
             content = yaml.dump(config, default_flow_style=False, allow_unicode=True)
             self._write_file(project, f"{learner_path}/tutor.yaml", content)
+            self._write_file(project, f"{learner_path}/tutor.md", render_tutor(config))
             logger.info(f"Saved tutor config for {user_id}")
         except Exception as e:
             logger.error(f"Could not save tutor config for {user_id}: {e}")
@@ -647,6 +680,7 @@ average_score: {avg_score:.2f}
             learner_path = f"{self.learners_path}/{self._user_folder(user_id)}"
             content = yaml.dump(memory, default_flow_style=False, allow_unicode=True)
             self._write_file(project, f"{learner_path}/memory.yaml", content)
+            self._write_file(project, f"{learner_path}/memory.md", render_memory(memory))
         except Exception as e:
             logger.error(f"Could not save memory for {user_id}: {e}")
             raise

@@ -18,7 +18,7 @@ from handlers.explanation_handler import ExplanationHandler
 from handlers.curriculum_handler import CurriculumHandler
 from services.sm2_service import SM2Service
 from services.session_response_service import SessionResponseService
-from services.profile_service import ProfileService
+from services.learner_brief_service import LearnerBriefService
 from services.tutor_config_service import TutorConfigService
 from services.conversation_memory_service import ConversationMemoryService
 from services.consolidator_service import ConsolidatorService
@@ -50,27 +50,32 @@ class SofiSlackBot:
             logger.info("Using GitLabService for data")
 
         self.sm2_service = SM2Service()
-        self.profile_service = ProfileService(data_service=self.data_service)
-        self.tutor_config_service = TutorConfigService(
-            data_service=self.data_service,
-            profile_service=self.profile_service,
-        )
-        self.profile_service.set_tutor_config_service(self.tutor_config_service)
         self.memory_service = ConversationMemoryService(data_service=self.data_service)
+        self.tutor_config_service = TutorConfigService(data_service=self.data_service)
+        # Build observation_service first so the brief can read pending signals.
+        self.observation_service = ObservationService(data_service=self.data_service)
+        self.learner_brief_service = LearnerBriefService(
+            data_service=self.data_service,
+            tutor_config_service=self.tutor_config_service,
+            observation_service=self.observation_service,
+        )
         self.session_response_service = SessionResponseService(
             data_service=self.data_service,
-            memory_service=self.memory_service
+            memory_service=self.memory_service,
+            tutor_config_service=self.tutor_config_service,
+            learner_brief_service=self.learner_brief_service,
         )
         self.sofico_orchestrator = SofiOrchestrator(
-            profile_service=self.profile_service,
             memory_service=self.memory_service,
             data_service=self.data_service,
             session_response_service=self.session_response_service,
+            learner_brief_service=self.learner_brief_service,
             tutor_config_service=self.tutor_config_service,
         )
         self.sofico_onboarding = SoficoOnboardingFlow(
             student_model_store=self.sofico_orchestrator.bootstrap_loader.student_model_store,
-            profile_service=self.profile_service,
+            student_profile_store=self.sofico_orchestrator.bootstrap_loader.student_profile_store,
+            tutor_config_service=self.tutor_config_service,
         )
 
         # Initialize handlers
@@ -89,19 +94,16 @@ class SofiSlackBot:
         )
         self.customization_handler = CustomizationHandler(
             data_service=self.data_service,
-            profile_service=self.profile_service,
             session_response_service=self.session_response_service,
             tutor_config_service=self.tutor_config_service,
         )
         self.explanation_handler = ExplanationHandler(
             data_service=self.data_service,
             session_response_service=self.session_response_service,
-            profile_service=self.profile_service
         )
         self.curriculum_handler = CurriculumHandler(
             data_service=self.data_service,
             session_response_service=self.session_response_service,
-            profile_service=self.profile_service
         )
 
         # Deduplication: track recently processed (user_id, ts) pairs
@@ -111,19 +113,51 @@ class SofiSlackBot:
         self._sofico_sessions: dict = {}
 
         # Theory-of-mind: per-turn observer + daily consolidator + scheduler.
-        self.observation_service = ObservationService(data_service=self.data_service)
+        # observation_service is built earlier so the learner brief can surface
+        # pending signals; consolidator + scheduler reuse the same instance.
         self.consolidator_service = ConsolidatorService(
             student_model_store=self.sofico_orchestrator.bootstrap_loader.student_model_store,
+            student_profile_store=self.sofico_orchestrator.bootstrap_loader.student_profile_store,
             observation_service=self.observation_service,
+            tutor_config_service=self.tutor_config_service,
             data_service=self.data_service,
         )
         self.scheduler_service = SchedulerService(
             consolidator=self.consolidator_service,
             learners_root=self.observation_service.learners_root,
+            memory_service=self.memory_service,
         )
+
+        self._install_shutdown_hooks()
 
         # Register event handlers
         self._register_handlers()
+
+    def _install_shutdown_hooks(self):
+        """Flush active sessions to memory.yaml on SIGTERM/SIGINT.
+
+        Without this, a pod rollout that interrupts a learner mid-session
+        loses today's summary — the consolidator only reads memory.yaml, so
+        the session has to be closed before the pod exits.
+        """
+        import atexit
+        import signal
+
+        def _flush(*_args):
+            try:
+                count = self.memory_service.flush_active_sessions()
+                if count:
+                    logger.info(f"Shutdown flush closed {count} active sessions.")
+            except Exception as exc:
+                logger.error(f"Shutdown flush failed: {exc}", exc_info=True)
+
+        atexit.register(_flush)
+        for sig in (signal.SIGTERM, signal.SIGINT):
+            try:
+                signal.signal(sig, lambda *_a: (_flush(), os._exit(0)))
+            except (ValueError, OSError):
+                # signal.signal only works from the main thread; in tests it may not be.
+                pass
 
     def _register_handlers(self):
         """Register Slack event handlers"""
@@ -158,7 +192,8 @@ class SofiSlackBot:
                 logger.info(f"Skipping duplicate file_shared for file_id={file_id}")
                 return
             student_model = self.sofico_orchestrator.bootstrap_loader.load_student_model(user_id)
-            needs_onboarding = self.sofico_onboarding.needs_onboarding(student_model)
+            student_profile = self.sofico_orchestrator.bootstrap_loader.load_student_profile(user_id)
+            needs_onboarding = self.sofico_onboarding.needs_onboarding(student_model, student_profile)
             if not needs_onboarding:
                 self.sofico_onboarding.clear(user_id)
             if self.sofico_onboarding.is_active(user_id) or needs_onboarding:
@@ -247,7 +282,8 @@ class SofiSlackBot:
         selected_capability = (orchestrator_result.params or {}).get("capability")
 
         student_model = self.sofico_orchestrator.bootstrap_loader.load_student_model(user)
-        needs_onboarding = self.sofico_onboarding.needs_onboarding(student_model)
+        student_profile = self.sofico_orchestrator.bootstrap_loader.load_student_profile(user)
+        needs_onboarding = self.sofico_onboarding.needs_onboarding(student_model, student_profile)
         if not needs_onboarding:
             self.sofico_onboarding.clear(user)
 
@@ -508,10 +544,11 @@ class SofiSlackBot:
         self._execute_action(action, params, event, user, say, sofi_message="")
 
     def _capture_name_if_missing(self, user_id: str):
-        """Save a minimal profile if no name is known yet — lets the brain address the user."""
+        """Save a minimal canonical learner identity when we can infer a name from chat."""
         try:
-            profile = self.profile_service.load_profile(user_id)
-            if profile.get("metadata", {}).get("learner_name"):
+            student_profile = dict(self.data_service.load_student_profile(user_id) or {})
+            identity = dict(student_profile.get("identity", {}) or {})
+            if identity.get("preferred_form_of_address") or identity.get("learner_name"):
                 return  # already have a name
             history = self.memory_service.get_history(user_id)
             # Convert memory history format to the format _extract_name_from_history expects
@@ -519,38 +556,20 @@ class SofiSlackBot:
             name = self.customization_handler._extract_name_from_history(msgs)
             if not name:
                 return
-            from datetime import date
-            minimal_profile = {
-                "metadata": {
-                    "learner_name": name,
-                    "created": date.today().isoformat(),
-                    "last_updated": date.today().isoformat(),
-                },
-                "learning_level": {"general": "intermediate"},
-                "motivations": {"primary": "curiosity"},
-                "sensitivity": {"error_sensitivity": "medium"},
-                "feedback_preferences": {
-                    "style": "analytical-encouraging", "criticism_directness": "medium",
-                    "tone": "formal-warm", "detail_level": "medium", "use_emojis": False,
-                },
-                "interests": {"background_knowledge": []},
-                "explanation_preferences": {"chunk_size": "medium", "style": "narrative"},
-                "communication": {
-                    "verbosity": "concise", "theatricality": "subtle", "humor_style": "light",
-                    "metaphor_preferences": {"preferred": ["human-experience"], "avoid": []},
-                    "explanation_depth": "moderate",
-                },
-                "interaction_preferences": {
-                    "proactivity": "medium", "customization_mode": "quick",
-                    "preference_update_style": "confirm-before-saving",
-                },
-                "session_preferences": {"preferred_session_size": 15, "interleaving_enabled": True},
-            }
-            self.data_service.save_profile(user_id, minimal_profile)
-            self.profile_service.invalidate_cache(user_id)
-            logger.info(f"Saved minimal profile for {user_id} with name={name}")
+            today = datetime.now().date().isoformat()
+            identity["learner_name"] = name
+            identity["preferred_form_of_address"] = name
+            identity.setdefault("user_id", user_id)
+            student_profile["identity"] = identity
+            metadata = dict(student_profile.get("metadata", {}) or {})
+            metadata["learner_name"] = name
+            metadata.setdefault("created_at", today)
+            metadata["last_updated"] = today
+            student_profile["metadata"] = metadata
+            self.data_service.save_student_profile(user_id, student_profile)
+            logger.info(f"Saved minimal canonical learner profile for {user_id} with name={name}")
         except Exception as e:
-            logger.warning(f"Could not save minimal profile for {user_id}: {e}")
+            logger.warning(f"Could not save minimal learner identity for {user_id}: {e}")
 
     def _classify_active_mode_shift(self, user_id: str, raw_text: str, normalized_text: str, mode: str):
         """Decide whether an active-mode message is an explicit switch, an ambiguous nudge, or normal in-mode input."""
@@ -694,8 +713,8 @@ class SofiSlackBot:
         if not session.get("is_update"):
             return False
 
-        profile = self.profile_service.load_profile(user_id)
-        if not profile.get("metadata", {}).get("learner_name"):
+        learner_name = self.session_response_service.get_learner_name(user_id)
+        if not learner_name:
             return False
 
         normalized = text.lower().strip()
@@ -731,14 +750,14 @@ class SofiSlackBot:
         """Detect simple live-tuning feedback from natural conversation."""
         normalized = text.lower().strip()
         signals = [
-            (("too wordy", "talking too much", "too long", "be shorter", "less wordy", "more concise", "be more concise"), "communication.verbosity", "concise", "be more concise"),
-            (("be more detailed", "be more chatty", "be chattier", "talk more like this"), "communication.verbosity", "chatty", "be more chatty"),
-            (("too intense", "less intense", "dial it down", "more calm", "be calmer"), "communication.theatricality", "subtle", "be less intense"),
-            (("more dramatic", "more theatrical", "lean into the persona", "more vivid"), "communication.theatricality", "vivid", "be more theatrical"),
+            (("too wordy", "talking too much", "too long", "be shorter", "less wordy", "more concise", "be more concise"), "communication_preferences.verbosity", "concise", "be more concise"),
+            (("be more detailed", "be more chatty", "be chattier", "talk more like this"), "communication_preferences.verbosity", "chatty", "be more chatty"),
+            (("too intense", "less intense", "dial it down", "more calm", "be calmer"), "communication_preferences.theatricality", "subtle", "be less intense"),
+            (("more dramatic", "more theatrical", "lean into the persona", "more vivid"), "communication_preferences.theatricality", "vivid", "be more theatrical"),
             (("less proactive", "stop suggesting things", "stop pushing", "don't suggest so much"), "interaction_preferences.proactivity", "low", "be less proactive"),
             (("more proactive", "suggest more", "take more initiative"), "interaction_preferences.proactivity", "high", "be more proactive"),
-            (("less funny", "less humor", "stop joking", "too jokey"), "communication.humor_style", "none", "use less humor"),
-            (("more playful", "be more playful", "be funnier", "more humor"), "communication.humor_style", "playful", "be more playful"),
+            (("less funny", "less humor", "stop joking", "too jokey"), "communication_preferences.humor_style", "none", "use less humor"),
+            (("more playful", "be more playful", "be funnier", "more humor"), "communication_preferences.humor_style", "playful", "be more playful"),
         ]
 
         for phrases, path, value, label in signals:
@@ -791,14 +810,16 @@ class SofiSlackBot:
         self._set_nested_value(overrides, update["path"], update["value"])
 
     def _save_preference_update(self, user_id: str, update: dict):
-        """Persist a preference update into the learner profile."""
-        profile = self.profile_service.load_profile(user_id)
-        if "metadata" not in profile:
-            profile["metadata"] = {}
-        profile["metadata"]["last_updated"] = time.strftime("%Y-%m-%d")
-        self._set_nested_value(profile, update["path"], update["value"])
-        self.data_service.save_profile(user_id, profile)
-        self.profile_service.invalidate_cache(user_id)
+        """Persist a preference update into the canonical student model."""
+        student_model = dict(self.data_service.load_student_model(user_id) or {})
+        section, *_ = update["path"].split(".", 1)
+        section_payload = dict(student_model.get(section, {}) or {})
+        student_model[section] = section_payload
+        metadata = dict(student_model.get("metadata", {}) or {})
+        metadata["last_updated"] = datetime.now().date().isoformat()
+        student_model["metadata"] = metadata
+        self._set_nested_value(student_model, update["path"], update["value"])
+        self.data_service.save_student_model(user_id, student_model)
 
         temp_overrides = self._temporary_preference_overrides.get(user_id)
         if temp_overrides:
@@ -907,7 +928,6 @@ class SofiSlackBot:
             user_id=user_id,
             data_service=self.data_service,
             memory_service=self.memory_service,
-            profile_service=self.profile_service,
             session_response_service=self.session_response_service,
             orchestrator=self.sofico_orchestrator,
             onboarding_flow=self.sofico_onboarding,
@@ -944,11 +964,11 @@ class SofiSlackBot:
         return re.sub(r'<@[A-Z0-9]+>', '', text).strip()
 
     def _is_new_user(self, user: str) -> bool:
-        """Return True if this user has no profile and no sessions yet."""
+        """Return True if this user has no canonical learner identity and no sessions yet."""
         try:
-            profile = self.profile_service.load_profile(user)
-            has_profile = bool(profile.get("metadata", {}).get("learner_name"))
-            if has_profile:
+            student_profile = dict(self.data_service.load_student_profile(user) or {})
+            identity = dict(student_profile.get("identity", {}) or {})
+            if identity.get("preferred_form_of_address") or identity.get("learner_name"):
                 return False
             stats = self.data_service.get_user_stats(user)
             return stats.get("total_sessions", 0) == 0

@@ -1,0 +1,189 @@
+last_updated: '2026-04-03'
+questions:
+- category: Recall
+  created: '2026-04-03'
+  easiness: 2.5
+  id: async-javascript-patterns.md#Q1
+  interval: 1
+  last_reviewed: null
+  mastery: 0.0
+  next_review: null
+  reps: 0
+  tags: &id001
+  - concept
+  - pattern
+  - principle
+  - technique
+  - relationship
+  text: What are the three possible states of a JavaScript Promise?
+- category: Recall
+  created: '2026-04-03'
+  easiness: 2.5
+  id: async-javascript-patterns.md#Q2
+  interval: 1
+  last_reviewed: null
+  mastery: 0.0
+  next_review: null
+  reps: 0
+  tags: *id001
+  text: Which Promise combinator will reject immediately if any single Promise in
+    the array fails?
+- category: Recall
+  created: '2026-04-03'
+  easiness: 2.5
+  id: async-javascript-patterns.md#Q3
+  interval: 1
+  last_reviewed: null
+  mastery: 0.0
+  next_review: null
+  reps: 0
+  tags: *id001
+  text: What is the difference between the microtask queue and the callback (macrotask)
+    queue in JavaScript?
+- category: Recall
+  created: '2026-04-03'
+  easiness: 2.5
+  id: async-javascript-patterns.md#Q4
+  interval: 1
+  last_reviewed: null
+  mastery: 0.0
+  next_review: null
+  reps: 0
+  tags: *id001
+  text: What keyword must a function include in its declaration before `await` can
+    be used inside it?
+- category: Explain
+  created: '2026-04-03'
+  easiness: 2.5
+  id: async-javascript-patterns.md#Q5
+  interval: 1
+  last_reviewed: null
+  mastery: 0.0
+  next_review: null
+  reps: 0
+  tags: *id001
+  text: Why does deeply nesting callbacks lead to a problem known as "callback hell,"
+    and how do Promises address it?
+- category: Explain
+  created: '2026-04-03'
+  easiness: 2.5
+  id: async-javascript-patterns.md#Q6
+  interval: 1
+  last_reviewed: null
+  mastery: 0.0
+  next_review: null
+  reps: 0
+  tags: *id001
+  text: How does the event loop allow JavaScript to be non-blocking despite running
+    on a single thread?
+- category: Explain
+  created: '2026-04-03'
+  easiness: 2.5
+  id: async-javascript-patterns.md#Q7
+  interval: 1
+  last_reviewed: null
+  mastery: 0.0
+  next_review: null
+  reps: 0
+  tags: *id001
+  text: What happens when an `await`ed Promise is rejected inside an `async` function
+    that has no `try...catch` block?
+- category: Explain
+  created: '2026-04-03'
+  easiness: 2.5
+  id: async-javascript-patterns.md#Q8
+  interval: 1
+  last_reviewed: null
+  mastery: 0.0
+  next_review: null
+  reps: 0
+  tags: *id001
+  text: Why would you choose `Promise.allSettled()` over `Promise.all()` when running
+    multiple async operations?
+- category: Apply
+  created: '2026-04-03'
+  easiness: 2.5
+  id: async-javascript-patterns.md#Q9
+  interval: 1
+  last_reviewed: null
+  mastery: 0.0
+  next_review: null
+  reps: 0
+  tags: *id001
+  text: You need to fetch user data and then, using that data, fetch the user's orders.
+    How would you structure this using async/await?
+- category: Apply
+  created: '2026-04-03'
+  easiness: 2.5
+  id: async-javascript-patterns.md#Q10
+  interval: 1
+  last_reviewed: null
+  mastery: 0.0
+  next_review: null
+  reps: 0
+  tags: *id001
+  text: You are loading three independent images simultaneously and want to display
+    all of them only when every image has loaded. Which Promise combinator would you
+    use and why?
+- category: Apply
+  created: '2026-04-03'
+  easiness: 2.5
+  id: async-javascript-patterns.md#Q11
+  interval: 1
+  last_reviewed: null
+  mastery: 0.0
+  next_review: null
+  reps: 0
+  tags: *id001
+  text: You want to implement a timeout for a fetch request — if the fetch takes longer
+    than 5 seconds, cancel it and show an error. How would you approach this with
+    Promise combinators?
+- category: Apply
+  created: '2026-04-03'
+  easiness: 2.5
+  id: async-javascript-patterns.md#Q12
+  interval: 1
+  last_reviewed: null
+  mastery: 0.0
+  next_review: null
+  reps: 0
+  tags: *id001
+  text: A colleague's async function returns a Promise but they are calling it without
+    `await` and not chaining `.then()`. What is the likely consequence of this pattern?
+- category: Connect
+  created: '2026-04-03'
+  easiness: 2.5
+  id: async-javascript-patterns.md#Q13
+  interval: 1
+  last_reviewed: null
+  mastery: 0.0
+  next_review: null
+  reps: 0
+  tags: *id001
+  text: How does async/await relate to Promises — are they competing patterns or complementary
+    ones?
+- category: Connect
+  created: '2026-04-03'
+  easiness: 2.5
+  id: async-javascript-patterns.md#Q14
+  interval: 1
+  last_reviewed: null
+  mastery: 0.0
+  next_review: null
+  reps: 0
+  tags: *id001
+  text: How does the concept of the event loop connect to why `setTimeout(fn, 0)`
+    does not execute a callback immediately, even with a zero-millisecond delay?
+- category: Connect
+  created: '2026-04-03'
+  easiness: 2.5
+  id: async-javascript-patterns.md#Q15
+  interval: 1
+  last_reviewed: null
+  mastery: 0.0
+  next_review: null
+  reps: 0
+  tags: *id001
+  text: How does the evolution from callbacks to Promises to async/await reflect a
+    broader principle in software design?
+topic: async-javascript-patterns

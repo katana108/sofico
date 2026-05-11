@@ -1,0 +1,25 @@
+biographical: []
+emotional_landscape: []
+identity:
+  learner_folder: grant
+  learner_name: Grant
+  preferred_form_of_address: Grant
+  user_id: grant
+interests:
+  background_knowledge:
+  - I know adobe illustrator and I am currently curious about sofi
+metadata:
+  created: '2026-03-09'
+  created_at: '2026-05-10T15:25:16+00:00'
+  imported_at: '2026-05-10T15:25:16+00:00'
+  imported_from:
+  - profile.yaml
+  - student_model.yaml
+  last_updated: '2026-03-09'
+  learner_name: Grant
+  legacy_profile_path: /Users/amikeda/Smithy/sofi/learners/grant/profile.yaml
+  legacy_student_model_path: /Users/amikeda/Smithy/sofi/learners/grant/student_model.yaml
+  schema_version: 1
+self_narrative: []
+unspoken: []
+values: []

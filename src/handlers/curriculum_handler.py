@@ -78,10 +78,9 @@ class CurriculumHandler:
 
     LESSONS_AHEAD = 2  # Always keep this many lessons pre-built
 
-    def __init__(self, data_service, session_response_service, profile_service, artifact_store=None):
+    def __init__(self, data_service, session_response_service, artifact_store=None):
         self.data_service = data_service
         self.response_service = session_response_service
-        self.profile_service = profile_service
         self.artifact_store = artifact_store or ArtifactStore()
         self.client = anthropic.Anthropic(api_key=os.getenv("ANTHROPIC_API_KEY"))
         self.model = MODEL_DEFAULT
@@ -242,12 +241,7 @@ class CurriculumHandler:
 
         # Inject known context so the LLM never asks for info it already has
         subject = session.get("subject", "")
-        learner_name = ""
-        try:
-            profile = self.profile_service.load_profile(user_id)
-            learner_name = profile.get("metadata", {}).get("learner_name", "")
-        except Exception:
-            pass
+        learner_name = self.response_service.get_learner_name(user_id)
         context_block = ""
         if subject:
             context_block += f"\n\nThe learner's subject is already known: **{subject}**. Do NOT ask what they want to learn — you already know."

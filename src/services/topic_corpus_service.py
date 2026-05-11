@@ -95,6 +95,44 @@ class TopicCorpusService:
         documents.sort(key=lambda item: (item.year or 0, item.title.lower()), reverse=True)
         return TopicCorpus(topic=clean_topic, documents=documents)
 
+    def load_author_corpus(self, user_id: str, author: str) -> TopicCorpus:
+        """Load all saved documents whose authors match the given author name."""
+        needle = str(author or "").strip().lower()
+        if not needle:
+            return TopicCorpus(topic="")
+
+        manifests = list(self.data_service.list_document_manifests(user_id) or [])
+        documents: List[TopicCorpusDocument] = []
+        for manifest in manifests:
+            authors = list((((manifest.get("bibliography") or {}).get("authors")) or []))
+            haystack = " ".join(str(a or "") for a in authors).lower()
+            if needle not in haystack:
+                continue
+            doc_id = str(manifest.get("doc_id", "") or "").strip()
+            doc_name = self._doc_name(manifest)
+            storage = manifest.get("storage") or {}
+            doc_topic = str(storage.get("primary_topic") or "").strip()
+            notes = self._document_notes(user_id, doc_id, doc_topic, doc_name)
+            summary_short = str((((manifest.get("learning") or {}).get("summary_short")) or "")).strip()
+            documents.append(
+                TopicCorpusDocument(
+                    doc_id=doc_id,
+                    title=str(manifest.get("display_title") or manifest.get("title") or doc_name or doc_id or "untitled").strip(),
+                    topic=doc_topic,
+                    doc_name=doc_name,
+                    doc_type=str(manifest.get("doc_type") or "").strip(),
+                    authors=authors,
+                    year=((manifest.get("bibliography") or {}).get("year")),
+                    summary_short=summary_short or self._summary_from_notes(notes),
+                    notes=notes,
+                    questions=[],
+                    tags=list((((manifest.get("knowledge") or {}).get("keywords")) or [])),
+                )
+            )
+        documents.sort(key=lambda item: (item.year or 0, item.title.lower()), reverse=True)
+        scope_label = f"papers by {author.strip()}"
+        return TopicCorpus(topic=scope_label, documents=documents)
+
     def review_questions(
         self,
         user_id: str,

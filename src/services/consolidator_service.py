@@ -1,4 +1,4 @@
-"""Consolidator that folds pending observations into the structured student model.
+"""Consolidator that folds pending observations into the structured learner files.
 
 The per-turn ObservationService stages raw signals into
 ``learners/{folder}/pending_observations.yaml``. This service runs daily (or on
@@ -20,36 +20,23 @@ from typing import Any, Dict, List, Optional
 import anthropic
 
 from llm_utils import MODEL_DEFAULT, llm_text
-from orchestrator.student_model import (
-    THEORY_OF_MIND_SECTIONS,
-    StudentMemoryDecision,
-    StudentMemoryUpdate,
-    StudentModel,
-    StudentModelStore,
-)
+from orchestrator.student_model import StudentMemoryDecision, StudentMemoryUpdate, StudentModel, StudentModelStore
+from orchestrator.student_profile import StudentProfile, StudentProfileStore
 from services.observation_service import ObservationService
 
 logger = logging.getLogger(__name__)
 
 
-SECTION_GUIDANCE: Dict[str, str] = {
+PROFILE_SECTION_GUIDANCE: Dict[str, str] = {
     "emotional_landscape": (
         "Emotional states the learner shows over time — recurring patterns, "
         "not one-off moods. e.g. 'often feels shame when forgetting vocab'."
-    ),
-    "motivations": (
-        "What drives this learner — internal vs external, stakes, goals. "
-        "e.g. 'studying for PhD application, high stakes'."
-    ),
-    "limitations": (
-        "What they struggle with — cognitive, situational, time, energy. "
-        "e.g. 'cannot focus after 3pm', 'short working memory for sequences'."
     ),
     "self_narrative": (
         "How the learner sees themselves — their identity, the story they "
         "tell about who they are. e.g. 'identifies as a slow reader'."
     ),
-    "life_context": (
+    "biographical": (
         "Situational facts about their life — work, family, health, location. "
         "e.g. 'mother is ill', 'works night shifts'."
     ),
@@ -64,6 +51,21 @@ SECTION_GUIDANCE: Dict[str, str] = {
     "unspoken": (
         "Things implied across turns but never stated outright. Use "
         "sparingly — must have multiple turns of evidence."
+    ),
+}
+
+MODEL_SECTION_GUIDANCE: Dict[str, str] = {
+    "motivations": (
+        "What drives this learner — internal vs external, stakes, goals. "
+        "e.g. 'studying for PhD application, high stakes'."
+    ),
+    "limitations": (
+        "What they struggle with — cognitive, situational, time, energy. "
+        "e.g. 'cannot focus after 3pm', 'short working memory for sequences'."
+    ),
+    "relationship_dynamics": (
+        "How they relate to Sofico in ways that shape teaching: trust, resistance, "
+        "testing, dependence, boundary-pushing. e.g. 'pushes back on tone shifts'."
     ),
 }
 
@@ -98,22 +100,44 @@ Return JSON ONLY in this exact shape:
   ]
 }""".strip()
 
+_STYLE_SIGNAL_SYSTEM = """You inspect learner messages for style requests that should
+change how Sofico talks or teaches.
+
+Return JSON only:
+{
+  "learner_requested_style": ["explicit style ask 1", "explicit style ask 2"],
+  "teaching_style": ["teaching rule 1", "teaching rule 2"]
+}
+
+Rules:
+- learner_requested_style: only explicit asks like "be shorter", "define terms",
+  "use more scientific language", "metaphor first".
+- teaching_style: short teaching rules inferred from repeated learning-pattern
+  evidence across the observations, not from one weak hint.
+- Return empty lists when nothing qualifies.
+- Keep each item short and concrete.
+""".strip()
+
 
 class ConsolidatorService:
-    """Fold pending observations into the structured student model."""
+    """Fold pending observations into profile, model, and tutor files."""
 
     def __init__(
         self,
         student_model_store: Optional[StudentModelStore] = None,
+        student_profile_store: Optional[StudentProfileStore] = None,
         observation_service: Optional[ObservationService] = None,
+        tutor_config_service: Optional[Any] = None,
         model: str = MODEL_DEFAULT,
         client: Optional[anthropic.Anthropic] = None,
         data_service: Optional[Any] = None,
     ):
         self.student_model_store = student_model_store or StudentModelStore()
+        self.student_profile_store = student_profile_store or StudentProfileStore()
         self.observation_service = observation_service or ObservationService(
             data_service=data_service,
         )
+        self.tutor_config_service = tutor_config_service
         self.model = model
         self.client = client or anthropic.Anthropic(api_key=os.getenv("ANTHROPIC_API_KEY"))
 
@@ -131,31 +155,66 @@ class ConsolidatorService:
             self.observation_service.clear_pending(user_id, learner_folder=learner_folder)
             return {"pending_count": len(pending), "applied_count": 0, "sections_touched": []}
 
+        profile = self.student_profile_store.load(user_id)
         model = self.student_model_store.load(user_id)
-        all_updates: List[StudentMemoryUpdate] = []
+        profile_updates: List[StudentMemoryUpdate] = []
+        model_updates: List[StudentMemoryUpdate] = []
         sections_touched: List[str] = []
 
-        for section in THEORY_OF_MIND_SECTIONS:
-            section_updates = self._consolidate_section(model, section, flattened)
+        for section in PROFILE_SECTION_GUIDANCE:
+            section_updates = self._consolidate_section(
+                owner=profile,
+                section=section,
+                observations=flattened,
+                guidance=PROFILE_SECTION_GUIDANCE,
+            )
             if section_updates:
-                all_updates.extend(section_updates)
+                profile_updates.extend(section_updates)
                 sections_touched.append(section)
 
-        if not all_updates:
+        for section in MODEL_SECTION_GUIDANCE:
+            section_updates = self._consolidate_section(
+                owner=model,
+                section=section,
+                observations=flattened,
+                guidance=MODEL_SECTION_GUIDANCE,
+            )
+            if section_updates:
+                model_updates.extend(section_updates)
+                sections_touched.append(section)
+
+        if self.tutor_config_service is not None:
+            style_updates = self._extract_style_updates(flattened)
+            for style_line in style_updates.get("learner_requested_style", []):
+                self.tutor_config_service.append_learner_requested_style(user_id, style_line)
+                sections_touched.append("learner_requested_style")
+            for style_line in style_updates.get("teaching_style", []):
+                self.tutor_config_service.append_teaching_style(user_id, style_line)
+                sections_touched.append("teaching_style")
+
+        if not profile_updates and not model_updates and not sections_touched:
             self.observation_service.clear_pending(user_id, learner_folder=learner_folder)
             return {"pending_count": len(pending), "applied_count": 0, "sections_touched": []}
 
-        updated_model = self.student_model_store.apply_updates(user_id, all_updates, model=model)
-        self.student_model_store.save(user_id, updated_model)
+        if profile_updates:
+            updated_profile = self.student_profile_store.apply_updates(
+                user_id,
+                profile_updates,
+                profile=profile,
+            )
+            self.student_profile_store.save(user_id, updated_profile)
+        if model_updates:
+            updated_model = self.student_model_store.apply_updates(user_id, model_updates, model=model)
+            self.student_model_store.save(user_id, updated_model)
         self.observation_service.clear_pending(user_id, learner_folder=learner_folder)
 
         applied_count = sum(
-            1 for u in all_updates if u.decision != StudentMemoryDecision.NOOP
+            1 for u in [*profile_updates, *model_updates] if u.decision != StudentMemoryDecision.NOOP
         )
         return {
             "pending_count": len(pending),
             "applied_count": applied_count,
-            "sections_touched": sections_touched,
+            "sections_touched": sorted(set(sections_touched)),
         }
 
     def _flatten_observations(self, pending: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
@@ -183,13 +242,14 @@ class ConsolidatorService:
 
     def _consolidate_section(
         self,
-        model: StudentModel,
+        owner: Any,
         section: str,
         observations: List[Dict[str, Any]],
+        guidance: Dict[str, str],
     ) -> List[StudentMemoryUpdate]:
         """One LLM pass producing updates for one ToM section."""
         existing_entries = [
-            entry for entry in getattr(model, section, []) if entry.status == "active"
+            entry for entry in getattr(owner, section, []) if entry.status == "active"
         ]
         existing_payload = [
             {
@@ -203,7 +263,7 @@ class ConsolidatorService:
 
         user_block = (
             f"Section: {section}\n"
-            f"Section meaning: {SECTION_GUIDANCE.get(section, '')}\n\n"
+            f"Section meaning: {guidance.get(section, '')}\n\n"
             f"Existing entries (active):\n{json.dumps(existing_payload, indent=2)}\n\n"
             f"New observations (each turn includes raw signals across all axes — "
             f"extract only what fits THIS section, return [] if nothing fits):\n"
@@ -226,6 +286,36 @@ class ConsolidatorService:
             return []
 
         return self._coerce_updates(payload.get("updates", []) or [], section)
+
+    def _extract_style_updates(self, observations: List[Dict[str, Any]]) -> Dict[str, List[str]]:
+        """Extract explicit style asks and strong teaching-style rules."""
+        try:
+            resp = self.client.messages.create(
+                model=self.model,
+                max_tokens=700,
+                system=_STYLE_SIGNAL_SYSTEM,
+                messages=[{"role": "user", "content": json.dumps(observations, indent=2)}],
+            )
+            raw = llm_text(resp).strip()
+            if raw.startswith("```"):
+                raw = raw.strip("`").lstrip("json").strip()
+            payload = json.loads(raw)
+        except Exception as exc:
+            logger.warning("style extraction failed: %s", exc)
+            return {"learner_requested_style": [], "teaching_style": []}
+
+        return {
+            "learner_requested_style": [
+                str(item).strip()
+                for item in (payload.get("learner_requested_style", []) or [])
+                if str(item).strip()
+            ],
+            "teaching_style": [
+                str(item).strip()
+                for item in (payload.get("teaching_style", []) or [])
+                if str(item).strip()
+            ],
+        }
 
     def _coerce_updates(
         self,

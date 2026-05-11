@@ -1,0 +1,66 @@
+history:
+- content: Hi there! I'm Sofi, and I'm so glad you're here — what's your name?
+  role: assistant
+- content: David. I'm a developer at glass umbrella. Can you tell me what sort of
+    things you can do to help me?
+  role: user
+- content: 'Hi David, great to meet you! 🙂 I''m a learning companion — my job is to
+    teach you things in a way that actually works *for you*, not just a one-size-fits-all
+    approach. That means I adapt to your style, your pace, and what genuinely clicks
+    for you.
+
+
+    Before I dive in, I''m curious — what are you hoping to learn or get better at?
+    Is there something specific on your mind, or are you exploring what''s possible?'
+  role: assistant
+- content: I've already given you my name. So are you built on claude or claude code?
+  role: user
+- content: 'Ha, fair point — noted, David! And I''m not able to share details about
+    what''s under the hood, I''m afraid. 😄
+
+
+    What I *can* tell you is that I''m here to help you learn whatever you want to
+    dig into! As a developer, there''s probably no shortage of things on your radar
+    — new technologies, concepts you want to deepen, or maybe something totally outside
+    of code? What''s been on your mind lately?'
+  role: assistant
+- content: Unfortunately the bug is more acute than that. You appear to empty context
+    after two messages or so. Are you able to refresh/fetch old memory or scan this
+    slack chat in order to maintain or regenerate a working ocntext?
+  role: user
+- content: 'That''s a really useful bug report, David — thank you! But I have to be
+    honest with you: I don''t have the ability to fetch external memory, scan Slack,
+    or pull in context beyond what''s in our current conversation. What you see here
+    is what I''ve got to work with.
+
+
+    That''s a limitation worth flagging to whoever set me up here! 😊
+
+
+    In the meantime, I do still have your name and that you''re a developer at Glass
+    Umbrella — so we''re not starting from zero. Is there something you''d like to
+    learn or explore today that I can actually help with?'
+  role: assistant
+- content: Since you have the baseline limitations of claude code's data, do you have
+    a reliable list of open source educational databases with quality sources to rely
+    on outside of your dat set through additional features to this agent or online?
+  role: user
+- content: "Honestly, David, I don't have the ability to browse the web or connect\
+    \ to external databases in real time — so I can't pull live sources for you. That's\
+    \ another good one to flag to your team if they're building out this agent's capabilities!\n\
+    \nWhat I *can* do is share what I know from my training about reputable open source\
+    \ educational resources — things like MIT OpenCourseWare, Khan Academy, arXiv,\
+    \ or domain-specific ones depending on what you're learning. \n\nWhat area are\
+    \ you looking to find quality resources in? That'd help me point you somewhere\
+    \ useful from what I already know. \U0001F60A"
+  role: assistant
+- content: save defaults
+  role: user
+- content: "I don't have a way to save settings or persist anything between sessions,\
+    \ I'm afraid — that's another capability that would need to be built into the\
+    \ agent setup! \n\nAnything you want me to remember, it's worth keeping a note\
+    \ of on your end for now. So David, while I have you — I'd love to actually get\
+    \ to know how you like to learn, so I can be as useful as possible *right now*.\
+    \ What does a great teacher or mentor look like to you?"
+  role: assistant
+is_update: false

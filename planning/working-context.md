@@ -1551,3 +1551,185 @@ Recommended next move:
 - after that, decide whether the next cleanup target should be:
   - batch/confirmation flows
   - or leaving Layer 2 alone and moving to learner/self-model work
+
+## 2026-05-10 Learner Files Redesign Slice
+
+What changed:
+
+- Added `src/orchestrator/student_profile.py`
+  - new `StudentProfile` dataclass
+  - new `StudentProfileStore`
+  - canonical `student_profile.yaml`
+- Refactored `src/orchestrator/student_model.py`
+  - `student_model.yaml` now centers pedagogical state
+  - moved identity/personhood sections out of the model
+  - added canonical pedagogical dict sections:
+    - `communication_preferences`
+    - `interaction_preferences`
+    - `explanation_preferences`
+    - `feedback_preferences`
+    - `session_preferences`
+- `src/orchestrator/bootstrap_loader.py` now loads:
+  - `student_profile`
+  - `student_model`
+- `src/services/learner_brief_service.py` now reads both learner notebooks and surfaces:
+  - personhood sections from `student_profile`
+  - pedagogical sections from `student_model`
+  - tutor style from `tutor.yaml`
+  - session memory from `memory.yaml`
+- `src/services/profile_service.py` is now a compatibility facade
+  - old callers can still ask for a "profile"
+  - under the hood it reads / writes the split canonical files
+- `src/services/tutor_config_service.py` now understands:
+  - `teaching_style`
+  - `learner_requested_style`
+  - resolved tutor voice now composes:
+    - persona
+    - teaching style
+    - learner-requested style
+- Runtime prompt builders were slimmed toward Option B:
+  - `src/services/reply_composer_service.py`
+  - `src/services/recall_service.py`
+  - `src/orchestrator/executors/update_user_model_executor.py`
+  - these now use:
+    - `SOUL`
+    - resolved tutor voice
+  - and no longer inject `IDENTITY.md` / `TEACHING.md` into live prompts
+- `src/orchestrator/bootstrap_loader.py` now returns empty compatibility placeholders for:
+  - `identity_text`
+  - `teaching_text`
+  - this retires those files from the live runtime path without breaking interfaces yet
+- Added Markdown companion renderer:
+  - `src/services/markdown_renderer.py`
+  - canonical write paths now generate:
+    - `student_profile.md`
+    - `student_model.md`
+    - `tutor.md`
+    - `memory.md`
+- Added migration script:
+  - `scripts/migrate_learner_files.py`
+
+Data migration:
+
+- Ran the migration script against local learner folders.
+- New canonical files now exist for migrated learners:
+  - `student_profile.yaml`
+  - `student_model.yaml`
+  - matching `.md` companions
+- Old `profile.yaml` was retired where migration succeeded.
+- Safety backups were kept as:
+  - `profile.pre-migration.yaml`
+  - `student_model.pre-migration.yaml`
+- Special case handled:
+  - alias learner folder `U08CZDXTD50` is mapped to canonical folder `anna` via `learners/user_map.yaml`
+  - migration script now skips alias folders and migrates only canonical folders
+
+Consolidator changes:
+
+- `src/services/consolidator_service.py` now fans out observations across:
+  - `student_profile`
+  - `student_model`
+  - `tutor.yaml`
+- profile destinations:
+  - `biographical`
+  - `emotional_landscape`
+  - `values`
+  - `self_narrative`
+  - `unspoken`
+- model destinations:
+  - `motivations`
+  - `limitations`
+  - `relationship_dynamics`
+- tutor destinations:
+  - `learner_requested_style`
+  - `teaching_style`
+
+Verification:
+
+- `py_compile` passed on the touched redesign files.
+- smoke checks passed for:
+  - loading bootstrap with both `student_profile` and `student_model`
+  - compatibility profile reconstruction after migration
+  - learner brief reading the split files
+  - structural validation across learner folders:
+    - `student_profile.yaml` exists where expected
+    - `student_model.yaml` no longer contains `identity`
+    - `.md` companions exist beside canonical YAML files
+
+Important architectural decisions now reflected in code:
+
+- `student_profile.yaml`
+  - who the learner is
+- `student_model.yaml`
+  - how the learner learns
+- `tutor.yaml`
+  - who Sofico is for this learner
+- `memory.yaml`
+  - session journal
+- `SOUL.md`
+  - global deep core
+- `IDENTITY.md` and `TEACHING.md`
+  - no longer live prompt cargo
+
+What still needs hard checking in Slack:
+
+- new-user onboarding:
+  - should create coherent `student_profile`, `student_model`, and first `tutor.yaml`
+- customization flow:
+  - should preserve persona
+  - should write `teaching_style`
+  - should keep learner-facing preferences coherent after save
+- recall / explain / review continuity:
+  - learner brief should feel richer, not just wider
+- consolidator behavior:
+  - style asks should land in tutor fields, not disappear into generic learner memory
+
+Known remaining rough edges:
+
+- `IDENTITY.md` / `TEACHING.md` compatibility fields still exist in bootstrap objects, even though live prompts no longer use them.
+- migration keeps `.pre-migration.yaml` backups for safety; cleanup can happen after Slack validation.
+
+2026-05-10 — Runtime profile facade removed:
+
+- `src/services/profile_service.py` was deleted.
+- Runtime now reads canonical learner files directly:
+  - `student_profile.yaml`
+  - `student_model.yaml`
+  - `tutor.yaml`
+  - `memory.yaml`
+- Slack, `SessionController`, `SessionResponseService`, `CustomizationHandler`, and onboarding were rewired off the old compatibility profile blob.
+- `TutorConfigService` no longer carries profile-fallback behavior.
+- `LocalFileService` and `GitLabService` no longer expose compatibility `load_profile` / `save_profile` methods.
+
+What was verified after removal:
+
+- `py_compile` passed on the rewired runtime files and migration script.
+- smoke checks with the repo venv passed for:
+  - learner brief loading `Anna` from canonical files
+  - tutor resolution loading from `tutor.yaml`
+  - `memory.yaml` feeding recent-session context into the learner brief
+  - returning learner path: `anna` no longer incorrectly triggers onboarding
+  - brand-new learner path: empty learner state still triggers onboarding
+  - `SessionController` constructs cleanly without any profile facade
+
+Current architectural truth:
+
+- `student_profile.yaml`
+  - learner personhood and identity
+- `student_model.yaml`
+  - pedagogical model and learning preferences
+- `tutor.yaml`
+  - Sofico's learner-specific style and teaching voice
+- `memory.yaml`
+  - session diary and weekly summaries
+- `pending_observations.yaml`
+  - slow-memory inbox for consolidator fan-out
+
+Next validation target:
+
+- Slack transcript pass on:
+  - returning learner startup
+  - brand-new learner onboarding
+  - customization save path
+  - live preference tuning (`more concise`, `less proactive`, etc.)
+  - `what do you know about me?`

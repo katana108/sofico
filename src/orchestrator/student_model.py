@@ -18,6 +18,8 @@ from uuid import uuid4
 
 import yaml
 
+from services.markdown_renderer import render_student_model
+
 logger = logging.getLogger(__name__)
 
 
@@ -33,25 +35,15 @@ STUDENT_MEMORY_SECTIONS = {
     "inferred_profile",
     "progress_patterns",
     "relationship_memory",
-    "emotional_landscape",
     "motivations",
     "limitations",
-    "self_narrative",
-    "life_context",
-    "values",
     "relationship_dynamics",
-    "unspoken",
 }
 
 THEORY_OF_MIND_SECTIONS = (
-    "emotional_landscape",
     "motivations",
     "limitations",
-    "self_narrative",
-    "life_context",
-    "values",
     "relationship_dynamics",
-    "unspoken",
 )
 
 
@@ -95,20 +87,19 @@ class StudentMemoryUpdate:
 class StudentModel:
     """The learner model Sofi updates over time."""
 
-    identity: Dict[str, Any] = field(default_factory=dict)
     goals_and_constraints: Dict[str, Any] = field(default_factory=dict)
     stated_preferences_about_self: Dict[str, Any] = field(default_factory=dict)
+    communication_preferences: Dict[str, Any] = field(default_factory=dict)
+    interaction_preferences: Dict[str, Any] = field(default_factory=dict)
+    explanation_preferences: Dict[str, Any] = field(default_factory=dict)
+    feedback_preferences: Dict[str, Any] = field(default_factory=dict)
+    session_preferences: Dict[str, Any] = field(default_factory=dict)
     inferred_profile: List[StudentMemoryEntry] = field(default_factory=list)
     progress_patterns: List[StudentMemoryEntry] = field(default_factory=list)
     relationship_memory: List[StudentMemoryEntry] = field(default_factory=list)
-    emotional_landscape: List[StudentMemoryEntry] = field(default_factory=list)
     motivations: List[StudentMemoryEntry] = field(default_factory=list)
     limitations: List[StudentMemoryEntry] = field(default_factory=list)
-    self_narrative: List[StudentMemoryEntry] = field(default_factory=list)
-    life_context: List[StudentMemoryEntry] = field(default_factory=list)
-    values: List[StudentMemoryEntry] = field(default_factory=list)
     relationship_dynamics: List[StudentMemoryEntry] = field(default_factory=list)
-    unspoken: List[StudentMemoryEntry] = field(default_factory=list)
     metadata: Dict[str, Any] = field(default_factory=dict)
 
 
@@ -116,7 +107,7 @@ class StudentModelStore:
     """Load, save, and revise student models on disk."""
 
     def __init__(self, project_root: Optional[Path] = None):
-        self.project_root = project_root or Path(__file__).resolve().parents[2]
+        self.project_root = Path(project_root) if project_root else Path(__file__).resolve().parents[2]
         self.learners_root = Path(
             os.getenv("SOFI_LEARNERS_PATH") or self.project_root / "learners"
         )
@@ -152,9 +143,10 @@ class StudentModelStore:
         path = self.get_path(user_id)
         path.parent.mkdir(parents=True, exist_ok=True)
         model.metadata = self._merged_metadata(model.metadata, {"last_updated": utc_now_iso()})
-
-        with path.open("w", encoding="utf-8") as handle:
-            yaml.safe_dump(self._to_dict(model), handle, sort_keys=False, allow_unicode=False)
+        payload = self._to_dict(model)
+        markdown = render_student_model(model)
+        self._atomic_write(path, yaml.safe_dump(payload, sort_keys=False, allow_unicode=False))
+        self._atomic_write(path.with_suffix(".md"), markdown)
 
         return path
 
@@ -189,26 +181,24 @@ class StudentModelStore:
         communication = profile.get("communication", {}) or {}
         explanation = profile.get("explanation_preferences", {}) or {}
         feedback = profile.get("feedback_preferences", {}) or {}
-        interests = profile.get("interests", {}) or {}
+        interaction = profile.get("interaction_preferences", {}) or {}
+        session_preferences = profile.get("session_preferences", {}) or {}
         learning_level = profile.get("learning_level", {}) or {}
+        motivations = profile.get("motivations", {}) or {}
+        sensitivity = profile.get("sensitivity", {}) or {}
 
-        learner_name = str(metadata.get("learner_name", "")).strip()
-        if learner_name:
-            model.identity["learner_name"] = learner_name
-            model.identity["preferred_form_of_address"] = learner_name
-        if learning_level:
-            model.identity["topic_proficiency"] = learning_level
-
-        raw_background = list(interests.get("background_knowledge", []) or [])
-        garbage_fragments = {"start creating lessons", "quiz me", "beginner yes", "lala", "start lesson"}
-        background = [
-            item for item in raw_background
-            if isinstance(item, str) and len(item) < 60
-            and not any(frag in item.lower() for frag in garbage_fragments)
-        ]
-        model.goals_and_constraints["preferred_subjects"] = background or ["general learning"]
+        model.goals_and_constraints["preferred_subjects"] = ["general learning"]
         model.goals_and_constraints["study_goals"] = ["Continue learning with Sofico"]
         model.goals_and_constraints["current_priorities"] = ["Continue learning with Sofico"]
+        model.communication_preferences = copy.deepcopy(communication)
+        model.interaction_preferences = copy.deepcopy(interaction)
+        model.explanation_preferences = copy.deepcopy(explanation)
+        model.feedback_preferences = copy.deepcopy(feedback)
+        if sensitivity.get("error_sensitivity") and not model.feedback_preferences.get("error_sensitivity"):
+            model.feedback_preferences["error_sensitivity"] = sensitivity.get("error_sensitivity")
+        model.session_preferences = copy.deepcopy(session_preferences)
+        if learning_level and not model.session_preferences.get("learning_level"):
+            model.session_preferences["learning_level"] = learning_level
 
         preferences = []
         if explanation.get("style"):
@@ -225,6 +215,21 @@ class StudentModelStore:
 
         model.stated_preferences_about_self["learning_preferences"] = preferences or ["Use the existing learner profile."]
         model.stated_preferences_about_self["direct_statements"] = preferences or ["Imported from existing learner profile."]
+        motivation_primary = str(motivations.get("primary", "") or "").strip()
+        if motivation_primary:
+            model.motivations = [
+                StudentMemoryEntry(
+                    entry_id=uuid4().hex,
+                    summary=motivation_primary,
+                    section="motivations",
+                    evidence=["Imported from legacy profile motivations.primary"],
+                    confidence=0.9,
+                    source="legacy_profile_import",
+                    status="active",
+                    created_at=now,
+                    updated_at=now,
+                )
+            ]
         model.metadata = self._merged_metadata(
             model.metadata,
             {
@@ -286,23 +291,19 @@ class StudentModelStore:
         """Return a clean starting learner notebook."""
         now = utc_now_iso()
         return StudentModel(
-            identity={
-                "user_id": user_id,
-                "learner_folder": self._user_folder(user_id),
-            },
             goals_and_constraints={},
             stated_preferences_about_self={},
+            communication_preferences={},
+            interaction_preferences={},
+            explanation_preferences={},
+            feedback_preferences={},
+            session_preferences={},
             inferred_profile=[],
             progress_patterns=[],
             relationship_memory=[],
-            emotional_landscape=[],
             motivations=[],
             limitations=[],
-            self_narrative=[],
-            life_context=[],
-            values=[],
             relationship_dynamics=[],
-            unspoken=[],
             metadata={
                 "schema_version": 2,
                 "created_at": now,
@@ -313,11 +314,13 @@ class StudentModelStore:
     def _from_dict(self, data: Dict[str, Any], user_id: str) -> StudentModel:
         """Normalize raw YAML into a StudentModel."""
         model = self._default_model(user_id)
-        model.identity = data.get("identity", model.identity)
-        model.identity.setdefault("user_id", user_id)
-        model.identity.setdefault("learner_folder", self._user_folder(user_id))
         model.goals_and_constraints = data.get("goals_and_constraints", {})
         model.stated_preferences_about_self = data.get("stated_preferences_about_self", {})
+        model.communication_preferences = data.get("communication_preferences", {})
+        model.interaction_preferences = data.get("interaction_preferences", {})
+        model.explanation_preferences = data.get("explanation_preferences", {})
+        model.feedback_preferences = data.get("feedback_preferences", {})
+        model.session_preferences = data.get("session_preferences", {})
         model.inferred_profile = self._parse_entries(data.get("inferred_profile", []), "inferred_profile")
         model.progress_patterns = self._parse_entries(data.get("progress_patterns", []), "progress_patterns")
         model.relationship_memory = self._parse_entries(data.get("relationship_memory", []), "relationship_memory")
@@ -352,9 +355,13 @@ class StudentModelStore:
     def _to_dict(self, model: StudentModel) -> Dict[str, Any]:
         """Convert the student model to a YAML-safe dict."""
         out: Dict[str, Any] = {
-            "identity": model.identity,
             "goals_and_constraints": model.goals_and_constraints,
             "stated_preferences_about_self": model.stated_preferences_about_self,
+            "communication_preferences": model.communication_preferences,
+            "interaction_preferences": model.interaction_preferences,
+            "explanation_preferences": model.explanation_preferences,
+            "feedback_preferences": model.feedback_preferences,
+            "session_preferences": model.session_preferences,
             "inferred_profile": [asdict(entry) for entry in model.inferred_profile],
             "progress_patterns": [asdict(entry) for entry in model.progress_patterns],
             "relationship_memory": [asdict(entry) for entry in model.relationship_memory],
@@ -407,3 +414,9 @@ class StudentModelStore:
         merged.update(extra or {})
         merged.setdefault("schema_version", 1)
         return merged
+
+    def _atomic_write(self, path: Path, content: str) -> None:
+        """Write one file via temp + replace."""
+        tmp_path = path.with_suffix(path.suffix + ".tmp")
+        tmp_path.write_text(content, encoding="utf-8")
+        tmp_path.replace(path)

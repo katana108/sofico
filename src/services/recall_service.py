@@ -87,10 +87,11 @@ class RecallService:
 
         resolved_tutor = self.tutor_config_service.resolve(user_id, bootstrap=bootstrap)
         tutor_name = str(resolved_tutor.get("name", "") or "Sofico").strip() or "Sofico"
+        resolved_voice = str(resolved_tutor.get("voice_prompt", "") or "").strip()
         voice_block = (
-            str(resolved_tutor.get("voice_prompt", "") or "").strip()
-            if resolved_tutor.get("customized")
-            else f"{bootstrap.teacher_soul}\n\n## Identity Layer\n{bootstrap.identity_text}"
+            f"{bootstrap.teacher_soul}\n\n## Tutor Voice\n{resolved_voice}"
+            if resolved_voice
+            else bootstrap.teacher_soul
         )
 
         ctx_parts: List[str] = []

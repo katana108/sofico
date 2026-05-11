@@ -2,20 +2,33 @@
 Conversation Memory Service
 Manages three layers of memory for each learner:
 
-1. In-session conversation buffer (in-memory, cleared on session end)
-2. Post-session summaries (written to memory.yaml after each session)
-3. Weekly learning reports (proactive, auto-generated after 7 days)
+1. In-session conversation buffer (persisted to conversation.yaml every turn)
+2. Post-session summaries (written to memory.yaml.session_history after each session)
+3. Weekly learning reports (auto-generated after 7 days)
 
 A "session" ends when:
 - The user explicitly ends a study session ("end", "quit")
-- 15 minutes pass with no messages (timeout check on each incoming message)
+- 10 minutes pass with no messages — detected on the next incoming turn,
+  on pod startup scan, or by the nightly backstop cron
+
+Durability rules:
+- All session timing lives on disk in session_state.yaml. RAM is just a cache.
+  Pod restarts and skipped days never lose a session boundary.
+- end_session: LLM call → 1 retry → heuristic fallback. We always produce a
+  meaningful summary. We NEVER write the placeholder "summary could not be
+  generated" — that destroyed real session history.
+- The conversation buffer is preserved until a summary is appended to
+  memory.yaml. If everything fails, session_state stays put so the next sweep
+  retries with the same buffer.
+- session_history retention: 90 days (not a fixed count).
 """
 
 import json
 import logging
 import os
 import re
-from datetime import datetime, date
+import uuid
+from datetime import datetime, date, timedelta, timezone
 from typing import Optional
 
 import anthropic
@@ -24,7 +37,29 @@ from llm_utils import MODEL_DEFAULT, llm_text
 
 logger = logging.getLogger(__name__)
 
-SESSION_TIMEOUT_MINUTES = 15
+SESSION_TIMEOUT_MINUTES = 10
+SESSION_HISTORY_RETENTION_DAYS = 90
+
+
+def _utc_now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def _iso(dt: datetime) -> str:
+    return dt.astimezone(timezone.utc).replace(microsecond=0).isoformat()
+
+
+def _parse_iso(value: str) -> Optional[datetime]:
+    if not value:
+        return None
+    try:
+        text = value.replace("Z", "+00:00")
+        parsed = datetime.fromisoformat(text)
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=timezone.utc)
+        return parsed
+    except Exception:
+        return None
 
 
 class ConversationMemoryService:
@@ -33,10 +68,8 @@ class ConversationMemoryService:
         self.data_service = data_service
         self.client = anthropic.Anthropic(api_key=os.getenv("ANTHROPIC_API_KEY"))
 
-        # In-memory per-user state (lost on restart, by design)
+        # RAM cache only — disk is the source of truth.
         self._buffers = {}        # user_id -> list[{role, content, timestamp}]
-        self._session_start = {}  # user_id -> datetime
-        self._last_activity = {}  # user_id -> datetime
 
     # ── Conversation buffer ───────────────────────────────────────────────────
 
@@ -47,24 +80,58 @@ class ConversationMemoryService:
                 saved = self.data_service.load_conversation(user_id)
                 if saved:
                     self._buffers[user_id] = saved
-                    self._last_activity[user_id] = datetime.now()
-                    self._session_start.setdefault(user_id, datetime.now())
             except Exception as e:
                 logger.warning(f"Could not restore conversation for {user_id}: {e}")
+
+    def _load_session_state(self, user_id: str) -> dict:
+        """Load durable session timing for one learner."""
+        if not hasattr(self.data_service, "load_session_state"):
+            return {}
+        try:
+            return self.data_service.load_session_state(user_id) or {}
+        except Exception as e:
+            logger.warning(f"Could not load session state for {user_id}: {e}")
+            return {}
+
+    def _save_session_state(self, user_id: str, state: dict):
+        """Persist durable session timing for one learner."""
+        if not hasattr(self.data_service, "save_session_state"):
+            return
+        try:
+            self.data_service.save_session_state(user_id, state)
+        except Exception as e:
+            logger.warning(f"Could not save session state for {user_id}: {e}")
+
+    def _clear_session_state(self, user_id: str):
+        if not hasattr(self.data_service, "clear_session_state"):
+            return
+        try:
+            self.data_service.clear_session_state(user_id)
+        except Exception as e:
+            logger.warning(f"Could not clear session state for {user_id}: {e}")
+
+    def _touch_session(self, user_id: str):
+        """Record activity timestamps on disk so timeouts survive restarts."""
+        now = _utc_now()
+        state = self._load_session_state(user_id)
+        if not state.get("session_id") or not state.get("session_started_at"):
+            state["session_id"] = uuid.uuid4().hex
+            state["session_started_at"] = _iso(now)
+        state["last_activity_at"] = _iso(now)
+        state.pop("summary_pending", None)
+        self._save_session_state(user_id, state)
 
     def add_message(self, user_id: str, role: str, content: str):
         """Add a message to the buffer and persist to disk."""
         self._restore_if_needed(user_id)
         if user_id not in self._buffers:
             self._buffers[user_id] = []
-            self._session_start[user_id] = datetime.now()
 
         self._buffers[user_id].append({
             "role": role,
             "content": content,
-            "timestamp": datetime.now().isoformat()
+            "timestamp": _iso(_utc_now()),
         })
-        self._last_activity[user_id] = datetime.now()
 
         # Trim to last 50 messages
         if len(self._buffers[user_id]) > 50:
@@ -75,6 +142,8 @@ class ConversationMemoryService:
             self.data_service.save_conversation(user_id, self._buffers[user_id])
         except Exception as e:
             logger.warning(f"Could not persist conversation for {user_id}: {e}")
+
+        self._touch_session(user_id)
 
     def get_history(self, user_id: str) -> list:
         """Return conversation history in LLM messages format (no timestamps)."""
@@ -89,45 +158,90 @@ class ConversationMemoryService:
         self.add_message(user_id, "assistant", f"[system-note] {content}")
 
     def check_timeout(self, user_id: str) -> bool:
+        """If disk shows >10 minutes since last activity, close the session.
+
+        Returns True if a session was closed.
         """
-        If last activity was >15 minutes ago, end the session silently.
-        Returns True if a session was timed out and ended.
-        """
-        if user_id not in self._last_activity:
+        state = self._load_session_state(user_id)
+        last = _parse_iso(state.get("last_activity_at", ""))
+        if not last:
             return False
-        elapsed = (datetime.now() - self._last_activity[user_id]).total_seconds()
+        elapsed = (_utc_now() - last).total_seconds()
         if elapsed > SESSION_TIMEOUT_MINUTES * 60:
-            logger.info(f"Session timed out for {user_id}, generating summary")
+            logger.info(f"Session timed out for {user_id} after {elapsed:.0f}s, closing")
             self.end_session(user_id)
             return True
         return False
 
+    def sweep_idle_sessions(self) -> int:
+        """Close any learner sessions idle past the timeout. Returns count closed."""
+        if not hasattr(self.data_service, "list_learner_folders"):
+            return 0
+        closed = 0
+        for user_id in self.data_service.list_learner_folders() or []:
+            try:
+                if self.check_timeout(user_id):
+                    closed += 1
+            except Exception as e:
+                logger.warning(f"Idle sweep failed for {user_id}: {e}")
+        if closed:
+            logger.info(f"Idle sweep closed {closed} sessions.")
+        return closed
+
+    def flush_active_sessions(self) -> int:
+        """Force-close every active session — used by SIGTERM handlers."""
+        if not hasattr(self.data_service, "list_learner_folders"):
+            return 0
+        closed = 0
+        for user_id in self.data_service.list_learner_folders() or []:
+            state = self._load_session_state(user_id)
+            if not state.get("session_id"):
+                continue
+            try:
+                self.end_session(user_id)
+                closed += 1
+            except Exception as e:
+                logger.warning(f"Flush failed for {user_id}: {e}")
+        return closed
+
     def end_session(self, user_id: str):
+        """Close a session: produce a real summary (LLM + retry + heuristic), persist it.
+
+        The buffer is preserved until the summary is appended to memory.yaml.
+        If both LLM attempts fail and we fall back to the heuristic, we still
+        write a meaningful summary — we never persist the placeholder string
+        that previously destroyed real history.
         """
-        End the session: generate a summary, save to memory.yaml.
-        Keeps the last 30 messages for cross-session continuity — does NOT wipe the buffer.
-        Called explicitly (study session end) or on timeout.
-        """
+        self._restore_if_needed(user_id)
         buffer = self._buffers.get(user_id, [])
-        if len(buffer) >= 2:
-            try:
-                summary = self._generate_session_summary(user_id, buffer)
-                if summary:
-                    self._save_session_summary(user_id, summary)
-                    logger.info(f"Session summary saved for {user_id}")
-            except Exception as e:
-                logger.error(f"Failed to save session summary for {user_id}: {e}")
+        if len(buffer) < 2:
+            self._clear_session_state(user_id)
+            return
 
-        # Keep last 30 messages so the next session starts with context
-        if user_id in self._buffers:
-            self._buffers[user_id] = self._buffers[user_id][-30:]
-            try:
-                self.data_service.save_conversation(user_id, self._buffers[user_id])
-            except Exception as e:
-                logger.warning(f"Could not persist trimmed conversation for {user_id}: {e}")
+        summary = self._summarize_with_retry(user_id, buffer)
+        if not summary:
+            # Persist a heuristic summary so the day is not lost.
+            summary = self._heuristic_summary(buffer)
+        try:
+            self._save_session_summary(user_id, summary)
+            logger.info(f"Session summary saved for {user_id}")
+        except Exception as e:
+            # If we cannot even write the summary, keep the buffer + session
+            # state so the next sweep retries.
+            logger.error(f"Failed to persist session summary for {user_id}: {e}")
+            state = self._load_session_state(user_id)
+            state["summary_pending"] = True
+            self._save_session_state(user_id, state)
+            return
 
-        self._session_start.pop(user_id, None)
-        self._last_activity.pop(user_id, None)
+        # Keep last 30 messages so the next session starts with context.
+        self._buffers[user_id] = buffer[-30:]
+        try:
+            self.data_service.save_conversation(user_id, self._buffers[user_id])
+        except Exception as e:
+            logger.warning(f"Could not persist trimmed conversation for {user_id}: {e}")
+
+        self._clear_session_state(user_id)
 
     # ── Weekly report ─────────────────────────────────────────────────────────
 
@@ -294,12 +408,16 @@ Max 350 words. Human and direct — not a performance review."""
                 pass
         raise ValueError(f"Could not parse JSON: {text[:120]}")
 
-    def _generate_session_summary(self, user_id: str, buffer: list) -> Optional[dict]:
-        """Ask LLM to summarize the conversation and extract learning observations."""
+    def _summarize_with_retry(self, user_id: str, buffer: list) -> Optional[dict]:
+        """Generate an LLM session summary. One retry, then give up.
+
+        Returns None if both attempts fail — caller falls back to a heuristic
+        summary so the day is never lost.
+        """
         conversation_text = "\n".join([
             f"{m['role'].upper()}: {m['content'][:400]}"
             for m in buffer
-            if m["content"].strip()
+            if (m.get("content") or "").strip()
         ])
 
         if len(conversation_text) < 80:
@@ -322,42 +440,105 @@ Return raw JSON only (no markdown fences):
 
 Be specific. Only include what actually happened in this session. If nothing notable, return empty lists."""
 
-        try:
-            response = self.client.messages.create(
-                model=MODEL_DEFAULT,
-                max_tokens=400,
-                messages=[{"role": "user", "content": prompt}]
+        for attempt in range(2):
+            try:
+                response = self.client.messages.create(
+                    model=MODEL_DEFAULT,
+                    max_tokens=400,
+                    messages=[{"role": "user", "content": prompt}],
+                )
+                text = llm_text(response)
+                data = self._parse_json(text)
+                data["date"] = date.today().isoformat()
+                data["source"] = "llm"
+                return data
+            except Exception as e:
+                logger.warning(
+                    f"Session-summary LLM attempt {attempt + 1} failed for {user_id}: {e}"
+                )
+        return None
+
+    def _heuristic_summary(self, buffer: list) -> dict:
+        """Build a non-LLM summary so the session is never silently lost.
+
+        Captures: first/last user utterances, message count, and the longest
+        recurring topic-ish tokens. This is the floor of what we will save —
+        better than nothing, and far better than the previous placeholder
+        which destroyed real history.
+        """
+        user_messages = [
+            (m.get("content") or "").strip()
+            for m in buffer
+            if m.get("role") == "user" and (m.get("content") or "").strip()
+        ]
+        first = user_messages[0] if user_messages else ""
+        last = user_messages[-1] if user_messages else ""
+        message_count = len([m for m in buffer if (m.get("content") or "").strip()])
+
+        token_counts: dict = {}
+        stop = {
+            "the","and","that","this","with","from","what","have","been","were","will",
+            "your","just","then","there","they","them","when","into","like","about",
+            "would","could","should","because","really","very","much","also","make",
+        }
+        for text in user_messages:
+            for token in re.findall(r"[A-Za-z][A-Za-z\-]{4,}", text.lower()):
+                if token in stop:
+                    continue
+                token_counts[token] = token_counts.get(token, 0) + 1
+        topics = [
+            token for token, count in sorted(token_counts.items(), key=lambda p: -p[1])
+            if count >= 2
+        ][:5]
+
+        if first and last and first != last:
+            summary_text = (
+                f"Session opened with: \"{first[:140]}\". "
+                f"Closed with: \"{last[:140]}\". {message_count} messages exchanged."
             )
-            text = llm_text(response)
-            data = self._parse_json(text)
-            data["date"] = date.today().isoformat()
-            return data
-        except Exception as e:
-            logger.warning(f"Could not generate session summary: {e}")
-            return {
-                "date": date.today().isoformat(),
-                "topics": [],
-                "summary": "Session occurred but summary could not be generated.",
-                "struggles": [],
-                "strengths": [],
-                "observations": [],
-                "psychological_notes": ""
-            }
+        elif first:
+            summary_text = f"Session focused on: \"{first[:200]}\". {message_count} messages exchanged."
+        else:
+            summary_text = f"{message_count} messages exchanged."
+
+        return {
+            "date": date.today().isoformat(),
+            "topics": topics,
+            "summary": summary_text,
+            "struggles": [],
+            "strengths": [],
+            "observations": [],
+            "psychological_notes": "",
+            "source": "heuristic_fallback",
+        }
 
     def _save_session_summary(self, user_id: str, summary: dict):
         memory = self.data_service.load_memory(user_id)
-        history = memory.get("session_history", [])
+        history = list(memory.get("session_history", []) or [])
         history.append(summary)
-        memory["session_history"] = history[-30:]  # Keep last 30 sessions
+        memory["session_history"] = self._prune_session_history(history)
 
-        # Update psychological profile from all recent sessions (not just weekly)
-        recent = history[-5:]  # Use last 5 sessions for profile update
-        current_psych = memory.get("psychological_profile", {})
-        psych_update = self._update_psychological_profile(recent, current_psych)
-        if psych_update:
-            memory["psychological_profile"] = psych_update
+        # Update psychological profile from the last few sessions (only when
+        # we have a real LLM summary — heuristic-only data shouldn't reshape
+        # the profile).
+        llm_recent = [s for s in memory["session_history"][-5:] if s.get("source") != "heuristic_fallback"]
+        if llm_recent:
+            current_psych = memory.get("psychological_profile", {})
+            psych_update = self._update_psychological_profile(llm_recent, current_psych)
+            if psych_update:
+                memory["psychological_profile"] = psych_update
 
         self.data_service.save_memory(user_id, memory)
+
+    def _prune_session_history(self, history: list) -> list:
+        """Keep summaries from the last SESSION_HISTORY_RETENTION_DAYS only."""
+        cutoff = (date.today() - timedelta(days=SESSION_HISTORY_RETENTION_DAYS)).isoformat()
+        kept: list = []
+        for entry in history:
+            entry_date = str(entry.get("date") or "")
+            if not entry_date or entry_date >= cutoff:
+                kept.append(entry)
+        return kept
 
     def _update_psychological_profile(self, sessions: list, current_profile: dict) -> Optional[dict]:
         """Synthesize a psychological learning profile from recent session observations."""

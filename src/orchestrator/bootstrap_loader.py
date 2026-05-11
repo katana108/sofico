@@ -9,6 +9,7 @@ from typing import Any, Dict, Optional, Tuple
 import yaml
 
 from .student_model import StudentModel, StudentModelStore
+from .student_profile import StudentProfile, StudentProfileStore
 
 
 @dataclass
@@ -21,6 +22,7 @@ class OrchestratorBootstrapContext:
     identity_defaults: Dict[str, Any]
     teaching_text: str
     teaching_defaults: Dict[str, Any]
+    student_profile: StudentProfile
     student_model: StudentModel
 
 
@@ -34,6 +36,7 @@ class BootstrapLoader:
         teacher_model_path: Optional[Path] = None,
         identity_path: Optional[Path] = None,
         teaching_path: Optional[Path] = None,
+        student_profile_store: Optional[StudentProfileStore] = None,
         student_model_store: Optional[StudentModelStore] = None,
     ):
         self.project_root = project_root or Path(__file__).resolve().parents[2]
@@ -42,6 +45,7 @@ class BootstrapLoader:
         self.teacher_model_path = teacher_model_path or bootstrap_dir / "teacher_model.yaml"
         self.identity_path = identity_path or bootstrap_dir / "IDENTITY.md"
         self.teaching_path = teaching_path or bootstrap_dir / "TEACHING.md"
+        self.student_profile_store = student_profile_store or StudentProfileStore(self.project_root)
         self.student_model_store = student_model_store or StudentModelStore(self.project_root)
 
     def load_teacher_soul(self) -> str:
@@ -54,12 +58,20 @@ class BootstrapLoader:
             return yaml.safe_load(handle) or {}
 
     def load_identity_defaults(self) -> Tuple[str, Dict[str, Any]]:
-        """Read and parse the identity bootstrap file."""
-        return self._load_structured_markdown(self.identity_path)
+        """Identity bootstrap is retired from the live runtime path."""
+        return "", {}
 
     def load_teaching_defaults(self) -> Tuple[str, Dict[str, Any]]:
-        """Read and parse the teaching bootstrap file."""
-        return self._load_structured_markdown(self.teaching_path)
+        """Teaching bootstrap is retired from the live runtime path."""
+        return "", {}
+
+    def load_student_profile(self, user_id: str) -> StudentProfile:
+        """Read the per-learner student profile."""
+        return self.student_profile_store.load(user_id)
+
+    def save_student_profile(self, user_id: str, profile: StudentProfile) -> Path:
+        """Persist the per-learner student profile."""
+        return self.student_profile_store.save(user_id, profile)
 
     def load_student_model(self, user_id: str) -> StudentModel:
         """Read the per-learner student model."""
@@ -80,6 +92,7 @@ class BootstrapLoader:
             identity_defaults=identity_defaults,
             teaching_text=teaching_text,
             teaching_defaults=teaching_defaults,
+            student_profile=self.load_student_profile(user_id),
             student_model=self.load_student_model(user_id),
         )
 

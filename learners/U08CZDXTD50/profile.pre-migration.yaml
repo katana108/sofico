@@ -1,0 +1,24 @@
+character:
+  archetype: sensei
+feedback_preferences:
+  criticism_directness: low
+  detail_level: medium
+  style: encouraging
+  tone: formal-warm
+  use_emojis: false
+interests:
+  background_knowledge:
+  - flowers and freediving
+learning_level:
+  general: intermediate
+metadata:
+  created: '2026-03-18'
+  last_updated: '2026-03-18'
+  learner_name: An
+motivations:
+  primary: social
+sensitivity:
+  error_sensitivity: high
+session_preferences:
+  interleaving_enabled: true
+  preferred_session_size: 15

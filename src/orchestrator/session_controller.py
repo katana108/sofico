@@ -32,7 +32,6 @@ from services.ingest_workflow_service import IngestWorkflowOutcome, IngestWorkfl
 from services.library_maintenance_service import LibraryMaintenanceService
 from services.learning_workflow_service import LearningWorkflowService
 from services.local_file_service import LocalFileService
-from services.profile_service import ProfileService
 from services.recall_service import RecallService
 from services.reply_composer_service import ReplyComposerService
 from services.research_service import ResearchService
@@ -69,7 +68,6 @@ class SessionController:
         user_id: str,
         data_service: Optional[Any] = None,
         memory_service: Optional[ConversationMemoryService] = None,
-        profile_service: Optional[ProfileService] = None,
         session_response_service: Optional[SessionResponseService] = None,
         artifact_store: Optional[ArtifactStore] = None,
         orchestrator: Optional[SofiOrchestrator] = None,
@@ -91,24 +89,24 @@ class SessionController:
 
         self.data_service = data_service or LocalFileService()
         self.memory_service = memory_service or ConversationMemoryService(self.data_service)
-        self.profile_service = profile_service or ProfileService(data_service=self.data_service)
+        shared_tutor_config = tutor_config_service or getattr(session_response_service, "tutor_config_service", None)
+        self.tutor_config_service = shared_tutor_config or TutorConfigService(self.data_service)
+        shared_learner_brief = getattr(session_response_service, "learner_brief_service", None)
+        self.learner_brief_service = shared_learner_brief or LearnerBriefService(
+            data_service=self.data_service,
+            tutor_config_service=self.tutor_config_service,
+        )
         self.session_response_service = session_response_service or SessionResponseService(
             data_service=self.data_service,
             memory_service=self.memory_service,
-        )
-        self.artifact_store = artifact_store or ArtifactStore(self.project_root)
-        self.tutor_config_service = tutor_config_service or TutorConfigService(
-            self.data_service,
-            profile_service=self.profile_service,
-        )
-        # Late-bind shared TutorConfigService so ProfileService stops creating its own.
-        if hasattr(self.profile_service, "set_tutor_config_service"):
-            self.profile_service.set_tutor_config_service(self.tutor_config_service)
-        self.learner_brief_service = LearnerBriefService(
-            data_service=self.data_service,
-            profile_service=self.profile_service,
             tutor_config_service=self.tutor_config_service,
+            learner_brief_service=self.learner_brief_service,
         )
+        if not getattr(self.session_response_service, "tutor_config_service", None):
+            self.session_response_service.tutor_config_service = self.tutor_config_service
+        if not getattr(self.session_response_service, "learner_brief_service", None):
+            self.session_response_service.learner_brief_service = self.learner_brief_service
+        self.artifact_store = artifact_store or ArtifactStore(self.project_root)
         self.orchestrator = orchestrator or SofiOrchestrator(
             data_service=self.data_service,
             memory_service=self.memory_service,
@@ -124,7 +122,8 @@ class SessionController:
             self.orchestrator.context_engine.tutor_config_service = self.tutor_config_service
         self.onboarding_flow = onboarding_flow or SoficoOnboardingFlow(
             student_model_store=self.orchestrator.bootstrap_loader.student_model_store,
-            profile_service=self.profile_service,
+            student_profile_store=self.orchestrator.bootstrap_loader.student_profile_store,
+            tutor_config_service=self.tutor_config_service,
         )
         self.upload_handler = upload_handler or UploadHandler(
             gitlab_service=self.data_service,
@@ -135,7 +134,6 @@ class SessionController:
         self.explanation_handler = explanation_handler or ExplanationHandler(
             data_service=self.data_service,
             session_response_service=self.session_response_service,
-            profile_service=self.profile_service,
         )
         self.study_handler = study_handler or StudyHandler(
             gitlab_service=self.data_service,
@@ -148,7 +146,6 @@ class SessionController:
         self.curriculum_handler = curriculum_handler or CurriculumHandler(
             data_service=self.data_service,
             session_response_service=self.session_response_service,
-            profile_service=self.profile_service,
             artifact_store=self.artifact_store,
         )
         self.document_resolver = DocumentResolverService(self.artifact_store)
@@ -237,12 +234,13 @@ class SessionController:
     def startup_messages(self) -> List[str]:
         """Return the initial greeting for this learner session."""
         model = self.orchestrator.bootstrap_loader.load_student_model(self.user_id)
-        if self.onboarding_flow.needs_onboarding(model):
+        profile = self.orchestrator.bootstrap_loader.load_student_profile(self.user_id)
+        if self.onboarding_flow.needs_onboarding(model, profile):
             return [f"Sofico: {self.onboarding_flow.start(self.user_id)}"]
 
         name = (
-            (model.identity or {}).get("preferred_form_of_address")
-            or (model.identity or {}).get("learner_name")
+            (profile.identity or {}).get("preferred_form_of_address")
+            or (profile.identity or {}).get("learner_name")
             or "there"
         )
         return [
@@ -333,7 +331,10 @@ class SessionController:
         self.state.metadata["stored_messages"] = self.memory_service.get_history(self.user_id)
         self.state.metadata["active_workflows"] = self._active_workflow_context()
         bootstrap = self.orchestrator.bootstrap_loader.load_context(self.user_id)
-        if not self.onboarding_flow.needs_onboarding(bootstrap.student_model):
+        if not self.onboarding_flow.needs_onboarding(
+            bootstrap.student_model,
+            bootstrap.student_profile,
+        ):
             self.onboarding_flow.clear(self.user_id)
 
         executor_context = self._build_executor_context(turn, bootstrap)
@@ -508,6 +509,9 @@ class SessionController:
             refresh_focus_from_message=self._refresh_focus_from_message,
             save_student_model=lambda model: self.orchestrator.bootstrap_loader.save_student_model(
                 self.user_id, model
+            ),
+            save_student_profile=lambda profile: self.orchestrator.bootstrap_loader.save_student_profile(
+                self.user_id, profile
             ),
         )
 

@@ -31,10 +31,9 @@ class ExplanationHandler:
     Session state: {topic, full_content, history, started_at}
     """
 
-    def __init__(self, data_service, session_response_service, profile_service):
+    def __init__(self, data_service, session_response_service):
         self.data_service = data_service
         self.response_service = session_response_service
-        self.profile_service = profile_service
         self.client = session_response_service.client
         self.model = session_response_service.model
         self.active_explanations: Dict[str, Dict[str, Any]] = {}
@@ -79,15 +78,16 @@ class ExplanationHandler:
 
         notes_only = content.strip()
 
-        profile = self.profile_service.load_profile(user_id)
+        learner_brief = copy.deepcopy(
+            learner_brief or self.response_service.build_learner_brief(user_id)
+        )
 
         self.active_explanations[user_id] = {
             "topic": resolved,
             "full_content": notes_only,
             "history": [],
             "started_at": date.today().isoformat(),
-            "profile": profile,
-            "learner_brief": copy.deepcopy(learner_brief or {}),
+            "learner_brief": learner_brief,
             "preference_overrides": preference_overrides or {},
             "from_curriculum": from_curriculum,
             "scope_type": "topic",
@@ -123,15 +123,16 @@ class ExplanationHandler:
             say(f"The notes for *{artifact_title}* are too thin to explain yet.")
             return
 
-        profile = self.profile_service.load_profile(user_id)
+        learner_brief = copy.deepcopy(
+            learner_brief or self.response_service.build_learner_brief(user_id)
+        )
 
         self.active_explanations[user_id] = {
             "topic": topic,
             "full_content": notes_only.strip(),
             "history": [],
             "started_at": date.today().isoformat(),
-            "profile": profile,
-            "learner_brief": copy.deepcopy(learner_brief or {}),
+            "learner_brief": learner_brief,
             "preference_overrides": preference_overrides or {},
             "from_curriculum": False,
             "scope_type": "document",
@@ -176,14 +177,15 @@ class ExplanationHandler:
         if not notes_only or len(notes_only.strip()) < 50:
             return
 
-        profile = self.profile_service.load_profile(user_id)
+        learner_brief = copy.deepcopy(
+            learner_brief or self.response_service.build_learner_brief(user_id)
+        )
         self.active_explanations[user_id] = {
             "topic": topic,
             "full_content": notes_only.strip(),
             "history": copy.deepcopy(history or []),
             "started_at": date.today().isoformat(),
-            "profile": profile,
-            "learner_brief": copy.deepcopy(learner_brief or {}),
+            "learner_brief": learner_brief,
             "preference_overrides": preference_overrides or {},
             "from_curriculum": False,
             "scope_type": "document",
@@ -249,7 +251,6 @@ class ExplanationHandler:
         Single LLM call. Returns {"message": str, "action": null|"end"|"quiz"|"customize"}.
         """
         session = self.active_explanations[user_id]
-        profile = session["profile"]
         learner_brief = session.get("learner_brief", {}) or {}
         topic = session["topic"]
         scope_type = session.get("scope_type", "topic")
@@ -261,19 +262,20 @@ class ExplanationHandler:
         style_brief = learner_brief.get("style", {}) or {}
         tutor_name = style_brief.get("tutor_name") or "Sofico"
         voice_prompt = style_brief.get("voice_prompt")
-        name = learner_brief.get("learner_name") or profile.get("metadata", {}).get("learner_name", "")
-        motivation = style_brief.get("motivation") or profile.get("motivations", {}).get("primary", "curiosity")
+        name = learner_brief.get("learner_name", "")
+        motivation = style_brief.get("motivation") or "curiosity"
         style = (
             (style_brief.get("explanation_preferences", {}) or {}).get("style")
-            or profile.get("explanation_preferences", {}).get("style", "narrative")
+            or (learner_brief.get("explanation_preferences", {}) or {}).get("style", "narrative")
         )
         communication = {
-            **profile.get("communication", {}),
+            **(learner_brief.get("communication_preferences", {}) or {}),
             **(style_brief.get("communication", {}) or {}),
+            **preference_overrides.get("communication_preferences", {}),
             **preference_overrides.get("communication", {}),
         }
         interaction_preferences = {
-            **profile.get("interaction_preferences", {}),
+            **(learner_brief.get("interaction_preferences", {}) or {}),
             **(style_brief.get("interaction_preferences", {}) or {}),
             **preference_overrides.get("interaction_preferences", {}),
         }
@@ -451,8 +453,8 @@ action options:
 
         topic = session["topic"]
         scope_label = session.get("scope_label", topic)
-        profile = session["profile"]
-        name = profile.get("metadata", {}).get("learner_name", "Learner")
+        learner_brief = session.get("learner_brief", {}) or {}
+        name = learner_brief.get("learner_name", "Learner")
 
         try:
             notes_prompt = (

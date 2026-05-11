@@ -18,6 +18,7 @@ from .bootstrap_loader import BootstrapLoader, OrchestratorBootstrapContext
 from .capability_registry import CapabilityRegistry
 from .models import ConversationState, CurrentFocus, StudyArtifact, TurnContext
 from .student_model import StudentMemoryEntry, StudentModel
+from .student_profile import StudentProfile
 
 
 @dataclass
@@ -141,6 +142,7 @@ class SoficoContextEngine:
             try:
                 learner_brief = self.learner_brief_service.build(
                     turn.user_id,
+                    student_profile=bootstrap.student_profile,
                     student_model=bootstrap.student_model,
                     bootstrap=bootstrap,
                 )
@@ -165,7 +167,7 @@ class SoficoContextEngine:
                 "pending_action": state.pending_action,
                 "recent_intent": state.recent_intent,
             },
-            learner=self._student_summary(bootstrap.student_model),
+            learner=self._student_summary(bootstrap.student_profile, bootstrap.student_model),
             learner_brief=learner_brief,
             teacher=self._teacher_summary(bootstrap),
             focus=self._focus_summary(state.current_focus),
@@ -381,14 +383,23 @@ class SoficoContextEngine:
         prefix = f"{filename}#"
         return sum(1 for question in questions if str(question.get("id", "")).startswith(prefix))
 
-    def _student_summary(self, student: StudentModel) -> Dict[str, Any]:
+    def _student_summary(
+        self,
+        profile: StudentProfile,
+        student: StudentModel,
+    ) -> Dict[str, Any]:
         return {
-            "identity": student.identity,
+            "identity": profile.identity,
+            "biographical": self._memory_entries(profile.biographical),
+            "interests": profile.interests,
             "goals_and_constraints": student.goals_and_constraints,
             "stated_preferences_about_self": student.stated_preferences_about_self,
             "inferred_profile": self._memory_entries(student.inferred_profile),
             "progress_patterns": self._memory_entries(student.progress_patterns),
             "relationship_memory": self._memory_entries(student.relationship_memory),
+            "motivations": self._memory_entries(student.motivations),
+            "limitations": self._memory_entries(student.limitations),
+            "relationship_dynamics": self._memory_entries(student.relationship_dynamics),
             "metadata": student.metadata,
         }
 

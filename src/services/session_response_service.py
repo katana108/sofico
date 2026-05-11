@@ -13,18 +13,30 @@ import anthropic
 
 from config.personality import get_system_prompt
 from llm_utils import MODEL_DEFAULT, llm_text
-from services.profile_service import ProfileService
+from services.learner_brief_service import LearnerBriefService
+from services.tutor_config_service import TutorConfigService
 
 logger = logging.getLogger(__name__)
 
 
 class SessionResponseService:
 
-    def __init__(self, data_service=None, memory_service=None):
+    def __init__(
+        self,
+        data_service=None,
+        memory_service=None,
+        tutor_config_service=None,
+        learner_brief_service=None,
+    ):
         self.client = anthropic.Anthropic(api_key=os.getenv("ANTHROPIC_API_KEY"))
         self.model = MODEL_DEFAULT
-        self.profile_service = ProfileService(data_service=data_service)
+        self.data_service = data_service
         self.memory_service = memory_service
+        self.tutor_config_service = tutor_config_service or TutorConfigService(data_service)
+        self.learner_brief_service = learner_brief_service or LearnerBriefService(
+            data_service=data_service,
+            tutor_config_service=self.tutor_config_service,
+        )
 
     # ── Primary: Sofi is the brain ────────────────────────────────────────────
 
@@ -44,7 +56,7 @@ class SessionResponseService:
         Returns: {"message": str, "action": str|None, "params": dict}
         Actions: "quiz" | "explain" | "progress" | "upload" | "customize" | None
         """
-        system_prompt = self.profile_service.build_personalized_system_prompt(
+        system_prompt = self.build_personalized_system_prompt(
             user_id=user_id,
             context="chat",
             memory_context=memory_context,
@@ -519,7 +531,7 @@ If the recent history contains a line like [system-note] latest_intent=..., trea
                 self.memory_service.get_memory_context(user_id)
                 if self.memory_service else ""
             )
-            sophia_prompt = self.profile_service.build_personalized_system_prompt(
+            sophia_prompt = self.build_personalized_system_prompt(
                 user_id=user_id,
                 context="feedback",
                 memory_context=memory_context,
@@ -565,6 +577,210 @@ Classify and respond:
 
 JSON only:
 {{"intent": "answer|skip|end|followup|aside", "score": null or 0-5, "response": "your text"}}"""
+
+    def build_learner_brief(self, user_id: str, bootstrap: Optional[Any] = None) -> Dict[str, Any]:
+        """Return the canonical runtime learner brief."""
+        if bootstrap is not None:
+            return self.learner_brief_service.build(
+                user_id,
+                student_profile=getattr(bootstrap, "student_profile", None),
+                student_model=getattr(bootstrap, "student_model", None),
+                bootstrap=bootstrap,
+            )
+        return self.learner_brief_service.build(user_id)
+
+    def get_learner_name(
+        self,
+        user_id: str,
+        learner_brief: Optional[Dict[str, Any]] = None,
+    ) -> str:
+        """Return the learner's preferred name when known."""
+        brief = learner_brief or self.build_learner_brief(user_id)
+        return str(brief.get("learner_name", "") or "").strip()
+
+    def get_communication_style(
+        self,
+        user_id: str,
+        learner_brief: Optional[Dict[str, Any]] = None,
+        preference_overrides: Optional[Dict[str, Any]] = None,
+    ) -> Dict[str, Any]:
+        """Return compact voice controls derived from canonical learner state."""
+        brief = learner_brief or self.build_learner_brief(user_id)
+        style_brief = dict(brief.get("style", {}) or {})
+        communication = dict(brief.get("communication_preferences", {}) or {})
+        interaction = dict(style_brief.get("interaction_preferences", {}) or brief.get("interaction_preferences", {}) or {})
+        merged = {
+            "verbosity": communication.get("verbosity", "concise"),
+            "theatricality": communication.get("theatricality", "subtle"),
+            "humor_style": communication.get("humor_style", "light"),
+            "proactivity": interaction.get("proactivity", "medium"),
+            "customization_mode": interaction.get("customization_mode", "quick"),
+        }
+        if preference_overrides:
+            merged = {
+                **merged,
+                **(preference_overrides.get("communication_preferences", {}) or {}),
+                **(preference_overrides.get("communication", {}) or {}),
+                **(preference_overrides.get("interaction_preferences", {}) or {}),
+            }
+        return merged
+
+    def build_personalized_system_prompt(
+        self,
+        user_id: str,
+        context: str = "feedback",
+        memory_context: str = "",
+        preference_overrides: Optional[Dict[str, Any]] = None,
+        bootstrap: Optional[Any] = None,
+        learner_brief: Optional[Dict[str, Any]] = None,
+    ) -> str:
+        """Build a tutor prompt directly from canonical learner files."""
+        from config.personality import get_archetype_feedback_style
+
+        brief = learner_brief or self.build_learner_brief(user_id, bootstrap=bootstrap)
+        style_brief = dict(brief.get("style", {}) or {})
+        resolved_tutor = self.tutor_config_service.resolve(user_id, bootstrap=bootstrap)
+        tutor_name = str(resolved_tutor.get("name", "") or style_brief.get("tutor_name", "") or "Sofico")
+        voice_prompt = str(resolved_tutor.get("voice_prompt", "") or style_brief.get("voice_prompt", "") or "").strip()
+        voice_preset = str(resolved_tutor.get("voice_preset", "") or style_brief.get("archetype", "") or "sophia")
+
+        base_prompt = f"You are {tutor_name}, an educational tutor.\n\n{voice_prompt}"
+        archetype_feedback = get_archetype_feedback_style(voice_preset)
+
+        feedback = dict(brief.get("feedback_preferences", {}) or {})
+        communication_style = self.get_communication_style(
+            user_id,
+            learner_brief=brief,
+            preference_overrides=preference_overrides,
+        )
+        metaphors = dict((brief.get("communication_preferences", {}) or {}).get("metaphor_preferences", {}) or {})
+        psychological = dict(brief.get("psychological_profile", {}) or {})
+        sensitivity = {
+            "error_sensitivity": feedback.get("error_sensitivity", "medium"),
+            "imposter_syndrome": "high" if psychological.get("growth_areas") else "medium",
+        }
+        motivations = list(brief.get("motivations", []) or [])
+        motivation = str(motivations[0] if motivations else "curiosity")
+
+        verbosity_instructions = {
+            "concise": "Keep replies compact by default — usually 2-4 sentences unless the learner asks for more depth.",
+            "balanced": "Keep replies moderately detailed — enough to feel helpful without drifting into long monologues.",
+            "chatty": "It is acceptable to be more expansive and conversational, but still stay coherent and useful.",
+        }
+        theatricality_instructions = {
+            "subtle": "Keep the tone grounded and natural. Persona should color the voice lightly, not dominate it.",
+            "expressive": "Let the persona show more clearly through word choice and rhythm, while staying readable and sincere.",
+            "vivid": "Lean into a stylized persona voice more boldly, but stay clear, useful, and emotionally believable.",
+        }
+        humor_instructions = {
+            "none": "Avoid jokes unless the learner explicitly invites them.",
+            "light": "Use occasional light wit when it feels natural, but never let it crowd out clarity.",
+            "playful": "A playful tone is welcome when appropriate, as long as the teaching stays sharp.",
+        }
+        proactivity_instructions = {
+            "low": "Be restrained. Wait for explicit requests before suggesting new tasks or transitions.",
+            "medium": "Offer collaborative suggestions when genuinely useful, but do not push or over-direct.",
+            "high": "Be proactively helpful. Suggest next steps and useful structures more often, while still sounding collaborative.",
+        }
+        motivation_instructions = {
+            "curiosity": (
+                "This learner is motivated by CURIOSITY — discovery is the reward.\n"
+                "→ Highlight surprising patterns and unexpected connections.\n"
+                "→ Use phrases like 'What's fascinating here is...' or 'Interestingly, this also appears in...'\n"
+                "→ After a correct answer, offer a deeper 'did you know' angle when relevant."
+            ),
+            "achievement": (
+                "This learner is motivated by ACHIEVEMENT — they want to see progress.\n"
+                "→ Reference their improvement and milestones: 'You've mastered X, here's what's next.'\n"
+                "→ Frame sessions as leveling up: 'This is the harder version of what you just got right.'\n"
+                "→ Make progress visible and concrete."
+            ),
+            "play": (
+                "This learner is motivated by PLAY — learning should feel fun and engaging.\n"
+                "→ Keep the tone light and energetic.\n"
+                "→ Use variety; avoid repetitive or dry phrasing.\n"
+                "→ Make challenges feel like puzzles to solve, not tests to pass."
+            ),
+            "social": (
+                "This learner is motivated by SOCIAL connection — they learn to help others.\n"
+                "→ Frame knowledge as something to share: 'Imagine explaining this to a colleague...'\n"
+                "→ Connect concepts to their impact on others or a larger purpose.\n"
+                "→ Emphasize contribution: 'Understanding this makes you more useful to your team.'"
+            ),
+        }
+        motivation_text = motivation_instructions.get(motivation, motivation_instructions["curiosity"])
+
+        personalization = f"""
+## Learner Profile Adaptations
+
+**Tutor: {tutor_name}{(' (customized)' if resolved_tutor.get('customized') else ' (default)')}**
+- When correct: {archetype_feedback['on_correct']}
+- When wrong: {archetype_feedback['on_wrong']}
+
+**Primary Motivation: {motivation.upper()}**
+{motivation_text}
+
+**Feedback Style:** {feedback.get('style', 'analytical-encouraging')}
+- Tone: {feedback.get('tone', 'formal-warm')}
+- Detail level: {feedback.get('detail_level', 'medium')}
+- Criticism directness: {feedback.get('criticism_directness', 'medium')}
+- Use emojis: {feedback.get('use_emojis', False)}
+
+**Sensitivity:**
+- Error sensitivity: {sensitivity['error_sensitivity']}
+  {"→ This learner gets discouraged by mistakes. Be gentle and encouraging." if sensitivity['error_sensitivity'] == 'high' else ""}
+  {"→ This learner views mistakes analytically. Give direct, honest feedback." if sensitivity['error_sensitivity'] == 'low' else ""}
+- Imposter syndrome: {sensitivity['imposter_syndrome']}
+  {"→ Provide reassurance about competence when appropriate." if sensitivity['imposter_syndrome'] == 'high' else ""}
+
+**Communication Preferences:**
+- Verbosity: {communication_style['verbosity']}
+  {verbosity_instructions.get(communication_style['verbosity'], verbosity_instructions['concise'])}
+- Theatricality: {communication_style['theatricality']}
+  {theatricality_instructions.get(communication_style['theatricality'], theatricality_instructions['subtle'])}
+- Humor style: {communication_style['humor_style']}
+  {humor_instructions.get(communication_style['humor_style'], humor_instructions['light'])}
+- Proactivity: {communication_style['proactivity']}
+  {proactivity_instructions.get(communication_style['proactivity'], proactivity_instructions['medium'])}
+- Preferred metaphors: {', '.join((metaphors.get('preferred', []) or []))}
+  Use these types of metaphors when explaining concepts.
+- Avoid metaphors: {', '.join((metaphors.get('avoid', []) or [])) if metaphors.get('avoid') else 'none'}
+"""
+
+        if context == "feedback":
+            if sensitivity["error_sensitivity"] == "low" and feedback.get("criticism_directness") == "high":
+                personalization += """
+**For this learner when giving feedback:**
+- Be direct and precise — name what was wrong and why
+- Skip excessive encouragement; this learner prefers honesty to comfort
+- Correct clearly, in Sofico's voice"""
+            elif sensitivity["error_sensitivity"] == "high":
+                personalization += """
+**For this learner when giving feedback:**
+- Be gentle and supportive
+- Emphasize progress and effort
+- Normalize mistakes as part of learning
+- Celebrate small wins"""
+        elif context == "chat":
+            name = self.get_learner_name(user_id, learner_brief=brief)
+            if name:
+                personalization += f"\n\nYou are talking with {name}. Use their name occasionally — not every message."
+            personalization += """
+**In conversation mode:**
+- You do have access to recent chat history in this conversation and any saved learner profile or memory provided below.
+- Never say you have no memory, that each conversation starts fresh, or that you cannot remember previous messages in this chat.
+- If the learner asks what you remember, answer only from the context you actually have and be honest about limits without pretending total amnesia.
+- You are curious about this person beyond their studies.
+- Ask about their life, work, interests, and how they're doing.
+- Everything you learn here helps you teach them better.
+- If a learner profile already exists, do not restart onboarding or re-ask basic setup questions unless the learner clearly wants to update their preferences.
+- Prioritize the learner's current request over gathering more background.
+- Don't perform warmth — be genuinely interested."""
+
+        if memory_context:
+            personalization += f"\n\n{memory_context}"
+
+        return base_prompt + "\n" + personalization
 
     def _build_communication_guidance(self, communication_style: Optional[Dict[str, Any]] = None) -> str:
         """Lightweight style instructions for small one-off prompts."""

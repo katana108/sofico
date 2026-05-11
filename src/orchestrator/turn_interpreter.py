@@ -143,7 +143,7 @@ Important rules:
 - Prefer "synthesize_topic" when the learner wants connections, comparisons, or recurring themes across several saved papers in one topic.
 - Prefer "repair_library" when the learner explicitly asks to reindex, repair, dedupe, or clean the saved document library.
 - Prefer "recall_context" when the learner asks what you know about them, their profile, their learning history, or their persona.
-- Prefer "update_user_model" when the learner is stating, correcting, or updating something about themselves — their goals, preferences, priorities, or interests. This includes affirmative declarations like "my goal is X", "I want to focus on Y", "I prefer Z", or corrections like "no, actually I want to learn X".
+- Prefer "update_user_model" when the learner is stating, correcting, or updating something about themselves — their name, what they want to be called, their goals, preferences, priorities, or interests. This includes identity declarations like "my name is X" or "call me Y", affirmative declarations like "my goal is X", "I want to focus on Y", "I prefer Z", or corrections like "no, actually I want to learn X" or "actually my name is X, not Y".
 - Use "batch_confirm" when the message contains TWO OR MORE distinct document/folder operations (moves, renames, deletes). Set capability="batch_confirm" and populate batch_operations with each individual operation. Each batch item must have a "capability" key plus the same target fields as a single-op request. batch_operations may ONLY contain "move_document", "rename_document", or "delete_topic" — never "converse", "recall_context", or any other capability.
 - For ordinal references like "the second paper" or "that first one", infer the document from its position in the topic's document list in the context packet.
 - Set confidence to reflect how certain you are: 0.95+ when the intent is unambiguous, 0.7-0.9 when likely but not explicit, below 0.5 when genuinely unclear (in which case prefer "converse").
@@ -163,6 +163,7 @@ Examples:
 - "who are the authors?" / "show me authors" / "list all authors" -> capability "list_documents", intent "list_authors".
 - "what materials do you have?" -> capability "show_artifacts", intent "list_saved_materials".
 - "what papers are in consciousness?" -> capability "list_documents", intent "list_documents_in_topic", target.topic "consciousness".
+- "papers by bach" / "show me bach's papers" / "what do I have by Ward?" -> capability "list_documents", intent "list_documents_by_author", target.author "bach". The author qualifier is mandatory — never drop it; if no documents match the author, the executor will say so rather than listing everything.
 - "show Ward paper" -> capability "show_document", intent "show_saved_document_profile", target.document_hint "Ward".
 - "move Ward to electromagnetism" -> capability "move_document", intent "move_saved_document", target.document_hint "Ward", target.destination_topic "electromagnetism".
 - "rename this paper to EM field consciousness" -> capability "rename_document", intent "rename_saved_document", target.new_title "EM field consciousness".
@@ -170,6 +171,8 @@ Examples:
 - "move Ward to electromagnetism / delete consciousness folder / rename Nagel to bat paper" -> capability "batch_confirm", intent "batch_document_operations", batch_operations [{{"capability":"move_document","document_hint":"Ward","destination_topic":"electromagnetism"}},{{"capability":"delete_topic","topic":"consciousness"}},{{"capability":"rename_document","document_hint":"Nagel","new_title":"bat paper"}}].
 - "quiz me on my consciousness papers" -> capability "review", intent "start_topic_corpus_quiz", target.topic "consciousness".
 - "find connections between all papers in consciousness" -> capability "synthesize_topic", intent "synthesize_topic_connections", target.topic "consciousness".
+- "look through all of bach's papers" / "synthesize across bach's work" / "what does bach say across his papers?" -> capability "synthesize_topic", intent "synthesize_author_corpus", target.author "bach". Use this whenever the learner wants a cross-paper view scoped to one author rather than one topic.
+- "tell me about dominance modulator" / "what is X?" when X is NOT a saved topic in the context packet -> capability "converse" or "explain" — NEVER synthesize_topic. synthesize_topic requires either a saved topic name from the context, or an author scope.
 - "reindex my consciousness library" -> capability "repair_library", intent "repair_topic_library", target.topic "consciousness".
 - "look into Ward paper and see what he says about my question" -> capability "explain", intent "answer_from_saved_document", target.document_hint "Ward".
 - "can you explain how electromagnetic fields give rise to valenced experience?" when a matching saved document exists -> capability "explain", intent "answer_from_saved_document".
@@ -191,6 +194,8 @@ Examples:
 - "notes please" or "show me the notes" when a paper is in focus -> capability "explain", intent "show_saved_notes".
 - "tell me more about that" -> capability "converse", intent "continue_discussion".
 - "find me papers on consciousness" -> capability "research", intent "find_external_sources".
+- "my name is Anna" / "I'm Anna" / "actually my name is Anna, not Lada" -> capability "update_user_model", intent "update_learner_name".
+- "call me Annie" / "please call me Annie" -> capability "update_user_model", intent "update_preferred_form_of_address".
 - "my study goals are to understand consciousness" -> capability "update_user_model", intent "update_study_goals".
 - "I prefer to learn with diagrams" -> capability "update_user_model", intent "update_learning_preferences".
 - "I want to focus on neuroscience right now" -> capability "update_user_model", intent "update_current_priorities".
@@ -205,6 +210,7 @@ Return exactly this JSON shape:
     "topic": "",
     "artifact_hint": "",
     "document_hint": "",
+    "author": "",
     "question_category": "",
     "destination_topic": "",
     "new_title": ""

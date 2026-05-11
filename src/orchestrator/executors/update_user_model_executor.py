@@ -16,6 +16,8 @@ The learner has stated something about themselves that should be saved.
 Extract what they want to update and return JSON only.
 
 Updatable fields:
+- "learner_name": the learner's actual name (single string in values list)
+- "preferred_form_of_address": what the tutor should call them (single string in values list)
 - "study_goals": what they want to learn or achieve (list of strings)
 - "preferred_subjects": domains or difficulty level they prefer (list of strings)
 - "current_priorities": what they're focused on right now (list of strings)
@@ -25,11 +27,14 @@ Rules:
 - If the message updates one of the above fields, return: {"field": "<field_name>", "values": ["..."]}
 - If values should REPLACE existing ones (user is setting a new goal), set action="replace"
 - If values should ADD to existing ones, set action="add"
-- Default action is "replace" for goals, "add" for preferences
+- Default action is "replace" for goals and identity, "add" for preferences
+- learner_name and preferred_form_of_address are ALWAYS action="replace" with one value
 - If unsure what was stated, return: {"field": null, "values": []}
 - Return JSON only, no prose.
 
 Examples:
+- "My name is Anna" -> {"field": "learner_name", "action": "replace", "values": ["Anna"]}
+- "Call me Annie" -> {"field": "preferred_form_of_address", "action": "replace", "values": ["Annie"]}
 - "My study goals are to understand consciousness" -> {"field": "study_goals", "action": "replace", "values": ["understand consciousness"]}
 - "I prefer to learn with diagrams" -> {"field": "learning_preferences", "action": "add", "values": ["with diagrams"]}
 - "I want to focus on neuroscience right now" -> {"field": "current_priorities", "action": "replace", "values": ["neuroscience"]}
@@ -51,6 +56,10 @@ class UpdateUserModelExecutor:
         "current_priorities": "goals_and_constraints",
         "learning_preferences": "stated_preferences_about_self",
     }
+    # Identity fields live on student_profile.yaml (the personhood file), not
+    # student_model.yaml (the learning-mechanics file). They are always
+    # single-string scalars, not lists.
+    _IDENTITY_FIELDS = {"learner_name", "preferred_form_of_address"}
 
     def execute(self, ctx, decision):
         user_id = ctx.turn.user_id
@@ -89,6 +98,9 @@ class UpdateUserModelExecutor:
         if not field or not values:
             return self._llm_confirm(ctx, user_id, None, [], original_message)
 
+        if field in self._IDENTITY_FIELDS:
+            return self._apply_identity_update(ctx, user_id, field, values, original_message)
+
         bootstrap = ctx.bootstrap
         student = bootstrap.student_model
         section = self._FIELD_TO_SECTION.get(field)
@@ -114,16 +126,47 @@ class UpdateUserModelExecutor:
 
         return self._llm_confirm(ctx, user_id, field, merged, original_message)
 
+    def _apply_identity_update(
+        self, ctx, user_id: str, field: str, values: list, original_message: str
+    ) -> str:
+        """Write learner_name / preferred_form_of_address to student_profile.yaml.
+
+        Identity is single source of truth: setting learner_name without an
+        explicit preferred_form_of_address mirrors it, so the tutor always
+        addresses the learner correctly until they say otherwise.
+        """
+        new_value = str(values[0] or "").strip()
+        if not new_value:
+            return self._llm_confirm(ctx, user_id, None, [], original_message)
+
+        profile = ctx.bootstrap.student_profile
+        identity = dict(getattr(profile, "identity", {}) or {})
+        identity[field] = new_value
+        # When the learner gives us their name without a separate preferred
+        # form, sync the two so the tutor doesn't fall back to a stale alias.
+        if field == "learner_name" and not identity.get("preferred_form_of_address"):
+            identity["preferred_form_of_address"] = new_value
+        profile.identity = identity
+
+        try:
+            ctx.hooks.save_student_profile(profile)
+        except Exception as exc:
+            logger.warning("UpdateUserModelExecutor: profile save failed: %s", exc)
+            return "Got it, but I hit a snag saving that — try again?"
+
+        return self._llm_confirm(ctx, user_id, field, [new_value], original_message)
+
     def _llm_confirm(
         self, ctx, user_id: str, field: str | None, saved_values: list, original_message: str
     ) -> str:
         bootstrap = ctx.bootstrap
         resolved_tutor = ctx.tutor_config_service.resolve(user_id, bootstrap=bootstrap)
         tutor_name = str(resolved_tutor.get("name", "") or "Sofico").strip()
+        voice_prompt = str(resolved_tutor.get("voice_prompt", "") or "").strip()
         identity_block = (
-            str(resolved_tutor.get("voice_prompt", "") or "").strip()
-            if resolved_tutor.get("customized")
-            else f"{bootstrap.teacher_soul}\n\n## Identity Layer\n{bootstrap.identity_text}"
+            f"{bootstrap.teacher_soul}\n\n## Tutor Voice\n{voice_prompt}"
+            if voice_prompt
+            else bootstrap.teacher_soul
         )
 
         if field and saved_values:

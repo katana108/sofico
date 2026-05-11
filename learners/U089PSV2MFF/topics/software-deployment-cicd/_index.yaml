@@ -1,0 +1,181 @@
+last_updated: '2026-04-03'
+questions:
+- category: Recall
+  created: '2026-04-03'
+  easiness: 2.5
+  id: software-deployment-cicd.md#Q1
+  interval: 1
+  last_reviewed: null
+  mastery: 0.0
+  next_review: null
+  reps: 0
+  tags: &id001
+  - procedure
+  - concept
+  - principle
+  - technique
+  text: What is the key difference between Continuous Delivery and Continuous Deployment?
+- category: Recall
+  created: '2026-04-03'
+  easiness: 2.5
+  id: software-deployment-cicd.md#Q2
+  interval: 1
+  last_reviewed: null
+  mastery: 0.0
+  next_review: null
+  reps: 0
+  tags: *id001
+  text: What is a deployment artifact in the context of a CI/CD pipeline?
+- category: Recall
+  created: '2026-04-03'
+  easiness: 2.5
+  id: software-deployment-cicd.md#Q3
+  interval: 1
+  last_reviewed: null
+  mastery: 0.0
+  next_review: null
+  reps: 0
+  tags: *id001
+  text: What is a canary release strategy?
+- category: Recall
+  created: '2026-04-03'
+  easiness: 2.5
+  id: software-deployment-cicd.md#Q4
+  interval: 1
+  last_reviewed: null
+  mastery: 0.0
+  next_review: null
+  reps: 0
+  tags: *id001
+  text: What does "idempotency" mean in the context of deployments?
+- category: Explain
+  created: '2026-04-03'
+  easiness: 2.5
+  id: software-deployment-cicd.md#Q5
+  interval: 1
+  last_reviewed: null
+  mastery: 0.0
+  next_review: null
+  reps: 0
+  tags: *id001
+  text: Why do CI/CD practices favour small, frequent code changes over large, infrequent
+    releases?
+- category: Explain
+  created: '2026-04-03'
+  easiness: 2.5
+  id: software-deployment-cicd.md#Q6
+  interval: 1
+  last_reviewed: null
+  mastery: 0.0
+  next_review: null
+  reps: 0
+  tags: *id001
+  text: Why is the "test pyramid" model — many unit tests, fewer integration tests,
+    even fewer E2E tests — considered good practice?
+- category: Explain
+  created: '2026-04-03'
+  easiness: 2.5
+  id: software-deployment-cicd.md#Q7
+  interval: 1
+  last_reviewed: null
+  mastery: 0.0
+  next_review: null
+  reps: 0
+  tags: *id001
+  text: How does a blue-green deployment achieve zero downtime during a release?
+- category: Explain
+  created: '2026-04-03'
+  easiness: 2.5
+  id: software-deployment-cicd.md#Q8
+  interval: 1
+  last_reviewed: null
+  mastery: 0.0
+  next_review: null
+  reps: 0
+  tags: *id001
+  text: Why is Infrastructure as Code (IaC) considered important for reliable CI/CD
+    pipelines?
+- category: Apply
+  created: '2026-04-03'
+  easiness: 2.5
+  id: software-deployment-cicd.md#Q9
+  interval: 1
+  last_reviewed: null
+  mastery: 0.0
+  next_review: null
+  reps: 0
+  tags: *id001
+  text: Your team deploys a new feature and immediately notices increased error rates
+    in production. What steps would you take using CI/CD best practices?
+- category: Apply
+  created: '2026-04-03'
+  easiness: 2.5
+  id: software-deployment-cicd.md#Q10
+  interval: 1
+  last_reviewed: null
+  mastery: 0.0
+  next_review: null
+  reps: 0
+  tags: *id001
+  text: How would you use feature flags to safely release a risky new feature to users?
+- category: Apply
+  created: '2026-04-03'
+  easiness: 2.5
+  id: software-deployment-cicd.md#Q11
+  interval: 1
+  last_reviewed: null
+  mastery: 0.0
+  next_review: null
+  reps: 0
+  tags: *id001
+  text: A colleague proposes skipping integration tests on a pipeline to make it faster.
+    How would you evaluate this trade-off?
+- category: Apply
+  created: '2026-04-03'
+  easiness: 2.5
+  id: software-deployment-cicd.md#Q12
+  interval: 1
+  last_reviewed: null
+  mastery: 0.0
+  next_review: null
+  reps: 0
+  tags: *id001
+  text: You are setting up a pipeline for a service that must never have downtime.
+    Which deployment strategy would you recommend and why?
+- category: Connect
+  created: '2026-04-03'
+  easiness: 2.5
+  id: software-deployment-cicd.md#Q13
+  interval: 1
+  last_reviewed: null
+  mastery: 0.0
+  next_review: null
+  reps: 0
+  tags: *id001
+  text: How does the concept of a "build trigger" relate to the broader goal of Continuous
+    Integration?
+- category: Connect
+  created: '2026-04-03'
+  easiness: 2.5
+  id: software-deployment-cicd.md#Q14
+  interval: 1
+  last_reviewed: null
+  mastery: 0.0
+  next_review: null
+  reps: 0
+  tags: *id001
+  text: How do rollback capabilities and canary releases work together as complementary
+    risk management strategies?
+- category: Connect
+  created: '2026-04-03'
+  easiness: 2.5
+  id: software-deployment-cicd.md#Q15
+  interval: 1
+  last_reviewed: null
+  mastery: 0.0
+  next_review: null
+  reps: 0
+  tags: *id001
+  text: What is the relationship between Infrastructure as Code and the reproducibility
+    of pipeline environments?
+topic: software-deployment-cicd

@@ -67,16 +67,13 @@ class ReplyComposerService:
             notes_block = f"\n## Relevant Saved Notes ({matched_topic})\n{topic_notes[:5000]}\n"
 
         identity_block = (
-            voice_prompt
-            if tutor_customized and voice_prompt
-            else f"{bootstrap.teacher_soul}\n\n## Identity Layer\n{bootstrap.identity_text}"
+            f"{bootstrap.teacher_soul}\n\n## Tutor Voice\n{voice_prompt}"
+            if voice_prompt
+            else bootstrap.teacher_soul
         )
 
         system_prompt = f"""
 {identity_block}
-
-## Teaching Layer
-{bootstrap.teaching_text}
 
 ## Learner Brief
 {prompt_block or "No learner brief available yet."}
@@ -136,16 +133,13 @@ Rules:
         voice_prompt = str(style.get("voice_prompt", "") or "").strip()
         tutor_customized = bool(style.get("tutor_customized"))
         identity_block = (
-            voice_prompt
-            if tutor_customized and voice_prompt
-            else f"{bootstrap.teacher_soul}\n\n## Identity Layer\n{bootstrap.identity_text}"
+            f"{bootstrap.teacher_soul}\n\n## Tutor Voice\n{voice_prompt}"
+            if voice_prompt
+            else bootstrap.teacher_soul
         )
 
         system_prompt = f"""
 {identity_block}
-
-## Teaching Layer
-{bootstrap.teaching_text}
 
 ## Learner Brief
 {prompt_block or "No learner brief available yet."}

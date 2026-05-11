@@ -16,6 +16,7 @@ from typing import Any, Dict, List, Optional
 
 from apscheduler.schedulers.background import BackgroundScheduler
 from apscheduler.triggers.cron import CronTrigger
+from apscheduler.triggers.interval import IntervalTrigger
 
 from services.consolidator_service import ConsolidatorService
 
@@ -23,7 +24,7 @@ logger = logging.getLogger(__name__)
 
 
 class SchedulerService:
-    """Schedule the daily consolidation pass."""
+    """Schedule the daily consolidation pass and the idle-session sweep."""
 
     def __init__(
         self,
@@ -31,15 +32,19 @@ class SchedulerService:
         learners_root: Path,
         hour: int = 1,
         minute: int = 0,
+        memory_service: Any = None,
+        idle_sweep_minutes: int = 5,
     ):
         self.consolidator = consolidator
         self.learners_root = Path(learners_root)
         self.hour = hour
         self.minute = minute
+        self.memory_service = memory_service
+        self.idle_sweep_minutes = max(1, int(idle_sweep_minutes))
         self._scheduler: Optional[BackgroundScheduler] = None
 
     def start(self) -> None:
-        """Start the scheduler and register the daily consolidation job."""
+        """Start the scheduler and register the recurring jobs."""
         if self._scheduler is not None:
             return
         self._scheduler = BackgroundScheduler(daemon=True)
@@ -50,12 +55,34 @@ class SchedulerService:
             replace_existing=True,
             misfire_grace_time=3600,
         )
+        if self.memory_service is not None and hasattr(self.memory_service, "sweep_idle_sessions"):
+            self._scheduler.add_job(
+                self._sweep_idle_sessions_safe,
+                IntervalTrigger(minutes=self.idle_sweep_minutes),
+                id="idle_session_sweep",
+                replace_existing=True,
+                misfire_grace_time=300,
+            )
         self._scheduler.start()
+        # Run one sweep immediately so sessions that crossed the timeout while
+        # the pod was down get closed without waiting for the first interval.
+        if self.memory_service is not None:
+            self._sweep_idle_sessions_safe()
         logger.info(
-            "SchedulerService started: daily consolidation at %02d:%02d",
+            "SchedulerService started: consolidation at %02d:%02d, idle sweep every %dm",
             self.hour,
             self.minute,
+            self.idle_sweep_minutes,
         )
+
+    def _sweep_idle_sessions_safe(self) -> None:
+        """Run the idle-session sweep without ever raising into APScheduler."""
+        if self.memory_service is None or not hasattr(self.memory_service, "sweep_idle_sessions"):
+            return
+        try:
+            self.memory_service.sweep_idle_sessions()
+        except Exception as exc:
+            logger.error("Idle session sweep failed: %s", exc, exc_info=True)
 
     def shutdown(self) -> None:
         """Stop the scheduler cleanly."""

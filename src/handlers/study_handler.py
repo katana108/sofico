@@ -47,18 +47,15 @@ class StudyHandler:
         learner_brief: Optional[Dict[str, Any]] = None,
     ) -> tuple[str, Optional[str], Dict[str, Any], str]:
         """Resolve persona and communication settings, preferring the learner brief."""
-        brief = learner_brief or {}
+        brief = learner_brief or self.response_service.build_learner_brief(user)
         style_brief = brief.get("style", {}) or {}
         tutor_name = style_brief.get("tutor_name") or "Sofico"
-        try:
-            self.response_service.profile_service.load_profile(user)
-            archetype = style_brief.get("archetype") or "sophia"
-            persona_description = style_brief.get("voice_prompt")
-            communication_style = self.response_service.profile_service.get_communication_style(user)
-        except Exception:
-            archetype = style_brief.get("archetype") or "sophia"
-            persona_description = style_brief.get("voice_prompt")
-            communication_style = {}
+        archetype = style_brief.get("archetype") or "sophia"
+        persona_description = style_brief.get("voice_prompt")
+        communication_style = self.response_service.get_communication_style(
+            user,
+            learner_brief=brief,
+        )
 
         communication_style = {
             **communication_style,
@@ -249,6 +246,7 @@ class StudyHandler:
             if preference_overrides:
                 communication_style = {
                     **communication_style,
+                    **preference_overrides.get("communication_preferences", {}),
                     **preference_overrides.get("communication", {}),
                     **preference_overrides.get("interaction_preferences", {}),
                 }
@@ -317,6 +315,7 @@ class StudyHandler:
         if preference_overrides:
             communication_style = {
                 **communication_style,
+                **preference_overrides.get("communication_preferences", {}),
                 **preference_overrides.get("communication", {}),
                 **preference_overrides.get("interaction_preferences", {}),
             }
@@ -387,6 +386,7 @@ class StudyHandler:
         if preference_overrides:
             communication_style = {
                 **communication_style,
+                **preference_overrides.get("communication_preferences", {}),
                 **preference_overrides.get("communication", {}),
                 **preference_overrides.get("interaction_preferences", {}),
             }
@@ -676,6 +676,7 @@ class StudyHandler:
             if preference_overrides:
                 communication_style = {
                     **communication_style,
+                    **preference_overrides.get("communication_preferences", {}),
                     **preference_overrides.get("communication", {}),
                     **preference_overrides.get("interaction_preferences", {}),
                 }
@@ -777,11 +778,10 @@ class StudyHandler:
 
             learner_brief = session.get("learner_brief", {}) or {}
             style_brief = learner_brief.get("style", {}) or {}
-            profile = self.response_service.profile_service.load_profile(user)
             tutor_name = style_brief.get("tutor_name") or "Sofico"
             persona_description = style_brief.get("voice_prompt")
-            motivation = style_brief.get("motivation") or profile.get("motivations", {}).get("primary", "curiosity")
-            name = learner_brief.get("learner_name") or profile.get("metadata", {}).get("learner_name", "Learner")
+            motivation = style_brief.get("motivation") or "curiosity"
+            name = learner_brief.get("learner_name") or "Learner"
             motivation_styles = {
                 "curiosity": "Highlight surprising connections and what's fascinating about each concept.",
                 "achievement": "Frame each explanation as a step toward mastery. Show the progress.",

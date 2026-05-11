@@ -20,6 +20,7 @@ class ControllerHooks:
     handle_pending_ingest_confirmation: Callable[[str], List[str]]
     refresh_focus_from_message: Callable[[str], None]
     save_student_model: Callable[[Any], None]
+    save_student_profile: Callable[[Any], None]
 
 
 @dataclass

@@ -39,7 +39,6 @@ class SofiOrchestrator:
 
     def __init__(
         self,
-        profile_service: Any = None,
         memory_service: Any = None,
         data_service: Any = None,
         session_response_service: Any = None,
@@ -49,7 +48,6 @@ class SofiOrchestrator:
         tutor_config_service: Any = None,
         project_root: Optional[Path] = None,
     ):
-        self.profile_service = profile_service
         self.memory_service = memory_service
         self.data_service = data_service
         self.session_response_service = session_response_service
@@ -122,13 +120,20 @@ class SofiOrchestrator:
                 "context_packet": self.context_engine.to_dict(context_packet),
                 "stored_message_count": context_view.notes.get("stored_message_count", 0),
                 "student_model_sections": [
-                    "identity",
                     "goals_and_constraints",
                     "stated_preferences_about_self",
+                    "communication_preferences",
+                    "interaction_preferences",
+                    "explanation_preferences",
+                    "feedback_preferences",
                     "inferred_profile",
                     "progress_patterns",
                     "relationship_memory",
+                    "motivations",
+                    "limitations",
+                    "relationship_dynamics",
                 ],
+                "student_profile_path": str(self.bootstrap_loader.student_profile_store.get_path(turn.user_id)),
                 "student_model_path": str(self.bootstrap_loader.student_model_store.get_path(turn.user_id)),
             },
         )
@@ -205,15 +210,21 @@ class SofiOrchestrator:
             "identity_defaults": context.identity_defaults,
             "teaching_text": context.teaching_text,
             "teaching_defaults": context.teaching_defaults,
+            "student_profile": context.student_profile,
             "student_model": context.student_model,
             "capabilities": self.capability_registry.list_capabilities(),
         }
 
-    def _select_capability(self, turn: TurnContext, student_model: Any) -> str:
+    def _select_capability(
+        self,
+        turn: TurnContext,
+        student_model: Any,
+        student_profile: Any = None,
+    ) -> str:
         """Choose a first-pass capability using simple intent heuristics."""
         text = turn.normalized_message.strip()
         raw_text = (turn.message or "").strip()
-        if self._needs_onboarding(student_model):
+        if self._needs_onboarding(student_model, student_profile):
             return "onboard_user"
         if not text:
             return "converse"
@@ -291,7 +302,11 @@ class SofiOrchestrator:
         active_workflows: ActiveWorkflowContext,
     ) -> Dict[str, Any]:
         """Build the packet and select the first capability for this turn."""
-        fallback_capability = self._select_capability(turn, bootstrap.student_model)
+        fallback_capability = self._select_capability(
+            turn,
+            bootstrap.student_model,
+            bootstrap.student_profile,
+        )
         capability_name = fallback_capability
         context_packet = self.context_engine.assemble(
             turn,
@@ -349,7 +364,10 @@ class SofiOrchestrator:
             return "upload_confirmation"
         if getattr(decision, "batch_operations", []):
             return "batch_confirm"
-        if active_workflows.onboarding_active or self._needs_onboarding(student_model):
+        if active_workflows.onboarding_active or self._needs_onboarding(
+            student_model,
+            bootstrap.student_profile,
+        ):
             return "onboard_user"
         if active_workflows.curriculum_active and decision.continue_active_mode and requested in {"plan_study", "converse"}:
             return "plan_study"
@@ -412,9 +430,9 @@ class SofiOrchestrator:
         self.bootstrap_loader.student_model_store.save(user_id, updated_model)
         return updates
 
-    def _needs_onboarding(self, student_model: Any) -> bool:
+    def _needs_onboarding(self, student_model: Any, student_profile: Any = None) -> bool:
         """Return True when the learner model lacks the minimum live-slice setup."""
-        identity = getattr(student_model, "identity", {}) or {}
+        identity = getattr(student_profile, "identity", {}) or {}
         goals = getattr(student_model, "goals_and_constraints", {}) or {}
         preferences = getattr(student_model, "stated_preferences_about_self", {}) or {}
         metadata = getattr(student_model, "metadata", {}) or {}

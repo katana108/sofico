@@ -1,0 +1,22 @@
+history:
+- content: Hi there! I'm Sofi, and I'm so glad you're here — what's your name?
+  role: assistant
+- content: Do you speak spanish?
+  role: user
+- content: '¡Claro que sí! Puedo hablar español si lo prefieres. 😊
+
+
+    Would you like to continue in Spanish, or are you comfortable in English? Either
+    way works perfectly for me!'
+  role: assistant
+- content: Can you summarize the issue and make a new log, now in english of the full
+    conversartion
+  role: user
+- content: 'It looks like this might be the start of our conversation — there isn''t
+    a previous log or issue to summarize just yet! 😊
+
+
+    I''m Sofi, your learning companion, and I''d love to get to know you a little
+    before we dive in. What''s your name?'
+  role: assistant
+is_update: false
