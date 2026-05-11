@@ -156,6 +156,7 @@ class SofiOrchestrator:
             decision_bundle["turn_decision"],
             active_workflows,
             bootstrap.student_model,
+            bootstrap.student_profile,
         )
         executor = self.executors.get(effective_capability)
         if not executor:
@@ -357,6 +358,7 @@ class SofiOrchestrator:
         decision: Any,
         active_workflows: ActiveWorkflowContext,
         student_model: Any,
+        student_profile: Any = None,
     ) -> str:
         """Resolve workflow-first routing before executor dispatch."""
         requested = str(getattr(decision, "capability", "converse") or "converse")
@@ -366,7 +368,7 @@ class SofiOrchestrator:
             return "batch_confirm"
         if active_workflows.onboarding_active or self._needs_onboarding(
             student_model,
-            bootstrap.student_profile,
+            student_profile,
         ):
             return "onboard_user"
         if active_workflows.curriculum_active and decision.continue_active_mode and requested in {"plan_study", "converse"}:
