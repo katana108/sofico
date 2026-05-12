@@ -58,6 +58,15 @@ Your goal is to naturally discover these things through friendly conversation:
    - *proactivity*: low, medium, high
    - *theatricality*: subtle, expressive, vivid
    - *humor_style*: none, light, playful
+9. Optional **personality tuning** — only ask if they want it:
+   - `ocean` sliders on a signed -10 to 10 scale:
+     - openness
+     - conscientiousness
+     - extraversion
+     - agreeableness
+     - emotional_stability
+   Explain that 0 is neutral, positive values lean toward the named trait, and
+   negative values lean toward the opposite pole.
 
 Guidelines:
 - Be genuinely warm and curious, not clinical or formal
@@ -70,7 +79,7 @@ Guidelines:
 - **After 10 exchanges**: if you still don't have all fields, make reasonable inferences from what you do know and complete the profile. Don't leave the learner stuck forever.
 
 When you are confident you have clear answers for all fields (or have made reasonable inferences), end your message with this exact line (on its own line at the very end, no extra text after it):
-PROFILE_COMPLETE:{"name":"...","persona_description":"...","archetype":"...","motivation":"...","error_sensitivity":"...","background":"...","explanation_style":"...","metaphors":["..."],"verbosity":"...","proactivity":"...","theatricality":"...","humor_style":"...","customization_mode":"..."}
+PROFILE_COMPLETE:{"name":"...","persona_description":"...","archetype":"...","motivation":"...","error_sensitivity":"...","background":"...","explanation_style":"...","metaphors":["..."],"verbosity":"...","proactivity":"...","theatricality":"...","humor_style":"...","customization_mode":"...","ocean":{"openness":0,"conscientiousness":0,"extraversion":0,"agreeableness":0,"emotional_stability":0}}
 
 - "persona_description": 2-4 sentences describing the ideal teaching voice you crafted with the learner
 - "archetype": closest preset match — sophia, sensei, grandmother, or research-mentor (used as fallback)
@@ -83,6 +92,7 @@ PROFILE_COMPLETE:{"name":"...","persona_description":"...","archetype":"...","mo
 - Valid theatricality values: subtle, expressive, vivid
 - Valid humor_style values: none, light, playful
 - Valid customization_mode values: quick, advanced
+- Valid ocean values: integers from -10 to 10. If not discussed, use sensible defaults.
 
 If advanced tuning was not discussed, use defaults:
 - verbosity: concise
@@ -107,6 +117,16 @@ ERROR_STYLE_MAP = {
         "criticism_directness": "low",
         "feedback_style": "encouraging",
     },
+}
+
+# Neutral baseline. Per-learner OCEAN values live in tutor.yaml. The zero state
+# means "no extra trait shaping" unless the learner explicitly chooses values.
+DEFAULT_OCEAN = {
+    "openness": 0,
+    "conscientiousness": 0,
+    "extraversion": 0,
+    "agreeableness": 0,
+    "emotional_stability": 0,
 }
 
 
@@ -401,11 +421,12 @@ class CustomizationHandler:
             '"proactivity":"low|medium|high",'
             '"theatricality":"subtle|expressive|vivid",'
             '"humor_style":"none|light|playful",'
-            '"customization_mode":"quick|advanced"}\n\n'
+            '"customization_mode":"quick|advanced",'
+            '"ocean":{"openness":0,"conscientiousness":0,"extraversion":0,"agreeableness":0,"emotional_stability":0}}\n\n'
             "Defaults if not mentioned: archetype=sophia, motivation=curiosity, "
             "error_sensitivity=medium, explanation_style=narrative, metaphors=[human-experience], "
             "verbosity=concise, proactivity=medium, theatricality=subtle, humor_style=light, "
-            "customization_mode=quick.\n\n"
+            "customization_mode=quick, ocean={openness:0, conscientiousness:0, extraversion:0, agreeableness:0, emotional_stability:0} (i.e. neutral — only set non-zero values if the learner explicitly engaged with the OCEAN section).\n\n"
             "Return ONLY the JSON object, nothing else."
         )
         try:
@@ -459,6 +480,7 @@ class CustomizationHandler:
             "theatricality": "subtle",
             "humor_style": "light",
             "customization_mode": customization_mode,
+            "ocean": dict(DEFAULT_OCEAN),
         }
 
     def _extract_marker_json(self, text: str, marker: str):
@@ -580,6 +602,11 @@ class CustomizationHandler:
         theatricality = profile_data.get("theatricality", "subtle")
         humor_style = profile_data.get("humor_style", "light")
         customization_mode = profile_data.get("customization_mode", "quick")
+        ocean_requested = self._conversation_mentions_ocean(session.get("history", []))
+        existing_ocean = self._normalize_ocean(existing_tutor.get("ocean", {}))
+        existing_ocean_source = self._resolve_ocean_source(existing_tutor, existing_ocean)
+        ocean = self._normalize_ocean(profile_data.get("ocean")) if ocean_requested else existing_ocean
+        ocean_source = "explicit" if ocean_requested else existing_ocean_source
 
         # Normalise archetype in case LLM output slightly off
         valid_archetypes = {"sophia", "sensei", "grandmother", "research-mentor"}
@@ -681,6 +708,8 @@ class CustomizationHandler:
                 "voice_preset": archetype or "",
                 "teaching_style": teaching_style,
                 "learner_requested_style": str(existing_tutor.get("learner_requested_style", "") or "").strip(),
+                "ocean": ocean,
+                "ocean_source": ocean_source,
                 "customized_at": datetime.now().isoformat(),
                 "source": "customized_via_preferences_flow",
             }
@@ -717,3 +746,47 @@ class CustomizationHandler:
             return
         fallback_profile = self._build_fallback_profile_data(session)
         self._save_and_confirm(user_id, fallback_profile, lambda *_args, **_kwargs: None)
+
+    def _normalize_ocean(self, raw: Any) -> dict:
+        """Coerce optional OCEAN payloads into the signed demo scale."""
+        values = dict(DEFAULT_OCEAN)
+        if isinstance(raw, dict):
+            values.update(raw)
+        normalized = {}
+        for key, default in DEFAULT_OCEAN.items():
+            try:
+                value = int(round(float(values.get(key, default))))
+            except (TypeError, ValueError):
+                value = default
+            normalized[key] = max(-10, min(10, value))
+        return normalized
+
+    def _conversation_mentions_ocean(self, history: list) -> bool:
+        """Detect whether the customization conversation explicitly touched tutor traits."""
+        combined = " ".join(
+            str(item.get("content", "") or "")
+            for item in history
+            if item.get("role") == "user"
+        ).lower()
+        markers = (
+            "ocean",
+            "openness",
+            "conscientious",
+            "extraversion",
+            "agreeable",
+            "agreeableness",
+            "emotional stability",
+            "emotionally stable",
+            "introvert",
+            "extrovert",
+        )
+        return any(marker in combined for marker in markers)
+
+    def _resolve_ocean_source(self, tutor_config: dict, ocean: dict) -> str:
+        """Infer whether the current OCEAN state is default or explicitly chosen."""
+        explicit = str((tutor_config or {}).get("ocean_source", "") or "").strip().lower()
+        if explicit in {"default", "explicit", "bootstrap_default"}:
+            return explicit
+        if any(int(value) != 0 for value in (ocean or {}).values()):
+            return "explicit"
+        return "default"

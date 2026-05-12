@@ -132,8 +132,8 @@ class LearnerBriefService:
                 "tutor_name": str(resolved_tutor.get("name", "") or "Sofico"),
                 "archetype": str(resolved_tutor.get("voice_preset", "") or "sophia"),
                 "voice_prompt": str(resolved_tutor.get("voice_prompt", "") or ""),
-                "tutor_customized": bool(resolved_tutor.get("customized")),
                 "tutor_source": str(resolved_tutor.get("source", "") or "bootstrap"),
+                "ocean_source": str(resolved_tutor.get("ocean_source", "") or "bootstrap_default"),
                 "motivation": str(motivations[0] if motivations else "curiosity"),
                 "communication": communication_preferences,
                 "interaction_preferences": interaction,
@@ -147,6 +147,7 @@ class LearnerBriefService:
                     "proactivity": interaction.get("proactivity", "medium"),
                     "customization_mode": interaction.get("customization_mode", "quick"),
                 },
+                "ocean": dict(resolved_tutor.get("ocean", {}) or {}),
             },
         }
 
@@ -360,6 +361,9 @@ class LearnerBriefService:
         rollup: Dict[str, List[str]] = {k: [] for k in empty}
         # Walk newest -> oldest so the most recent signal wins the prompt budget.
         for record in reversed(list(records)[-12:]):
+            salience = str((record or {}).get("salience", "low") or "low").lower()
+            if salience not in {"medium", "high"}:
+                continue
             signals = (record or {}).get("signals") or {}
             for section in rollup:
                 for item in (signals.get(section) or []):

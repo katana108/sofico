@@ -39,6 +39,9 @@ logger = logging.getLogger(__name__)
 
 SESSION_TIMEOUT_MINUTES = 10
 SESSION_HISTORY_RETENTION_DAYS = 90
+WEEKLY_REPORT_DAY_OF_WEEK = "sun"
+WEEKLY_REPORT_HOUR = 12
+WEEKLY_REPORT_MINUTE = 0
 
 
 def _utc_now() -> datetime:
@@ -245,6 +248,16 @@ class ConversationMemoryService:
 
     # ── Weekly report ─────────────────────────────────────────────────────────
 
+    def _memory_metadata(self, memory: dict) -> dict:
+        metadata = dict(memory.get("metadata", {}) or {})
+        memory["metadata"] = metadata
+        return metadata
+
+    def _flag_canonical_refresh(self, memory: dict) -> None:
+        """Mark memory.yaml as having new evidence to fold into canonical files."""
+        metadata = self._memory_metadata(memory)
+        metadata["canonical_refresh_needed_at"] = _iso(_utc_now())
+
     def is_weekly_report_due(self, user_id: str) -> bool:
         """Return True if 7+ days have passed since the last weekly report."""
         memory = self.data_service.load_memory(user_id)
@@ -320,19 +333,84 @@ Max 350 words. Human and direct — not a performance review."""
         psych_update = self._update_psychological_profile(sessions, psych)
 
         # Save to memory
+        report_id = uuid.uuid4().hex
         memory.setdefault("weekly_summaries", []).append({
+            "report_id": report_id,
             "generated_date": date.today().isoformat(),
+            "generated_at": _iso(_utc_now()),
             "report": report_text,
-            "sessions_covered": len(sessions)
+            "sessions_covered": len(sessions),
+            "offered_at": "",
+            "seen_at": "",
+            "dismissed_at": "",
         })
         memory["weekly_summaries"] = memory["weekly_summaries"][-12:]  # ~3 months
 
         if psych_update:
             memory["psychological_profile"] = psych_update
+        self._flag_canonical_refresh(memory)
 
         self.data_service.save_memory(user_id, memory)
         logger.info(f"Weekly report generated and saved for {user_id}")
         return report_text
+
+    def generate_due_weekly_reports(self) -> list[dict]:
+        """Generate reports for every learner whose weekly report is due."""
+        if not hasattr(self.data_service, "list_learner_folders"):
+            return []
+        generated = []
+        for user_id in self.data_service.list_learner_folders() or []:
+            try:
+                if not self.is_weekly_report_due(user_id):
+                    continue
+                report = self.generate_and_save_weekly_report(user_id)
+                if report:
+                    generated.append({"user_id": user_id, "report": report})
+            except Exception as exc:
+                logger.warning(f"Weekly report generation failed for {user_id}: {exc}")
+        return generated
+
+    def get_latest_unseen_weekly_report(self, user_id: str) -> Optional[dict]:
+        """Return the newest weekly report that has not been seen or dismissed."""
+        memory = self.data_service.load_memory(user_id) or {}
+        weekly = list(memory.get("weekly_summaries", []) or [])
+        for entry in reversed(weekly):
+            if entry.get("seen_at") or entry.get("dismissed_at"):
+                continue
+            return dict(entry)
+        return None
+
+    def get_weekly_report_by_id(self, user_id: str, report_id: str) -> Optional[dict]:
+        """Load one stored weekly report by stable id."""
+        memory = self.data_service.load_memory(user_id) or {}
+        for entry in reversed(list(memory.get("weekly_summaries", []) or [])):
+            if str(entry.get("report_id", "") or "") == str(report_id or ""):
+                return dict(entry)
+        return None
+
+    def mark_weekly_report_offered(self, user_id: str, report_id: str) -> None:
+        self._mark_weekly_report_field(user_id, report_id, "offered_at", _iso(_utc_now()))
+
+    def mark_weekly_report_seen(self, user_id: str, report_id: str) -> None:
+        self._mark_weekly_report_field(user_id, report_id, "seen_at", _iso(_utc_now()))
+
+    def mark_weekly_report_dismissed(self, user_id: str, report_id: str) -> None:
+        self._mark_weekly_report_field(user_id, report_id, "dismissed_at", _iso(_utc_now()))
+
+    def _mark_weekly_report_field(self, user_id: str, report_id: str, field: str, value: str) -> None:
+        """Update one lifecycle field on a weekly report entry."""
+        memory = self.data_service.load_memory(user_id) or {}
+        updated = False
+        weekly = list(memory.get("weekly_summaries", []) or [])
+        for entry in weekly:
+            if str(entry.get("report_id", "") or "") != str(report_id or ""):
+                continue
+            entry[field] = value
+            updated = True
+            break
+        if updated:
+            memory["weekly_summaries"] = weekly
+            self.data_service.save_memory(user_id, memory)
 
     # ── Memory context for system prompt ──────────────────────────────────────
 
@@ -527,6 +605,7 @@ Be specific. Only include what actually happened in this session. If nothing not
             psych_update = self._update_psychological_profile(llm_recent, current_psych)
             if psych_update:
                 memory["psychological_profile"] = psych_update
+        self._flag_canonical_refresh(memory)
 
         self.data_service.save_memory(user_id, memory)
 

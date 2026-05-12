@@ -15,6 +15,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
 import anthropic
@@ -25,6 +26,10 @@ from orchestrator.student_profile import StudentProfile, StudentProfileStore
 from services.observation_service import ObservationService
 
 logger = logging.getLogger(__name__)
+
+
+def _utc_iso_now() -> str:
+    return datetime.now(timezone.utc).replace(microsecond=0).isoformat()
 
 
 PROFILE_SECTION_GUIDANCE: Dict[str, str] = {
@@ -43,10 +48,6 @@ PROFILE_SECTION_GUIDANCE: Dict[str, str] = {
     "values": (
         "What they care about, ethically or aesthetically. e.g. 'prefers "
         "rigor over ease', 'cares about teaching others'."
-    ),
-    "relationship_dynamics": (
-        "How they relate to Sofico — trust level, distance, testing, "
-        "appreciation. e.g. 'pushes back on teaching style'."
     ),
     "unspoken": (
         "Things implied across turns but never stated outright. Use "
@@ -86,6 +87,9 @@ Rules:
   0.9+ only for explicit self-statements with strong evidence.
 - evidence: copy short verbatim quotes or paraphrases from the user's turns.
 - Do NOT invent. If signals don't support a section, return [].
+- Session-memory evidence is supportive, not authoritative. Use it to
+  strengthen or contextualize a pattern, not to blindly copy summaries into
+  the learner model.
 
 Return JSON ONLY in this exact shape:
 {
@@ -138,8 +142,19 @@ class ConsolidatorService:
             data_service=data_service,
         )
         self.tutor_config_service = tutor_config_service
+        self.data_service = data_service
         self.model = model
         self.client = client or anthropic.Anthropic(api_key=os.getenv("ANTHROPIC_API_KEY"))
+
+    def has_pending_work(self, user_id: str, learner_folder: Optional[str] = None) -> bool:
+        """Return True when observations or medium-memory evidence need folding in."""
+        try:
+            if self.observation_service.load_pending(user_id, learner_folder=learner_folder):
+                return True
+        except Exception:
+            pass
+        memory = self._load_memory(user_id)
+        return bool((memory.get("metadata", {}) or {}).get("canonical_refresh_needed_at"))
 
     def consolidate(self, user_id: str, learner_folder: Optional[str] = None) -> Dict[str, Any]:
         """Consolidate one learner's pending observations into the student model.
@@ -147,12 +162,21 @@ class ConsolidatorService:
         Returns a summary dict: {pending_count, applied_count, sections_touched}.
         """
         pending = self.observation_service.load_pending(user_id, learner_folder=learner_folder)
-        if not pending:
+        memory = self._load_memory(user_id)
+        refresh_needed = bool((memory.get("metadata", {}) or {}).get("canonical_refresh_needed_at"))
+        if not pending and not refresh_needed:
             return {"pending_count": 0, "applied_count": 0, "sections_touched": []}
 
+        # Only build the medium-memory evidence payload when the refresh flag is
+        # set. For routine observation flushes the observations themselves carry
+        # the signal — sending recent-sessions + psych profile + weekly summary
+        # to every section call would multiply tokens by ~9× for no extra info.
+        memory_evidence = self._memory_evidence(memory) if refresh_needed else {}
+
         flattened = self._flatten_observations(pending)
-        if not flattened:
+        if not flattened and not memory_evidence:
             self.observation_service.clear_pending(user_id, learner_folder=learner_folder)
+            self._clear_memory_refresh_flag(user_id)
             return {"pending_count": len(pending), "applied_count": 0, "sections_touched": []}
 
         profile = self.student_profile_store.load(user_id)
@@ -166,6 +190,7 @@ class ConsolidatorService:
                 owner=profile,
                 section=section,
                 observations=flattened,
+                memory_evidence=memory_evidence,
                 guidance=PROFILE_SECTION_GUIDANCE,
             )
             if section_updates:
@@ -177,6 +202,7 @@ class ConsolidatorService:
                 owner=model,
                 section=section,
                 observations=flattened,
+                memory_evidence=memory_evidence,
                 guidance=MODEL_SECTION_GUIDANCE,
             )
             if section_updates:
@@ -194,6 +220,7 @@ class ConsolidatorService:
 
         if not profile_updates and not model_updates and not sections_touched:
             self.observation_service.clear_pending(user_id, learner_folder=learner_folder)
+            self._clear_memory_refresh_flag(user_id)
             return {"pending_count": len(pending), "applied_count": 0, "sections_touched": []}
 
         if profile_updates:
@@ -207,6 +234,7 @@ class ConsolidatorService:
             updated_model = self.student_model_store.apply_updates(user_id, model_updates, model=model)
             self.student_model_store.save(user_id, updated_model)
         self.observation_service.clear_pending(user_id, learner_folder=learner_folder)
+        self._clear_memory_refresh_flag(user_id)
 
         applied_count = sum(
             1 for u in [*profile_updates, *model_updates] if u.decision != StudentMemoryDecision.NOOP
@@ -222,13 +250,16 @@ class ConsolidatorService:
         flattened: List[Dict[str, Any]] = []
         for record in pending:
             signals = record.get("signals", {}) or {}
+            salience = str(record.get("salience", "low") or "low").lower()
+            if salience not in {"medium", "high"}:
+                continue
             if not any(signals.get(k) for k in ("emotional", "motivational", "cognitive", "relational", "biographical")):
                 continue
             flattened.append(
                 {
                     "timestamp": record.get("timestamp", ""),
                     "user_message": record.get("user_message", ""),
-                    "salience": record.get("salience", "low"),
+                    "salience": salience,
                     "signals": {
                         "emotional": list(signals.get("emotional", []) or []),
                         "motivational": list(signals.get("motivational", []) or []),
@@ -245,6 +276,7 @@ class ConsolidatorService:
         owner: Any,
         section: str,
         observations: List[Dict[str, Any]],
+        memory_evidence: Dict[str, Any],
         guidance: Dict[str, str],
     ) -> List[StudentMemoryUpdate]:
         """One LLM pass producing updates for one ToM section."""
@@ -267,7 +299,9 @@ class ConsolidatorService:
             f"Existing entries (active):\n{json.dumps(existing_payload, indent=2)}\n\n"
             f"New observations (each turn includes raw signals across all axes — "
             f"extract only what fits THIS section, return [] if nothing fits):\n"
-            f"{json.dumps(observations, indent=2)}"
+            f"{json.dumps(observations, indent=2)}\n\n"
+            f"Session-memory evidence (supportive, not authoritative):\n"
+            f"{json.dumps(memory_evidence, indent=2)}"
         )
 
         try:
@@ -315,6 +349,59 @@ class ConsolidatorService:
                 for item in (payload.get("teaching_style", []) or [])
                 if str(item).strip()
             ],
+        }
+
+    def _load_memory(self, user_id: str) -> Dict[str, Any]:
+        if self.data_service is not None and hasattr(self.data_service, "load_memory"):
+            try:
+                return dict(self.data_service.load_memory(user_id) or {})
+            except Exception as exc:
+                logger.warning("Could not load memory for consolidation (%s): %s", user_id, exc)
+        return {}
+
+    def _clear_memory_refresh_flag(self, user_id: str) -> None:
+        if self.data_service is None:
+            return
+        try:
+            memory = dict(self.data_service.load_memory(user_id) or {})
+            metadata = dict(memory.get("metadata", {}) or {})
+            metadata.pop("canonical_refresh_needed_at", None)
+            metadata["last_canonical_refresh_at"] = _utc_iso_now()
+            memory["metadata"] = metadata
+            self.data_service.save_memory(user_id, memory)
+        except Exception as exc:
+            logger.warning("Could not clear canonical refresh flag for %s: %s", user_id, exc)
+
+    def _memory_evidence(self, memory: Dict[str, Any]) -> Dict[str, Any]:
+        """Return compact medium-memory evidence for canonical consolidation."""
+        sessions = list(memory.get("session_history", []) or [])[-6:]
+        recent_sessions = [
+            {
+                "date": str(session.get("date", "") or ""),
+                "topics": list(session.get("topics", []) or []),
+                "summary": str(session.get("summary", "") or ""),
+                "struggles": list(session.get("struggles", []) or []),
+                "strengths": list(session.get("strengths", []) or []),
+                "psychological_notes": str(session.get("psychological_notes", "") or ""),
+            }
+            for session in sessions
+        ]
+        weekly = list(memory.get("weekly_summaries", []) or [])
+        latest_weekly = dict(weekly[-1] or {}) if weekly else {}
+        report = str(latest_weekly.get("report", "") or "").strip()
+        if len(report) > 900:
+            report = report[:900] + "..."
+        return {
+            "recent_sessions": recent_sessions,
+            "psychological_profile": dict(memory.get("psychological_profile", {}) or {}),
+            "latest_weekly_summary": (
+                {
+                    "generated_date": str(latest_weekly.get("generated_date", "") or ""),
+                    "report": report,
+                }
+                if latest_weekly
+                else {}
+            ),
         }
 
     def _coerce_updates(

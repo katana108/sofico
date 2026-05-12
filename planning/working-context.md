@@ -1733,3 +1733,90 @@ Next validation target:
   - customization save path
   - live preference tuning (`more concise`, `less proactive`, etc.)
   - `what do you know about me?`
+
+2026-05-12 — Track A memory + tutor-model hardening:
+
+- Goal for the official Sofico Tutor line:
+  - keep canonical learner truth in:
+    - `student_profile.yaml`
+    - `student_model.yaml`
+    - `tutor.yaml`
+  - treat `memory.yaml` as evidence / diary, not a rival authority
+  - do not add self-model or dreaming yet
+
+- Implemented:
+  - OCEAN traits added to resolved tutor config and persisted tutor overrides
+    - signed `-10..10` scale
+    - current official defaults:
+      - openness `6`
+      - conscientiousness `-2`
+      - extraversion `-2`
+      - agreeableness `7`
+      - emotional_stability `5`
+  - onboarding now seeds `tutor.yaml.ocean`
+  - customization flow can capture OCEAN tuning and preserves existing traits if the learner never discussed them
+  - tutor markdown rendering now shows OCEAN explicitly
+  - `memory.yaml` now carries a canonical-refresh flag so medium-memory evidence can be folded into canonical learner files later
+  - consolidator now:
+    - reads medium-memory evidence from `memory.yaml`
+    - ignores low-salience pending observations
+    - fixes the section boundary so `relationship_dynamics` stays on the student-model side, not the profile side
+  - weekly reports now have a real lifecycle:
+    - generated automatically
+    - stored with ids + timestamps
+    - offered on next light re-entry
+    - seen / dismissed tracked explicitly
+  - scheduler now:
+    - generates weekly reports on Sunday at 12:00
+    - runs catch-up work on startup
+    - checks for pending canonical refresh work, not only raw pending observations
+
+- Verified:
+  - `py_compile` passed on all touched files
+  - repo-venv smoke passed for:
+    - tutor OCEAN resolution
+    - weekly-report persistence lifecycle
+    - learner-brief OCEAN exposure
+    - pending-signal salience filtering
+    - canonical-refresh detection
+  - scheduler-related smoke required the repo `venv` rather than `.venv` because only `venv` had `apscheduler`
+
+- Still to validate in Slack:
+  - weekly report offer / reply flow
+  - returning-user startup after missed cron window
+  - customization flow that explicitly changes OCEAN
+  - consolidator behavior on real learner evidence instead of synthetic smoke data
+
+2026-05-12 — Track A follow-up fixes after Claude review:
+
+- Restored selective startup consolidation catch-up:
+  - scheduler now does a cheap scan on startup
+  - only learners with pending observations or `canonical_refresh_needed_at`
+    are consolidated
+  - startup weekly-report catch-up still runs first
+
+- Added an optional OCEAN onboarding step:
+  - after learning-preference capture, Sofico now asks whether the learner
+    wants to tune tutor OCEAN traits
+  - learner can say `skip` for neutral defaults or provide signed values like
+    `openness 6, agreeableness 7`
+
+- Added `ocean_source` to tutor config semantics:
+  - `default`
+    - neutral zeros saved for a learner who skipped OCEAN tuning
+  - `explicit`
+    - learner explicitly chose values, even if those values are neutral
+  - `bootstrap_default`
+    - resolved runtime fallback when no tutor override exists yet
+
+- Adjusted tutor resolution:
+  - `source` once again reflects whether `tutor.yaml` exists at all
+  - `ocean_source` now carries the semantic distinction for OCEAN specifically
+
+- Verification:
+  - onboarding smoke passed for:
+    - neutral skip path
+    - explicit OCEAN path
+  - scheduler smoke passed for:
+    - startup weekly generation with selective consolidation
+    - startup pending-work consolidation with no generated report

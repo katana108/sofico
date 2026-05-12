@@ -30,6 +30,10 @@ from orchestrator.session_controller import SessionController
 logger = logging.getLogger(__name__)
 
 RECENT_TASK_MAX_AGE_MINUTES = 30
+# Weekly-report offers persist longer than the default recent_task TTL: the
+# learner may take a while to reply yes/no, and the report itself is still
+# valid the next day. The offer is cleared as soon as they answer either way.
+RECENT_TASK_MAX_AGE_WEEKLY_REPORT_OFFER_MINUTES = 24 * 60
 
 
 class SofiSlackBot:
@@ -414,6 +418,12 @@ class SofiSlackBot:
             self._start_preference_update(user, preference_signal, memory_say)
             return
 
+        # ── WEEKLY REPORT OFFER ──────────────────────────────────────────────
+        if self._maybe_handle_weekly_report_offer_reply(user, normalized_text, memory_say):
+            return
+        if self._maybe_offer_weekly_report(user, raw_text_stripped, normalized_text, memory_say):
+            return
+
         # ── RECENT TASK CONTINUATION ─────────────────────────────────────────
         recent_task = self._load_recent_task_state(user)
         if self._should_resume_recent_task(normalized_text, recent_task):
@@ -502,10 +512,14 @@ class SofiSlackBot:
             return
 
         if action == "progress":
-            if self.memory_service.is_weekly_report_due(user):
-                report = self.memory_service.generate_and_save_weekly_report(user)
-                if report:
-                    say(report)
+            unseen = self.memory_service.get_latest_unseen_weekly_report(user)
+            if unseen is None and self.memory_service.is_weekly_report_due(user):
+                self.memory_service.generate_and_save_weekly_report(user)
+                unseen = self.memory_service.get_latest_unseen_weekly_report(user)
+            if unseen:
+                say(unseen.get("report", ""))
+                self.memory_service.mark_weekly_report_seen(user, str(unseen.get("report_id", "") or ""))
+                self._clear_recent_task_state(user)
             self.progress_handler.handle(event, say)
             return
 
@@ -638,6 +652,92 @@ class SofiSlackBot:
             except Exception as e:
                 logger.warning(f"Could not persist recent task state for {user_id}: {e}")
 
+    def _maybe_offer_weekly_report(self, user_id: str, raw_text: str, normalized_text: str, say) -> bool:
+        """Offer the latest unseen weekly report when the learner re-enters lightly."""
+        if not hasattr(self.memory_service, "get_latest_unseen_weekly_report"):
+            return False
+        if not self._looks_like_login_greeting(raw_text, normalized_text):
+            return False
+        report = self.memory_service.get_latest_unseen_weekly_report(user_id)
+        if not report:
+            return False
+        report_id = str(report.get("report_id", "") or "")
+        if not report_id or report.get("offered_at"):
+            return False
+        say(
+            "Before we start: I prepared your weekly learning report while you were away. "
+            "If you want it now, say `yes` or `show my weekly report`."
+        )
+        self.memory_service.mark_weekly_report_offered(user_id, report_id)
+        self._save_recent_task_state(
+            user_id,
+            {
+                "kind": "weekly_report_offer",
+                "report_id": report_id,
+                "updated_at": datetime.now().isoformat(),
+            },
+        )
+        return True
+
+    def _maybe_handle_weekly_report_offer_reply(self, user_id: str, normalized_text: str, say) -> bool:
+        """Handle yes/no replies to an offered weekly report."""
+        recent_task = self._load_recent_task_state(user_id)
+        if recent_task.get("kind") != "weekly_report_offer":
+            return False
+
+        affirmatives = {"yes", "y", "show it", "show me", "show my weekly report", "weekly report"}
+        negatives = {"no", "n", "not now", "later", "skip"}
+        report_id = str(recent_task.get("report_id", "") or "")
+        if not report_id:
+            self._clear_recent_task_state(user_id)
+            return False
+
+        if normalized_text in affirmatives:
+            report = self.memory_service.get_weekly_report_by_id(user_id, report_id)
+            if report and report.get("report"):
+                say(str(report.get("report", "")))
+                self.memory_service.mark_weekly_report_seen(user_id, report_id)
+            self._clear_recent_task_state(user_id)
+            return True
+
+        if normalized_text in negatives:
+            self.memory_service.mark_weekly_report_dismissed(user_id, report_id)
+            self._clear_recent_task_state(user_id)
+            say("Okay. I’ll keep moving.")
+            return True
+
+        return False
+
+    def _looks_like_login_greeting(self, raw_text: str, normalized_text: str) -> bool:
+        """Detect a light re-entry where a weekly-report offer will not feel intrusive.
+
+        Only short messages (<=6 tokens) are even candidates — a long question
+        is never a greeting, regardless of language. For those candidates we ask
+        the LLM, so this works across languages without a keyword whitelist.
+        """
+        tokens = [token for token in raw_text.split() if token.strip()]
+        if not tokens or len(tokens) > 6:
+            return False
+        try:
+            resp = self.session_response_service.client.messages.create(
+                model=self.session_response_service.model,
+                max_tokens=4,
+                system=(
+                    "You decide whether a learner's short message is a light "
+                    "re-entry greeting (any language). Examples that count: "
+                    "'hi', 'hola', 'buenos días', 'i'm back', 'hey there', "
+                    "'morning'. Examples that don't count: any question, any "
+                    "request, anything substantive. Reply with exactly 'yes' "
+                    "or 'no'. Nothing else."
+                ),
+                messages=[{"role": "user", "content": raw_text.strip()}],
+            )
+            answer = "".join(b.text for b in resp.content if hasattr(b, "text")).strip().lower()
+            return answer.startswith("y")
+        except Exception as exc:
+            logger.warning("Greeting LLM check failed: %s", exc)
+            return False
+
     def _load_recent_task_state(self, user_id: str) -> dict:
         """Load recent task state if present and still fresh enough to matter."""
         if not hasattr(self.data_service, "load_recent_task_state"):
@@ -651,9 +751,14 @@ class SofiSlackBot:
         updated_at = state.get("updated_at")
         if not updated_at:
             return state
+        max_age = (
+            RECENT_TASK_MAX_AGE_WEEKLY_REPORT_OFFER_MINUTES
+            if state.get("kind") == "weekly_report_offer"
+            else RECENT_TASK_MAX_AGE_MINUTES
+        )
         try:
             ts = datetime.fromisoformat(updated_at)
-            if datetime.now() - ts > timedelta(minutes=RECENT_TASK_MAX_AGE_MINUTES):
+            if datetime.now() - ts > timedelta(minutes=max_age):
                 self._clear_recent_task_state(user_id)
                 return {}
         except ValueError:

@@ -53,7 +53,6 @@ class ReplyComposerService:
         style = dict(learner_brief.get("style", {}) or {})
         tutor_name = str(style.get("tutor_name", "") or "Sofico").strip() or "Sofico"
         voice_prompt = str(style.get("voice_prompt", "") or "").strip()
-        tutor_customized = bool(style.get("tutor_customized"))
 
         available_topics_text = ", ".join(available_topics) if available_topics else "none yet"
         mode_instruction = (
@@ -131,7 +130,6 @@ Rules:
         style = dict(learner_brief.get("style", {}) or {})
         tutor_name = str(style.get("tutor_name", "") or "Sofico").strip() or "Sofico"
         voice_prompt = str(style.get("voice_prompt", "") or "").strip()
-        tutor_customized = bool(style.get("tutor_customized"))
         identity_block = (
             f"{bootstrap.teacher_soul}\n\n## Tutor Voice\n{voice_prompt}"
             if voice_prompt

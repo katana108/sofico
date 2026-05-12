@@ -17,7 +17,17 @@ from .student_model import StudentModel, StudentModelStore, utc_now_iso
 from .student_profile import StudentProfile, StudentProfileStore
 
 
-ONBOARDING_FLOW_VERSION = "sofico-v2-essential-2026-04-22"
+ONBOARDING_FLOW_VERSION = "sofico-v2-essential-ocean-2026-05-12"
+OCEAN_SKIP_WORDS = {
+    "skip",
+    "default",
+    "neutral",
+    "keep it neutral",
+    "leave it neutral",
+    "no",
+    "no thanks",
+    "not now",
+}
 
 
 @dataclass
@@ -196,6 +206,10 @@ class SoficoOnboardingFlow:
             session.draft["topic_proficiency"] = cleaned
         elif session.step_index == 3:
             session.draft["learning_preference"] = cleaned
+        elif session.step_index == 4:
+            ocean, ocean_source = self._parse_ocean_answer(cleaned)
+            session.draft["ocean"] = ocean
+            session.draft["ocean_source"] = ocean_source
             model = self._persist(user_id, session.draft)
             self._clear_session(user_id)
             identity = self.student_profile_store.load(user_id).identity
@@ -264,12 +278,15 @@ class SoficoOnboardingFlow:
         profile.metadata["onboarding_completed_at"] = completed_at
         self._sync_profile_name(user_id, profile, completed_at)
         if self.tutor_config_service is not None:
+            default_ocean = self._default_ocean()
             teaching_style = (
                 f"Teach {profile.identity.get('preferred_form_of_address') or profile.identity.get('learner_name') or 'the learner'} "
                 f"with this preference in mind: {learning_preference}."
                 if learning_preference
                 else "Teach clearly, directly, and adapt to the learner's pace."
             )
+            ocean = self._normalize_ocean(draft.get("ocean"))
+            ocean_source = str(draft.get("ocean_source", "") or "default").strip().lower() or "default"
             self.tutor_config_service.save(
                 user_id,
                 {
@@ -278,6 +295,8 @@ class SoficoOnboardingFlow:
                     "voice_preset": "",
                     "teaching_style": teaching_style,
                     "learner_requested_style": learning_preference,
+                    "ocean": ocean or default_ocean,
+                    "ocean_source": ocean_source,
                     "customized_at": completed_at,
                     "source": "structured_onboarding",
                 },
@@ -314,9 +333,21 @@ class SoficoOnboardingFlow:
         if step_index == 2:
             subject = draft.get("preferred_subject", "that subject")
             return f"Good. Where would you place yourself in {subject} right now? Beginner, intermediate, advanced, or your own words."
+        if step_index == 3:
+            return (
+                "That helps. How should I teach you? You can answer in your own words, or say things like "
+                "`examples first`, `big picture first`, `step by step`, `direct feedback`, or `concise`."
+            )
         return (
-            "That helps. How should I teach you? You can answer in your own words, or say things like "
-            "`examples first`, `big picture first`, `step by step`, `direct feedback`, or `concise`."
+            "Optional: do you want to tune my tutor personality with five OCEAN traits on a signed -10..10 scale? "
+            "Positive numbers lean toward the named trait; negative numbers lean toward the opposite pole.\n\n"
+            "- openness: + exploratory, - conservative\n"
+            "- conscientiousness: + structured, - improvisational\n"
+            "- extraversion: + outward, - quiet\n"
+            "- agreeableness: + warm/cooperative, - harder-edged/challenging\n"
+            "- emotional_stability: + steady, - volatile\n\n"
+            "You can say `skip` to keep me neutral, or answer like "
+            "`openness 6, conscientiousness -2, extraversion -2, agreeableness 7, emotional_stability 5`."
         )
 
     def _validation_error(self, step_index: int, message: str) -> str:
@@ -341,8 +372,16 @@ class SoficoOnboardingFlow:
                 return "That sounds like a learning request, not your name."
             return ""
 
-        if step_index in {1, 2, 3} and self._looks_like_question(text):
+        if step_index in {1, 2, 3, 4} and self._looks_like_question(text):
             return "That sounds like a question rather than an answer to this setup step."
+
+        if step_index == 4:
+            ocean, _ocean_source = self._parse_ocean_answer(text)
+            if ocean is None:
+                return (
+                    "For this optional step, either say `skip` to keep me neutral, "
+                    "or give one or more signed trait values like `openness 6, agreeableness 7`."
+                )
 
         return ""
 
@@ -380,3 +419,63 @@ class SoficoOnboardingFlow:
             if match:
                 return match.group(1).strip(" .,!?:;\"'")
         return text.strip(" .,!?:;\"'")
+
+    def _default_ocean(self) -> Dict[str, int]:
+        """Return the neutral tutor OCEAN defaults for official Sofico Tutor."""
+        if self.tutor_config_service is not None and hasattr(self.tutor_config_service, "default_ocean"):
+            return dict(self.tutor_config_service.default_ocean())
+        return {
+            "openness": 0,
+            "conscientiousness": 0,
+            "extraversion": 0,
+            "agreeableness": 0,
+            "emotional_stability": 0,
+        }
+
+    def _normalize_ocean(self, raw: Optional[Dict[str, Any]]) -> Optional[Dict[str, int]]:
+        """Coerce onboarding OCEAN values into the signed -10..10 scale."""
+        if raw is None:
+            return None
+        values = dict(self._default_ocean())
+        values.update(dict(raw or {}))
+        normalized: Dict[str, int] = {}
+        for key, fallback in values.items():
+            try:
+                value = int(round(float(values.get(key, fallback))))
+            except (TypeError, ValueError):
+                value = int(fallback)
+            normalized[key] = max(-10, min(10, value))
+        return normalized
+
+    def _parse_ocean_answer(self, message: str) -> tuple[Optional[Dict[str, int]], str]:
+        """Parse optional OCEAN tuning from a compact learner answer."""
+        lowered = " ".join(message.strip().lower().split())
+        if lowered in OCEAN_SKIP_WORDS:
+            return dict(self._default_ocean()), "default"
+
+        aliases = {
+            "openness": ("openness", "open"),
+            "conscientiousness": ("conscientiousness", "conscientious"),
+            "extraversion": ("extraversion", "extroversion", "extraverted", "introverted", "introversion"),
+            "agreeableness": ("agreeableness", "agreeable"),
+            "emotional_stability": ("emotional_stability", "emotional stability", "stability", "neuroticism"),
+        }
+        found: Dict[str, int] = {}
+        for trait, names in aliases.items():
+            for name in names:
+                pattern = rf"{re.escape(name)}\s*(?:=|:|to|at)?\s*(-?\d{{1,2}})"
+                match = re.search(pattern, lowered)
+                if not match:
+                    continue
+                try:
+                    found[trait] = max(-10, min(10, int(match.group(1))))
+                except ValueError:
+                    continue
+                break
+
+        if not found:
+            return None, "default"
+
+        values = dict(self._default_ocean())
+        values.update(found)
+        return values, "explicit"

@@ -77,6 +77,8 @@ def render_tutor(tutor_config: Dict[str, Any]) -> str:
         ("Persona", "persona"),
         ("Teaching Style", "teaching_style"),
         ("Learner Requested Style", "learner_requested_style"),
+        ("OCEAN", "ocean"),
+        ("OCEAN Source", "ocean_source"),
         ("Voice Preset", "voice_preset"),
         ("Metadata", "metadata"),
     ):

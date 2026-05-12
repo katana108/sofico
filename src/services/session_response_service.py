@@ -178,7 +178,7 @@ If the recent history contains a line like [system-note] latest_intent=..., trea
 
         progress_patterns = (
             "show progress", "my progress", "how am i doing", "my stats", "show stats",
-            "progress report",
+            "progress report", "weekly report", "show my weekly report", "show weekly report",
         )
         if any(pattern in normalized for pattern in progress_patterns):
             return {"action": "progress", "params": {}}

@@ -10,6 +10,41 @@ from config.personality import get_archetype_voice
 logger = logging.getLogger(__name__)
 
 
+# Neutral baseline. Per-learner OCEAN values live in tutor.yaml, not in the
+# bootstrap teacher model. A zero across the board means _ocean_guidance()
+# emits no extra voice note, so the bootstrap voice stays clean.
+DEFAULT_OCEAN = {
+    "openness": 0,
+    "conscientiousness": 0,
+    "extraversion": 0,
+    "agreeableness": 0,
+    "emotional_stability": 0,
+}
+
+OCEAN_DISPLAY = {
+    "openness": (
+        "exploratory, novelty-seeking, idea-generative",
+        "conservative, closed, prefers familiar frames",
+    ),
+    "conscientiousness": (
+        "structured, disciplined, careful",
+        "improvisational, looser, less rigidly structured",
+    ),
+    "extraversion": (
+        "energetic, outward, socially forward",
+        "quiet, inward, reserved",
+    ),
+    "agreeableness": (
+        "warm, cooperative, accommodating",
+        "harder-edged, confrontational, less yielding",
+    ),
+    "emotional_stability": (
+        "steady, calm, regulated",
+        "volatile, reactive, emotionally labile",
+    ),
+}
+
+
 class TutorConfigService:
     """Centralize tutor config persistence and runtime resolution."""
 
@@ -26,6 +61,16 @@ class TutorConfigService:
         except Exception as exc:
             logger.warning(f"Could not load tutor config for {user_id}: {exc}")
             return {}
+
+    def default_ocean(self, bootstrap: Optional[Any] = None) -> Dict[str, int]:
+        """Return normalized OCEAN defaults on a signed -10..10 scale."""
+        values = dict(DEFAULT_OCEAN)
+        if bootstrap:
+            teacher_model = getattr(bootstrap, "teacher_model", {}) or {}
+            identity = teacher_model.get("identity", {}) or {}
+            raw_traits = dict(identity.get("personality_traits", {}) or {})
+            values.update(self._normalize_ocean(raw_traits))
+        return self._normalize_ocean(values)
 
     def save(self, user_id: str, config: Dict[str, Any]) -> None:
         """Persist per-user tutor overrides to tutor.yaml."""
@@ -59,12 +104,15 @@ class TutorConfigService:
         raw = self.load_raw(user_id)
         default_name = self._default_name(bootstrap)
         default_voice = self._default_voice_prompt(default_name, bootstrap)
+        ocean = self._normalize_ocean(raw.get("ocean") or self.default_ocean(bootstrap))
+        ocean_source = self._resolve_ocean_source(raw, ocean)
 
         tutor_name = str(raw.get("name", "") or default_name).strip() or default_name
         persona = str(raw.get("persona", "") or "").strip() or None
         voice_preset = str(raw.get("voice_preset", "") or raw.get("archetype", "") or "").strip() or None
         teaching_style = str(raw.get("teaching_style", "") or "").strip()
         learner_requested_style = str(raw.get("learner_requested_style", "") or "").strip()
+        ocean_guidance = self._ocean_guidance(ocean)
 
         base_persona = persona or (get_archetype_voice(voice_preset) if voice_preset else "")
         custom_sections = [
@@ -73,8 +121,14 @@ class TutorConfigService:
             if section and section.strip()
         ]
         customized = bool(custom_sections)
-        voice_prompt = "\n\n".join(custom_sections) if custom_sections else default_voice
-        source = "tutor.yaml" if customized else "bootstrap"
+        if custom_sections:
+            prompt_sections = list(custom_sections)
+            if ocean_guidance:
+                prompt_sections.insert(1 if base_persona else 0, ocean_guidance)
+            voice_prompt = "\n\n".join(prompt_sections)
+        else:
+            voice_prompt = default_voice + (f"\n\n{ocean_guidance}" if ocean_guidance else "")
+        source = "tutor.yaml" if raw else "bootstrap"
 
         resolved = {
             "name": tutor_name,
@@ -82,6 +136,8 @@ class TutorConfigService:
             "voice_preset": voice_preset,
             "teaching_style": teaching_style,
             "learner_requested_style": learner_requested_style,
+            "ocean": ocean,
+            "ocean_source": ocean_source,
             "voice_prompt": voice_prompt,
             "customized": customized,
             "source": source,
@@ -128,6 +184,57 @@ class TutorConfigService:
             f"You are {tutor_name}, a calm and grounded tutor. "
             "Be concise, clear, warm without being sugary, and understand before responding."
         )
+
+    def _normalize_ocean(self, raw: Optional[Dict[str, Any]]) -> Dict[str, int]:
+        """Coerce OCEAN traits into the signed -10..10 demo scale."""
+        incoming = dict(raw or {})
+        mapped = {
+            "openness": incoming.get("openness", incoming.get("openness_to_experience", DEFAULT_OCEAN["openness"])),
+            "conscientiousness": incoming.get("conscientiousness", DEFAULT_OCEAN["conscientiousness"]),
+            "extraversion": incoming.get("extraversion", DEFAULT_OCEAN["extraversion"]),
+            "agreeableness": incoming.get("agreeableness", DEFAULT_OCEAN["agreeableness"]),
+            "emotional_stability": incoming.get(
+                "emotional_stability",
+                incoming.get("emotional_steadiness", DEFAULT_OCEAN["emotional_stability"]),
+            ),
+        }
+        normalized: Dict[str, int] = {}
+        for key, fallback in DEFAULT_OCEAN.items():
+            try:
+                value = int(round(float(mapped.get(key, fallback))))
+            except (TypeError, ValueError):
+                value = fallback
+            normalized[key] = max(-10, min(10, value))
+        return normalized
+
+    def _ocean_guidance(self, ocean: Dict[str, int]) -> str:
+        """Translate trait values into a compact runtime voice note."""
+        notes = []
+        for trait, value in (ocean or {}).items():
+            if trait not in OCEAN_DISPLAY or abs(int(value)) < 2:
+                continue
+            positive, negative = OCEAN_DISPLAY[trait]
+            direction = positive if value > 0 else negative
+            strength = "strongly" if abs(int(value)) >= 7 else "slightly"
+            notes.append(f"{trait.replace('_', ' ')}: {strength} {direction}")
+        if not notes:
+            return ""
+        return (
+            "Tutor trait profile (signed OCEAN -10..10 scale). "
+            "Let it shape tone and stance lightly rather than mechanically:\n- "
+            + "\n- ".join(notes[:5])
+        )
+
+    def _resolve_ocean_source(self, raw: Dict[str, Any], ocean: Dict[str, int]) -> str:
+        """Distinguish bootstrap/default neutrality from explicit learner choice."""
+        explicit = str(raw.get("ocean_source", "") or "").strip().lower()
+        if explicit in {"default", "explicit", "bootstrap_default"}:
+            return explicit
+        if not raw:
+            return "bootstrap_default"
+        if any(int(value) != 0 for value in ocean.values()):
+            return "explicit"
+        return "default"
 
     def append_learner_requested_style(self, user_id: str, text: str, evidence: Optional[str] = None) -> None:
         """Append a learner-explicit style request into tutor.yaml without duplicating it."""
