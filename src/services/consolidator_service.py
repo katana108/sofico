@@ -69,12 +69,13 @@ MODEL_SECTION_GUIDANCE: Dict[str, str] = {
 
 
 _CONSOLIDATOR_SYSTEM = """You consolidate raw observations about a learner
-into their structured profile. You decide for each observation: ADD a new
-entry, UPDATE / supersede an existing one, or NOOP (already covered, or too
-weak).
+into their structured profile. The profile has multiple sections; you decide,
+per section, which observations belong there and whether to ADD a new entry,
+UPDATE / supersede an existing one, or NOOP (already covered, or too weak).
 
 Rules:
 - Be conservative. NOOP is the right answer most of the time.
+- An observation belongs in at most one section — pick the best fit.
 - ADD only if the signal is genuinely new and supported by evidence.
 - UPDATE when an existing entry is now wrong, expanded, or refined — set
   target_entry_id to the existing entry's id.
@@ -83,22 +84,29 @@ Rules:
 - Confidence: 0.3-0.5 for one-off signals, 0.6-0.8 for repeated patterns,
   0.9+ only for explicit self-statements with strong evidence.
 - evidence: copy short verbatim quotes or paraphrases from the user's turns.
-- Do NOT invent. If signals don't support a section, return [].
-- Session-memory evidence is supportive, not authoritative. Use it to
-  strengthen or contextualize a pattern, not to blindly copy summaries into
-  the learner model.
+- Do NOT invent. If a section has no updates, return {"updates": []} for it.
+- Session-memory evidence (when present) is supportive, not authoritative.
+  Use it to strengthen or contextualize a pattern, not to blindly copy
+  summaries into the learner model.
 
-Return JSON ONLY in this exact shape:
+You will be given all sections at once. Return JSON ONLY in this exact shape,
+keyed by section name. Every section listed in the prompt must appear in the
+output (use {"updates": []} for sections with nothing to record):
+
 {
-  "updates": [
-    {
-      "decision": "add" | "update" | "noop",
-      "summary": "short specific statement",
-      "evidence": ["quote 1", "quote 2"],
-      "confidence": 0.6,
-      "target_entry_id": "<existing entry id, only for update>"
+  "sections": {
+    "<section_name>": {
+      "updates": [
+        {
+          "decision": "add" | "update" | "noop",
+          "summary": "short specific statement",
+          "evidence": ["quote 1", "quote 2"],
+          "confidence": 0.6,
+          "target_entry_id": "<existing entry id, only for update>"
+        }
+      ]
     }
-  ]
+  }
 }""".strip()
 
 _STYLE_SIGNAL_SYSTEM = """You inspect learner messages for style requests that should
@@ -176,33 +184,19 @@ class ConsolidatorService:
 
         profile = self.student_profile_store.load(user_id)
         model = self.student_model_store.load(user_id)
-        profile_updates: List[StudentMemoryUpdate] = []
-        model_updates: List[StudentMemoryUpdate] = []
-        sections_touched: List[str] = []
 
-        for section in PROFILE_SECTION_GUIDANCE:
-            section_updates = self._consolidate_section(
-                owner=profile,
-                section=section,
-                observations=flattened,
-                memory_evidence=memory_evidence,
-                guidance=PROFILE_SECTION_GUIDANCE,
-            )
-            if section_updates:
-                profile_updates.extend(section_updates)
-                sections_touched.append(section)
-
-        for section in MODEL_SECTION_GUIDANCE:
-            section_updates = self._consolidate_section(
-                owner=model,
-                section=section,
-                observations=flattened,
-                memory_evidence=memory_evidence,
-                guidance=MODEL_SECTION_GUIDANCE,
-            )
-            if section_updates:
-                model_updates.extend(section_updates)
-                sections_touched.append(section)
+        # One coalesced LLM call covers all profile + model sections at once.
+        # The previous implementation made 8 separate calls (5 profile + 3
+        # model). Each was a CLI cold-start under subscription auth — the
+        # combined call collapses that to one round trip while still scoping
+        # each section's guidance and existing entries inside the prompt so
+        # dedup/update logic is unaffected.
+        profile_updates, model_updates, sections_touched = self._consolidate_all_sections(
+            profile=profile,
+            model=model,
+            observations=flattened,
+            memory_evidence=memory_evidence,
+        )
 
         if self.tutor_config_service is not None:
             style_updates = self._extract_style_updates(flattened)
@@ -266,43 +260,67 @@ class ConsolidatorService:
             )
         return flattened
 
-    def _consolidate_section(
+    def _consolidate_all_sections(
         self,
-        owner: Any,
-        section: str,
+        profile: Any,
+        model: Any,
         observations: List[Dict[str, Any]],
         memory_evidence: Dict[str, Any],
-        guidance: Dict[str, str],
-    ) -> List[StudentMemoryUpdate]:
-        """One LLM pass producing updates for one ToM section."""
-        existing_entries = [
-            entry for entry in getattr(owner, section, []) if entry.status == "active"
-        ]
-        existing_payload = [
-            {
-                "entry_id": entry.entry_id,
-                "summary": entry.summary,
-                "evidence": entry.evidence[:3],
-                "confidence": entry.confidence,
-            }
-            for entry in existing_entries
-        ]
+    ) -> tuple[List[StudentMemoryUpdate], List[StudentMemoryUpdate], List[str]]:
+        """One LLM call producing per-section updates for the whole profile.
+
+        Returns ``(profile_updates, model_updates, sections_touched)``. The
+        coalesced call still scopes existing entries and section guidance
+        section-by-section inside the prompt, so dedup behavior matches the
+        per-section path. Missing or malformed sections in the response are
+        treated as empty — we never abort the whole consolidation because
+        the LLM dropped a key.
+        """
+        owners_by_section: Dict[str, Any] = {
+            **{section: profile for section in PROFILE_SECTION_GUIDANCE},
+            **{section: model for section in MODEL_SECTION_GUIDANCE},
+        }
+
+        section_blocks: List[str] = []
+        for section, guidance in (
+            *PROFILE_SECTION_GUIDANCE.items(),
+            *MODEL_SECTION_GUIDANCE.items(),
+        ):
+            owner = owners_by_section[section]
+            existing_entries = [
+                entry for entry in getattr(owner, section, []) if entry.status == "active"
+            ]
+            existing_payload = [
+                {
+                    "entry_id": entry.entry_id,
+                    "summary": entry.summary,
+                    "evidence": entry.evidence[:3],
+                    "confidence": entry.confidence,
+                }
+                for entry in existing_entries
+            ]
+            section_blocks.append(
+                f"### Section: {section}\n"
+                f"Section meaning: {guidance}\n"
+                f"Existing entries (active):\n{json.dumps(existing_payload, indent=2)}"
+            )
 
         user_block = (
-            f"Section: {section}\n"
-            f"Section meaning: {guidance.get(section, '')}\n\n"
-            f"Existing entries (active):\n{json.dumps(existing_payload, indent=2)}\n\n"
-            f"New observations (each turn includes raw signals across all axes — "
-            f"extract only what fits THIS section, return [] if nothing fits):\n"
-            f"{json.dumps(observations, indent=2)}\n\n"
-            f"Session-memory evidence (supportive, not authoritative):\n"
-            f"{json.dumps(memory_evidence, indent=2)}"
+            "Sections to consolidate (each independent — pick the best fit per "
+            "observation, do not duplicate the same signal across sections):\n\n"
+            + "\n\n".join(section_blocks)
+            + "\n\n### New observations (raw signals across all axes — assign "
+            "each to the best-fitting section, NOOP everything else):\n"
+            + json.dumps(observations, indent=2)
+            + "\n\n### Session-memory evidence (supportive, not authoritative; "
+            "may be empty):\n"
+            + json.dumps(memory_evidence, indent=2)
         )
 
         try:
             resp = llm_call(
                 model=self.model,
-                max_tokens=1500,
+                max_tokens=4000,
                 system=_CONSOLIDATOR_SYSTEM,
                 messages=[{"role": "user", "content": user_block}],
                 label="consolidator",
@@ -312,10 +330,33 @@ class ConsolidatorService:
                 raw = raw.strip("`").lstrip("json").strip()
             payload = json.loads(raw)
         except Exception as exc:
-            logger.warning(f"consolidator call failed for section {section}: {exc}")
-            return []
+            logger.warning("coalesced consolidator call failed: %s", exc)
+            return [], [], []
 
-        return self._coerce_updates(payload.get("updates", []) or [], section)
+        sections = payload.get("sections", {}) or {}
+        if not isinstance(sections, dict):
+            logger.warning("coalesced consolidator returned non-dict sections; dropping")
+            return [], [], []
+
+        profile_updates: List[StudentMemoryUpdate] = []
+        model_updates: List[StudentMemoryUpdate] = []
+        sections_touched: List[str] = []
+
+        for section, owner in owners_by_section.items():
+            block = sections.get(section)
+            if not isinstance(block, dict):
+                continue
+            raw_updates = block.get("updates", []) or []
+            section_updates = self._coerce_updates(raw_updates, section)
+            if not section_updates:
+                continue
+            if section in PROFILE_SECTION_GUIDANCE:
+                profile_updates.extend(section_updates)
+            else:
+                model_updates.extend(section_updates)
+            sections_touched.append(section)
+
+        return profile_updates, model_updates, sections_touched
 
     def _extract_style_updates(self, observations: List[Dict[str, Any]]) -> Dict[str, List[str]]:
         """Extract explicit style asks and strong teaching-style rules."""

@@ -26,6 +26,19 @@ from llm_utils import MODEL_HAIKU, llm_call, llm_text
 logger = logging.getLogger(__name__)
 
 
+_OBSERVE_GATE_SYSTEM = """You decide whether one tutor turn is worth observing.
+
+The full observer is expensive; most turns are not worth running it on.
+
+Run the full observer only when the user's message carries a real signal —
+something biographical, emotional, motivational, a self-disclosure, a style
+preference, a stated struggle, or an explicit shift in how they relate to the
+tutor. Skip pure mechanics: short acknowledgements ("yes", "ok", "got it"),
+neutral follow-up questions, requests to repeat or rephrase, and idle chatter.
+
+Reply with exactly one lowercase token: "yes" or "no". Nothing else."""
+
+
 _OBSERVER_SYSTEM = """You are a quiet observer behind a tutor named Sofico.
 Your job is to notice what just happened in one learner turn — emotionally,
 motivationally, cognitively, relationally, biographically — without inventing
@@ -126,6 +139,12 @@ class ObservationService:
         if not message:
             return None
 
+        # Cheap LLM gate so we don't burn the full observer on trivial turns
+        # like "yes" / "explain it again". The gate returns yes/no in one
+        # token; the full observer is ~14× more expensive on the same input.
+        if not self._should_observe(message, assistant_reply or ""):
+            return None
+
         envelope = self._call_observer(message, assistant_reply or "")
         if envelope is None:
             return None
@@ -177,6 +196,30 @@ class ObservationService:
                 path.unlink()
             except Exception as exc:
                 logger.warning(f"Could not clear pending observations for {user_id}: {exc}")
+
+    def _should_observe(self, user_message: str, assistant_reply: str) -> bool:
+        """Cheap yes/no gate: is this turn worth running the full observer on?
+
+        On failure we default to True — we'd rather pay one extra observer
+        call than silently drop a learner signal.
+        """
+        user_block = (
+            f"User said:\n{user_message}\n\n"
+            f"Sofico replied:\n{assistant_reply or '(no reply yet)'}"
+        )
+        try:
+            resp = llm_call(
+                model=self.model,
+                max_tokens=4,
+                system=_OBSERVE_GATE_SYSTEM,
+                messages=[{"role": "user", "content": user_block}],
+                label="observer-gate",
+            )
+            answer = llm_text(resp).strip().lower()
+            return answer.startswith("y")
+        except Exception as exc:
+            logger.warning("observation gate failed (falling through to observe): %s", exc)
+            return True
 
     def _call_observer(self, user_message: str, assistant_reply: str) -> Optional[Dict[str, Any]]:
         """One Haiku pass returning the JSON observation envelope."""
