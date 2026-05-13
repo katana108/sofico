@@ -30,7 +30,18 @@ from core import agent_sdk_config
 
 logger = logging.getLogger(__name__)
 
-MODEL_DEFAULT = "claude-sonnet-4-6"
+# claude-opus-4-7 is the fleet default (Pearl/Minh/Arturo/Roland/Chisel/
+# Taryn/Wisp all use it). Sofi was previously on claude-sonnet-4-6; the
+# switch was measured 2026-05-13 against the same llm_call payload in-pod:
+#   sonnet-4-6: 4.48s
+#   opus-4-7:   3.18s  (-29%)
+# Cost is unchanged — Max subscription is flat regardless of model.
+# Voice quality intact; see project_sofi_subscription_auth_live.md memory.
+MODEL_DEFAULT = "claude-opus-4-7"
+
+# Haiku-tier model for the per-turn observer (observation_service). That
+# call fires after every learner message, so latency matters more than
+# expressiveness — keep it on the fastest available tier.
 MODEL_HAIKU = "claude-haiku-4-5"
 
 
