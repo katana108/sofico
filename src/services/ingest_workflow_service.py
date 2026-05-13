@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional
 
+from llm_utils import llm_call
 from orchestrator.models import CurrentFocus
 from services.focus_service import FocusChange, FocusService
 
@@ -435,7 +436,7 @@ Be direct. Mention uncertainty if needed. Do not pretend you know more than thes
 Do not finalize the save; the learner still must choose.
 """.strip()
         try:
-            response = self.session_response_service.client.messages.create(
+            response = llm_call(
                 model=self.session_response_service.model,
                 max_tokens=180,
                 messages=[{"role": "user", "content": prompt}],

@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 from typing import Any, Dict, List
 
+from llm_utils import llm_call
 from orchestrator.models import CurrentFocus
 
 logger = logging.getLogger(__name__)
@@ -146,7 +147,7 @@ class RecallService:
         )
 
         try:
-            resp = self.session_response_service.client.messages.create(
+            resp = llm_call(
                 model=self.session_response_service.model,
                 max_tokens=400,
                 system=system,

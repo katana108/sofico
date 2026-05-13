@@ -5,7 +5,8 @@ from __future__ import annotations
 import os
 from typing import Any, Dict, Optional
 
-from llm_utils import llm_text
+from llm_utils import llm_call, llm_text
+from src.core import agent_sdk_config
 from services.topic_corpus_service import TopicCorpus
 
 
@@ -14,7 +15,6 @@ class TopicSynthesisService:
 
     def __init__(self, session_response_service: Any):
         self.response_service = session_response_service
-        self.client = getattr(session_response_service, "client", None)
         self.model = getattr(session_response_service, "model", "claude-sonnet-4-6")
 
     def synthesize(
@@ -31,10 +31,12 @@ class TopicSynthesisService:
                 "status": "not_enough_documents",
                 "message": f"I need at least two saved papers under *{topic}* before I can compare patterns across them.",
             }
-        if not self.client or not os.getenv("ANTHROPIC_API_KEY"):
+        if agent_sdk_config.auth_mode() != "subscription" and not os.getenv(
+            "ANTHROPIC_API_KEY"
+        ):
             return {
                 "status": "error",
-                "message": "Topic synthesis is not configured in this runtime yet because the Anthropic API key is missing.",
+                "message": "Topic synthesis is not configured in this runtime yet because no LLM credentials are available.",
             }
 
         documents_block = []
@@ -77,10 +79,11 @@ Requirements:
 """.strip()
 
         try:
-            response = self.client.messages.create(
+            response = llm_call(
                 model=self.model,
                 max_tokens=2500,
                 messages=[{"role": "user", "content": prompt}],
+                label="topic-synthesis",
             )
             text = llm_text(response)
             if text and getattr(response, "stop_reason", "") == "max_tokens":

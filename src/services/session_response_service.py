@@ -4,15 +4,13 @@ All LLM calls for Sofi. Primary entry point is get_sofi_response — Sofi reads 
 message, responds in character, and optionally signals an action to the system.
 """
 
-import os
 import json
 import logging
 import re
 from typing import Dict, Any, Optional, List
-import anthropic
 
 from config.personality import get_system_prompt
-from llm_utils import MODEL_DEFAULT, llm_text
+from llm_utils import MODEL_DEFAULT, llm_call, llm_text
 from services.learner_brief_service import LearnerBriefService
 from services.tutor_config_service import TutorConfigService
 
@@ -28,7 +26,6 @@ class SessionResponseService:
         tutor_config_service=None,
         learner_brief_service=None,
     ):
-        self.client = anthropic.Anthropic(api_key=os.getenv("ANTHROPIC_API_KEY"))
         self.model = MODEL_DEFAULT
         self.data_service = data_service
         self.memory_service = memory_service
@@ -99,7 +96,7 @@ If the recent history contains a line like [system-note] latest_intent=..., trea
             messages.append({"role": "user", "content": message})
 
         try:
-            response = self.client.messages.create(
+            response = llm_call(
                 model=self.model,
                 max_tokens=700,
                 system=full_system,
@@ -268,7 +265,7 @@ If the recent history contains a line like [system-note] latest_intent=..., trea
                 preference_overrides=preference_overrides,
                 learner_brief_text=learner_brief_text,
             )
-            response = self.client.messages.create(
+            response = llm_call(
                 model=self.model,
                 max_tokens=700,
                 messages=[{"role": "user", "content": prompt}],
@@ -302,7 +299,7 @@ If the recent history contains a line like [system-note] latest_intent=..., trea
                 "Draw from the study notes below if they are relevant."
                 f"{notes_block}"
             )
-            response = self.client.messages.create(
+            response = llm_call(
                 model=self.model,
                 max_tokens=350,
                 tools=[{"type": "web_search_20250305", "name": "web_search", "max_uses": 2}],
@@ -330,7 +327,7 @@ If the recent history contains a line like [system-note] latest_intent=..., trea
                 return topic
         try:
             topics_str = "\n".join(f"- {t}" for t in available_topics)
-            response = self.client.messages.create(
+            response = llm_call(
                 model=self.model,
                 max_tokens=50,
                 messages=[{"role": "user", "content": (
@@ -353,7 +350,7 @@ If the recent history contains a line like [system-note] latest_intent=..., trea
     def parse_upload_topic_reply(self, user_message: str, suggested_topic: str, document_topic: str) -> dict:
         """Parse the user's reply to a 'where should I save this?' question."""
         try:
-            response = self.client.messages.create(
+            response = llm_call(
                 model=self.model,
                 max_tokens=60,
                 messages=[{"role": "user", "content": (
@@ -401,7 +398,7 @@ If the recent history contains a line like [system-note] latest_intent=..., trea
         voice = persona_description if persona_description else self._archetype_short_voice(archetype)
         style_guidance = self._build_communication_guidance(communication_style)
         try:
-            response = self.client.messages.create(
+            response = llm_call(
                 model=self.model,
                 max_tokens=80,
                 messages=[{"role": "user", "content": (
@@ -436,7 +433,7 @@ If the recent history contains a line like [system-note] latest_intent=..., trea
         else:
             perf = "The learner found the material challenging."
         try:
-            response = self.client.messages.create(
+            response = llm_call(
                 model=self.model,
                 max_tokens=80,
                 messages=[{"role": "user", "content": (
@@ -463,7 +460,7 @@ If the recent history contains a line like [system-note] latest_intent=..., trea
         else:
             ctx = "You are meeting a new learner. Introduce yourself briefly as Sofi and ask their name. One or two sentences — warm and natural."
         try:
-            response = self.client.messages.create(
+            response = llm_call(
                 model=self.model,
                 max_tokens=80,
                 messages=[{"role": "user", "content": f"You are Sofi, a warm learning companion. {ctx} No stage directions. No asterisks."}],
@@ -479,7 +476,7 @@ If the recent history contains a line like [system-note] latest_intent=..., trea
         """Generate a profile-saved confirmation in the learner's voice."""
         voice = persona_description if persona_description else self._archetype_short_voice(archetype)
         try:
-            response = self.client.messages.create(
+            response = llm_call(
                 model=self.model,
                 max_tokens=80,
                 messages=[{"role": "user", "content": (

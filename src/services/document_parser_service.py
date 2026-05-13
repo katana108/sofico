@@ -3,16 +3,14 @@ Document Parser Service
 Processes raw documents into personalized study materials using LLM
 """
 
-import os
 import logging
 import yaml
 from datetime import date
 from typing import Dict, Any, Optional
 from pathlib import Path
-import anthropic
 import re
 
-from llm_utils import MODEL_DEFAULT, llm_text
+from llm_utils import MODEL_DEFAULT, llm_call, llm_text
 
 logger = logging.getLogger(__name__)
 
@@ -26,9 +24,6 @@ class DocumentParserService:
     """
 
     def __init__(self):
-        self.client = anthropic.Anthropic(
-            api_key=os.getenv("ANTHROPIC_API_KEY")
-        )
         self.model = MODEL_DEFAULT  # Use Sonnet for document processing
 
     def parse_document(
@@ -73,7 +68,7 @@ class DocumentParserService:
             logger.info(f"Parsing document for user {user_id}, topic hint: {topic_hint}")
 
             # Call LLM
-            response = self.client.messages.create(
+            response = llm_call(
                 model=self.model,
                 max_tokens=6000,
                 messages=[{"role": "user", "content": prompt}]
@@ -531,7 +526,7 @@ Respond with ONLY one of these exact formats:
   new"""
 
         try:
-            response = self.client.messages.create(
+            response = llm_call(
                 model=MODEL_DEFAULT,
                 max_tokens=50,
                 messages=[{"role": "user", "content": prompt}]

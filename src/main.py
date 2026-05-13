@@ -23,8 +23,12 @@ def main():
     # Load environment variables
     load_dotenv()
 
-    # Verify required environment variables
-    required_vars = ['SLACK_BOT_TOKEN', 'SLACK_APP_TOKEN', 'ANTHROPIC_API_KEY']
+    # Verify required environment variables.
+    # ANTHROPIC_API_KEY is only required in api auth mode; subscription
+    # mode uses OAuth credentials from CLAUDE_CONFIG_DIR.
+    required_vars = ['SLACK_BOT_TOKEN', 'SLACK_APP_TOKEN']
+    if os.getenv('SOFI_AGENT_SDK_AUTH', 'api').lower() != 'subscription':
+        required_vars.append('ANTHROPIC_API_KEY')
 
     use_local = os.getenv('SOFI_USE_LOCAL_FILES', 'true').lower() == 'true'
     if not use_local:

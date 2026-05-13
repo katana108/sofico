@@ -8,14 +8,11 @@ Triggered by: "customize", "my preferences", "change how you teach"
 
 import json
 import logging
-import os
 import re
 from datetime import date, datetime, timedelta
 from typing import Dict, Any
 
-import anthropic
-
-from llm_utils import MODEL_DEFAULT, llm_text
+from llm_utils import MODEL_DEFAULT, llm_call, llm_text
 from orchestrator.student_model import utc_now_iso
 
 logger = logging.getLogger(__name__)
@@ -145,7 +142,6 @@ class CustomizationHandler:
         self.tutor_config_service = tutor_config_service
         self.active_onboardings: Dict[str, Dict[str, Any]] = {}
         self._state_notices: Dict[str, str] = {}
-        self.client = anthropic.Anthropic(api_key=os.getenv("ANTHROPIC_API_KEY"))
         self.model = MODEL_DEFAULT
 
     def is_active(self, user_id: str) -> bool:
@@ -235,7 +231,7 @@ class CustomizationHandler:
             return
 
         try:
-            response = self.client.messages.create(
+            response = llm_call(
                 model=self.model,
                 max_tokens=400,
                 system=self._build_system_prompt(
@@ -430,7 +426,7 @@ class CustomizationHandler:
             "Return ONLY the JSON object, nothing else."
         )
         try:
-            response = self.client.messages.create(
+            response = llm_call(
                 model=self.model,
                 max_tokens=600,
                 system=extraction_prompt,

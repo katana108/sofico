@@ -10,6 +10,7 @@ from datetime import datetime, timedelta
 from slack_bolt import App
 from slack_bolt.adapter.socket_mode import SocketModeHandler
 
+from llm_utils import llm_call
 from handlers.study_handler import StudyHandler
 from handlers.upload_handler import UploadHandler
 from handlers.progress_handler import ProgressHandler
@@ -719,7 +720,7 @@ class SofiSlackBot:
         if not tokens or len(tokens) > 6:
             return False
         try:
-            resp = self.session_response_service.client.messages.create(
+            resp = llm_call(
                 model=self.session_response_service.model,
                 max_tokens=4,
                 system=(

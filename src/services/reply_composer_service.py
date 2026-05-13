@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Any, Optional
 
+from llm_utils import llm_call
 from orchestrator.models import CurrentFocus
 
 
@@ -97,7 +98,7 @@ Rules:
 """.strip()
 
         try:
-            response = self.session_response_service.client.messages.create(
+            response = llm_call(
                 model=self.session_response_service.model,
                 max_tokens=700,
                 system=system_prompt,
@@ -157,7 +158,7 @@ Sound like {tutor_name}.
 """.strip()
 
         try:
-            response = self.session_response_service.client.messages.create(
+            response = llm_call(
                 model=self.session_response_service.model,
                 max_tokens=800,
                 system=system_prompt,

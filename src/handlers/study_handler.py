@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import List, Dict, Any, Optional
 import random
 
-from llm_utils import llm_text
+from llm_utils import llm_call, llm_text
 
 
 logger = logging.getLogger(__name__)
@@ -808,7 +808,7 @@ class StudyHandler:
                 f"Format as clean markdown. Topics: {topics}"
             )
 
-            response = self.response_service.client.messages.create(
+            response = llm_call(
                 model=self.response_service.model,
                 max_tokens=600,
                 messages=[{"role": "user", "content": prompt}]
