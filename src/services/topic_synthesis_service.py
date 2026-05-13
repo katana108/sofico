@@ -6,7 +6,7 @@ import os
 from typing import Any, Dict, Optional
 
 from llm_utils import llm_call, llm_text
-from src.core import agent_sdk_config
+from core import agent_sdk_config
 from services.topic_corpus_service import TopicCorpus
 
 

@@ -26,7 +26,7 @@ import os
 from dataclasses import dataclass, field
 from typing import Any, List, Optional
 
-from src.core import agent_sdk_config
+from core import agent_sdk_config
 
 logger = logging.getLogger(__name__)
 

@@ -9,7 +9,7 @@ import os
 from typing import Any, Dict, Optional
 
 from llm_utils import MODEL_DEFAULT, llm_call
-from src.core import agent_sdk_config
+from core import agent_sdk_config
 from .context_engine import SoficoContextPacket
 
 logger = logging.getLogger(__name__)
