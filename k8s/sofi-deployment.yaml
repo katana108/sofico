@@ -43,6 +43,61 @@ spec:
             mountPath: /claude-config
 
       containers:
+      # Sidecar: keep the claude-config emptyDir in sync with the
+      # sofi-claude-oauth secret. See wisp!25 for the full design rationale.
+      # Init container does the one-shot copy at pod startup; this sidecar
+      # polls the live secret mount every 30s and atomically propagates
+      # rotations into the writable emptyDir, so secret updates reach the
+      # running pod without a restart (~60-90s kubelet refresh + 30s poll).
+      - name: claude-config-sync
+        image: busybox:1.36
+        command: ['sh', '-c']
+        args:
+          - |
+            SRC=/tmp/claude-secret/credentials.json
+            DST=/claude-config/.credentials.json
+            LAST_HASH=""
+            echo "[claude-config-sync] starting watch loop (poll=30s)"
+            while true; do
+              if [ -f "$SRC" ]; then
+                HASH=$(md5sum "$SRC" | cut -d' ' -f1)
+                if [ "$HASH" != "$LAST_HASH" ]; then
+                  cp "$SRC" "$DST.tmp"
+                  chmod 600 "$DST.tmp"
+                  mv "$DST.tmp" "$DST"
+                  LAST_HASH="$HASH"
+                  echo "[claude-config-sync] $(date -Iseconds) updated $DST (md5=$HASH)"
+                fi
+              else
+                if [ -n "$LAST_HASH" ]; then
+                  echo "[claude-config-sync] $(date -Iseconds) WARN: secret file disappeared"
+                  LAST_HASH=""
+                fi
+              fi
+              sleep 30
+            done
+        resources:
+          requests:
+            cpu: "10m"
+            memory: "8Mi"
+          limits:
+            cpu: "50m"
+            memory: "32Mi"
+        volumeMounts:
+          - name: claude-secret
+            mountPath: /tmp/claude-secret
+            readOnly: true
+          - name: claude-config
+            mountPath: /claude-config
+        securityContext:
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          runAsNonRoot: true
+          runAsUser: 1000
+          capabilities:
+            drop:
+              - ALL
+
       - name: sofi
         image: registry.gitlab.com/the-smithy1/agents/sofi:latest
         envFrom:
