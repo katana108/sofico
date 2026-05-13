@@ -14,13 +14,10 @@ from __future__ import annotations
 
 import json
 import logging
-import os
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
-import anthropic
-
-from llm_utils import MODEL_DEFAULT, llm_text
+from llm_utils import MODEL_DEFAULT, llm_call, llm_text
 from orchestrator.student_model import StudentMemoryDecision, StudentMemoryUpdate, StudentModel, StudentModelStore
 from orchestrator.student_profile import StudentProfile, StudentProfileStore
 from services.observation_service import ObservationService
@@ -133,7 +130,6 @@ class ConsolidatorService:
         observation_service: Optional[ObservationService] = None,
         tutor_config_service: Optional[Any] = None,
         model: str = MODEL_DEFAULT,
-        client: Optional[anthropic.Anthropic] = None,
         data_service: Optional[Any] = None,
     ):
         self.student_model_store = student_model_store or StudentModelStore()
@@ -144,7 +140,6 @@ class ConsolidatorService:
         self.tutor_config_service = tutor_config_service
         self.data_service = data_service
         self.model = model
-        self.client = client or anthropic.Anthropic(api_key=os.getenv("ANTHROPIC_API_KEY"))
 
     def has_pending_work(self, user_id: str, learner_folder: Optional[str] = None) -> bool:
         """Return True when observations or medium-memory evidence need folding in."""
@@ -305,11 +300,12 @@ class ConsolidatorService:
         )
 
         try:
-            resp = self.client.messages.create(
+            resp = llm_call(
                 model=self.model,
                 max_tokens=1500,
                 system=_CONSOLIDATOR_SYSTEM,
                 messages=[{"role": "user", "content": user_block}],
+                label="consolidator",
             )
             raw = llm_text(resp).strip()
             if raw.startswith("```"):
@@ -324,11 +320,12 @@ class ConsolidatorService:
     def _extract_style_updates(self, observations: List[Dict[str, Any]]) -> Dict[str, List[str]]:
         """Extract explicit style asks and strong teaching-style rules."""
         try:
-            resp = self.client.messages.create(
+            resp = llm_call(
                 model=self.model,
                 max_tokens=700,
                 system=_STYLE_SIGNAL_SYSTEM,
                 messages=[{"role": "user", "content": json.dumps(observations, indent=2)}],
+                label="consolidator-style",
             )
             raw = llm_text(resp).strip()
             if raw.startswith("```"):

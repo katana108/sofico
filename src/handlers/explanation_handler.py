@@ -12,7 +12,7 @@ import threading
 from datetime import date
 from typing import Dict, Any, Optional
 
-from llm_utils import llm_text
+from llm_utils import llm_call, llm_text
 
 logger = logging.getLogger(__name__)
 
@@ -34,7 +34,6 @@ class ExplanationHandler:
     def __init__(self, data_service, session_response_service):
         self.data_service = data_service
         self.response_service = session_response_service
-        self.client = session_response_service.client
         self.model = session_response_service.model
         self.active_explanations: Dict[str, Dict[str, Any]] = {}
         self.last_completed_explanations: Dict[str, Dict[str, Any]] = {}
@@ -381,7 +380,7 @@ action options:
 - "customize": learner wants to update their learning preferences"""
 
         try:
-            response = self.client.messages.create(
+            response = llm_call(
                 model=self.model,
                 max_tokens=600,
                 messages=[{"role": "user", "content": system_prompt}],
@@ -465,7 +464,7 @@ action options:
                 f"- Useful for quick review\n\n"
                 f"Content:\n{session['full_content'][:3000]}"
             )
-            response = self.client.messages.create(
+            response = llm_call(
                 model=self.model,
                 max_tokens=600,
                 messages=[{"role": "user", "content": notes_prompt}],

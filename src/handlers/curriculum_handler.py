@@ -11,16 +11,12 @@ Flow:
 
 import json
 import logging
-import os
 import re
 import threading
 from datetime import date, datetime, timedelta
 from typing import Dict, Any, Optional
 
-import anthropic
-import yaml
-
-from llm_utils import MODEL_DEFAULT, llm_text
+from llm_utils import MODEL_DEFAULT, llm_call, llm_text
 from orchestrator.artifact_store import ArtifactStore
 from orchestrator.models import StudyArtifactType
 
@@ -82,7 +78,6 @@ class CurriculumHandler:
         self.data_service = data_service
         self.response_service = session_response_service
         self.artifact_store = artifact_store or ArtifactStore()
-        self.client = anthropic.Anthropic(api_key=os.getenv("ANTHROPIC_API_KEY"))
         self.model = MODEL_DEFAULT
         self.active_curricula: Dict[str, Dict[str, Any]] = {}
         self._state_notices: Dict[str, str] = {}
@@ -250,7 +245,7 @@ class CurriculumHandler:
         clarify_system = CLARIFY_SYSTEM_PROMPT + context_block
 
         try:
-            response = self.client.messages.create(
+            response = llm_call(
                 model=self.model,
                 max_tokens=400,
                 system=clarify_system,
@@ -372,7 +367,7 @@ class CurriculumHandler:
         )
 
         try:
-            response = self.client.messages.create(
+            response = llm_call(
                 model=self.model,
                 max_tokens=600,
                 messages=[{"role": "user", "content": (
@@ -654,7 +649,7 @@ class CurriculumHandler:
             f"Write in clear, educational prose. Use markdown headers. Be specific and accurate."
         )
 
-        response = self.client.messages.create(
+        response = llm_call(
             model=self.model,
             max_tokens=2000,
             tools=[{"type": "web_search_20250305", "name": "web_search", "max_uses": 10}],
@@ -694,7 +689,7 @@ class CurriculumHandler:
             f'[{{"index":0,"title":"Lesson Title","description":"One sentence describing what is covered"}},...]\n'
         )
 
-        response = self.client.messages.create(
+        response = llm_call(
             model=self.model,
             max_tokens=8000,
             thinking={"type": "enabled", "budget_tokens": 4000},

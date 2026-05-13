@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import logging
 
+from llm_utils import llm_call
 from .base import ExecutionResult
 
 logger = logging.getLogger(__name__)
@@ -80,7 +81,7 @@ class UpdateUserModelExecutor:
 
     def _parse_update(self, ctx, message: str) -> dict:
         try:
-            resp = ctx.session_response_service.client.messages.create(
+            resp = llm_call(
                 model=ctx.session_response_service.model,
                 max_tokens=200,
                 system=_UPDATE_PARSE_PROMPT.format(message=message),
@@ -178,7 +179,7 @@ class UpdateUserModelExecutor:
 
         system = f"{identity_block}\n\nRules:\n- Sound like {tutor_name}.\n- {instruction}\n- No stage directions, no JSON."
         try:
-            resp = ctx.session_response_service.client.messages.create(
+            resp = llm_call(
                 model=ctx.session_response_service.model,
                 max_tokens=150,
                 system=system,

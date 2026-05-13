@@ -5,16 +5,14 @@ from __future__ import annotations
 import os
 from typing import Any, Dict, Optional
 
-import anthropic
-
-from llm_utils import MODEL_DEFAULT
+from llm_utils import MODEL_DEFAULT, llm_call
+from src.core import agent_sdk_config
 
 
 class ResearchService:
     """Run bounded external research queries with Sofico-style synthesis."""
 
     def __init__(self, model: str = MODEL_DEFAULT):
-        self.client = anthropic.Anthropic(api_key=os.getenv("ANTHROPIC_API_KEY"))
         self.model = model
 
     def research(
@@ -26,10 +24,17 @@ class ResearchService:
         document_context: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
         """Research a learner request and return a grounded synthesis."""
-        if not os.getenv("ANTHROPIC_API_KEY"):
+        # Allow research when either auth mode is functional: subscription
+        # mode works via OAuth; api mode requires ANTHROPIC_API_KEY.
+        # NOTE: web_search is an Anthropic-hosted tool, only available in
+        # api mode — subscription mode will produce non-search-grounded
+        # synthesis. llm_call() warns and drops the tools= block.
+        if agent_sdk_config.auth_mode() != "subscription" and not os.getenv(
+            "ANTHROPIC_API_KEY"
+        ):
             return {
                 "status": "error",
-                "message": "Research is not configured in this runtime yet because the Anthropic API key is missing.",
+                "message": "Research is not configured in this runtime yet because no LLM credentials are available.",
             }
 
         doc_block = ""
@@ -75,11 +80,12 @@ Requirements:
 """.strip()
 
         try:
-            response = self.client.messages.create(
+            response = llm_call(
                 model=self.model,
                 max_tokens=2500,
                 tools=[{"type": "web_search_20260209", "name": "web_search", "max_uses": 8}],
                 messages=[{"role": "user", "content": prompt}],
+                label="research",
             )
             text = self._extract_final_synthesis(response.content)
             return {

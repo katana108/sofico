@@ -4,6 +4,7 @@ slack-sdk>=3.21.0
 
 # Anthropic Claude
 anthropic>=0.18.0
+claude-agent-sdk>=0.1.0  # Subscription auth path (SOFI_AGENT_SDK_AUTH=subscription)
 
 # GitLab
 python-gitlab>=4.4.0

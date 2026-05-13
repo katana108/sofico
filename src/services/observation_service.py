@@ -19,10 +19,9 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 from uuid import uuid4
 
-import anthropic
 import yaml
 
-from llm_utils import MODEL_HAIKU, llm_text
+from llm_utils import MODEL_HAIKU, llm_call, llm_text
 
 logger = logging.getLogger(__name__)
 
@@ -94,12 +93,10 @@ class ObservationService:
     def __init__(
         self,
         model: str = MODEL_HAIKU,
-        client: Optional[anthropic.Anthropic] = None,
         learners_root: Optional[Path] = None,
         data_service: Optional[Any] = None,
     ):
         self.model = model
-        self.client = client or anthropic.Anthropic(api_key=os.getenv("ANTHROPIC_API_KEY"))
         self.learners_root = Path(
             learners_root
             or os.getenv("SOFI_LEARNERS_PATH")
@@ -188,11 +185,12 @@ class ObservationService:
             f"Sofico replied:\n{assistant_reply or '(no reply yet)'}"
         )
         try:
-            resp = self.client.messages.create(
+            resp = llm_call(
                 model=self.model,
                 max_tokens=400,
                 system=_OBSERVER_SYSTEM,
                 messages=[{"role": "user", "content": user_block}],
+                label="observer",
             )
             raw = llm_text(resp).strip()
             if raw.startswith("```"):

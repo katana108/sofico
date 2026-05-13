@@ -25,15 +25,12 @@ Durability rules:
 
 import json
 import logging
-import os
 import re
 import uuid
 from datetime import datetime, date, timedelta, timezone
 from typing import Optional
 
-import anthropic
-
-from llm_utils import MODEL_DEFAULT, llm_text
+from llm_utils import MODEL_DEFAULT, llm_call, llm_text
 
 logger = logging.getLogger(__name__)
 
@@ -69,7 +66,6 @@ class ConversationMemoryService:
 
     def __init__(self, data_service):
         self.data_service = data_service
-        self.client = anthropic.Anthropic(api_key=os.getenv("ANTHROPIC_API_KEY"))
 
         # RAM cache only — disk is the source of truth.
         self._buffers = {}        # user_id -> list[{role, content, timestamp}]
@@ -319,10 +315,11 @@ Format for Slack (use *bold* for section headers). Start with:
 Max 350 words. Human and direct — not a performance review."""
 
         try:
-            response = self.client.messages.create(
+            response = llm_call(
                 model=MODEL_DEFAULT,
                 max_tokens=700,
-                messages=[{"role": "user", "content": prompt}]
+                messages=[{"role": "user", "content": prompt}],
+                label="weekly-report",
             )
             report_text = llm_text(response)
         except Exception as e:
@@ -520,10 +517,11 @@ Be specific. Only include what actually happened in this session. If nothing not
 
         for attempt in range(2):
             try:
-                response = self.client.messages.create(
+                response = llm_call(
                     model=MODEL_DEFAULT,
                     max_tokens=400,
                     messages=[{"role": "user", "content": prompt}],
+                    label="session-extract",
                 )
                 text = llm_text(response)
                 data = self._parse_json(text)
@@ -654,10 +652,11 @@ Return raw JSON only (no markdown):
 }}"""
 
         try:
-            response = self.client.messages.create(
+            response = llm_call(
                 model=MODEL_DEFAULT,
                 max_tokens=350,
-                messages=[{"role": "user", "content": prompt}]
+                messages=[{"role": "user", "content": prompt}],
+                label="psych-profile",
             )
             text = llm_text(response)
             return self._parse_json(text)

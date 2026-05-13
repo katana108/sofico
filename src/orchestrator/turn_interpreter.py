@@ -8,7 +8,8 @@ import logging
 import os
 from typing import Any, Dict, Optional
 
-from llm_utils import MODEL_DEFAULT
+from llm_utils import MODEL_DEFAULT, llm_call
+from src.core import agent_sdk_config
 from .context_engine import SoficoContextPacket
 
 logger = logging.getLogger(__name__)
@@ -64,11 +65,16 @@ class TurnInterpreter:
     def __init__(self, session_response_service: Any = None, model: Optional[str] = None):
         self.session_response_service = session_response_service
         self.model = model or getattr(session_response_service, "model", MODEL_DEFAULT)
-        self.client = getattr(session_response_service, "client", None)
 
     def enabled(self) -> bool:
-        """Return True when an API-backed interpreter can run."""
-        return bool(self.client and os.getenv("ANTHROPIC_API_KEY"))
+        """Return True when an LLM-backed interpreter can run.
+
+        Subscription mode is always available (OAuth creds mounted by
+        Taryn). API mode requires ANTHROPIC_API_KEY.
+        """
+        if agent_sdk_config.auth_mode() == "subscription":
+            return True
+        return bool(os.getenv("ANTHROPIC_API_KEY"))
 
     def interpret(self, packet: SoficoContextPacket, fallback_capability: str = "converse") -> TurnDecision:
         """Return an LLM decision, falling back safely on errors."""
@@ -83,11 +89,12 @@ class TurnInterpreter:
 
         prompt = self._build_prompt(packet, fallback_capability)
         try:
-            response = self.client.messages.create(
+            response = llm_call(
                 model=self.model,
                 max_tokens=700,
                 temperature=0,
                 messages=[{"role": "user", "content": prompt}],
+                label="turn-interpreter",
             )
             text = "".join(
                 block.text for block in response.content if hasattr(block, "text") and block.text
