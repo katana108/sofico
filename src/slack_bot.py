@@ -703,7 +703,7 @@ class SofiSlackBot:
         if normalized_text in negatives:
             self.memory_service.mark_weekly_report_dismissed(user_id, report_id)
             self._clear_recent_task_state(user_id)
-            say("Okay. I’ll keep moving.")
+            say("Okay. I'll keep moving.")
             return True
 
         return False

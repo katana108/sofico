@@ -1820,3 +1820,143 @@ Next validation target:
   - scheduler smoke passed for:
     - startup weekly generation with selective consolidation
     - startup pending-work consolidation with no generated report
+
+2026-05-13 — Track B / Playground Phase 1 foundation on `exp/sofico-playground`:
+
+- Goal of this branch:
+  - keep official tutor memory architecture from Track A
+  - add experimental inner artifacts for Sofico as an educational agent:
+    - `self_model.yaml/.md`
+    - `dreaming.yaml/.md`
+  - treat all new inner changes as proposals / candidates, not silent runtime rewrites
+
+- Core design decisions locked:
+  - `self-model` = mirror
+    - structured pedagogical metacognition
+    - should ask two separate OCEAN questions:
+      - would a trait change help me teach better?
+      - would a trait change fit who I feel I am becoming?
+  - `dreaming` = kaleidoscope
+    - exploratory but still grounded
+    - implemented as explicit operators, not a loose “dreamy summary”
+  - no standalone warm-start file
+    - any warm foregrounding later should be generated, not stored as empty ritual
+  - no self-model / dreaming auto-modification
+    - both may propose tutor or learner-model changes only as candidates
+
+- Implemented in code:
+  - extended `markdown_renderer.py`
+    - tutor markdown now shows:
+      - `self_model_adaptations`
+      - `dreaming_adaptations`
+      - `proposed_trait_adjustments`
+      - `open_questions`
+      - `research_leads`
+    - self-model / dreaming markdown renderers already present and now part of the branch diff
+  - extended data services:
+    - `LocalFileService`
+      - `load_self_model`
+      - `save_self_model`
+      - `load_dreaming`
+      - `save_dreaming`
+    - `GitLabService`
+      - same four methods
+      - `list_learner_folders()` for scheduled cross-learner passes
+  - extended `TutorConfigService.resolve()` to surface:
+    - `self_model_adaptations`
+    - `dreaming_adaptations`
+    - `proposed_trait_adjustments`
+    - `open_questions`
+    - `research_leads`
+  - added `SelfModelService`
+    - daily due logic
+    - structured LLM reflection prompt
+    - history-bearing `self_model.yaml`
+    - lifecycle fields:
+      - `offered_at`
+      - `seen_at`
+      - `dismissed_at`
+    - syncs candidate tutor sections into `tutor.yaml`
+  - added `DreamingService`
+    - every-3-days due logic
+    - operator-based LLM prompt with explicit seeds
+    - operators:
+      - `self_narrative_dreaming`
+      - `free_associate_seed`
+      - `forced_bridge`
+      - `open_question_pull`
+    - history-bearing `dreaming.yaml`
+    - lifecycle fields:
+      - `offered_at`
+      - `seen_at`
+      - `dismissed_at`
+    - syncs candidate tutor sections into `tutor.yaml`
+  - extended `ResearchService`
+    - added bounded reflective search mode:
+      - `follow_open_questions(...)`
+    - returns inspectable followups with:
+      - `question`
+      - `result_summary`
+      - `changed_after_search`
+      - `new_open_questions`
+  - extended `SchedulerService`
+    - daily self-model pass
+    - daily dreaming check pass
+    - startup catch-up now runs:
+      - weekly report pass
+      - selective consolidation if needed
+      - self-model pass
+      - dreaming pass
+  - extended `SessionController`
+    - now instantiates `SelfModelService` and `DreamingService`
+    - uses the shared `ResearchService` as the bounded curiosity sidecar
+    - exposes controller-level reflective methods:
+      - `collect_reflective_updates(...)`
+      - `render_reflective_updates(...)`
+      - `show_self_insight()`
+      - `show_dream_insight()`
+      - `generate_self_insight()`
+      - `generate_dream_insight()`
+      - `generate_reflective_updates()`
+    - adds non-Slack controller commands for local/agent testing:
+      - `/updates`
+      - `/self`
+      - `/dream`
+      - `/generate-self`
+      - `/generate-dream`
+      - `/generate-updates`
+    - startup now offers one compact update note when unseen weekly/self/dream items exist
+    - offered items are marked at the controller level so startup does not nag repeatedly
+  - reverted `slack_bot.py` to Track A behavior for Playground work
+    - Slack no longer owns Playground reflective commands or update bundles
+    - Slack keeps weekly-report offer behavior only
+    - this branch now treats the controller as the primary Playground runtime surface
+  - research is now partially wired:
+    - self-model may run up to 1 bounded search when it identifies a real teaching gap
+    - dreaming may run up to 2 bounded searches, but only through `open_question_pull`
+    - results are stored as `research_followups` inside the reflective entries
+
+- Verification:
+  - `py_compile` passed for:
+    - `markdown_renderer.py`
+    - `local_file_service.py`
+    - `gitlab_service.py`
+    - `tutor_config_service.py`
+    - `research_service.py`
+    - `self_model_service.py`
+    - `dreaming_service.py`
+    - `scheduler_service.py`
+    - `slack_bot.py`
+    - `session_controller.py`
+  - reduced repo-venv smoke passed for:
+    - `save/load self_model`
+    - `save/load dreaming`
+    - tutor candidate-section resolution
+    - self/dream entry lookup by id
+  - scheduler runtime smoke was limited by environment:
+    - repo `.venv` currently lacks `apscheduler`
+    - scheduler code is compile-checked, not fully runtime-smoked in this shell
+
+- Still pending for Playground:
+  - richer learner-model candidate surfacing / review UX
+  - agent/controller runtime validation on real interactions

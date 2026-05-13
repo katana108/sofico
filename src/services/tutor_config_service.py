@@ -112,6 +112,11 @@ class TutorConfigService:
         voice_preset = str(raw.get("voice_preset", "") or raw.get("archetype", "") or "").strip() or None
         teaching_style = str(raw.get("teaching_style", "") or "").strip()
         learner_requested_style = str(raw.get("learner_requested_style", "") or "").strip()
+        self_model_adaptations = list(raw.get("self_model_adaptations", []) or [])
+        dreaming_adaptations = list(raw.get("dreaming_adaptations", []) or [])
+        proposed_trait_adjustments = list(raw.get("proposed_trait_adjustments", []) or [])
+        open_questions = list(raw.get("open_questions", []) or [])
+        research_leads = list(raw.get("research_leads", []) or [])
         ocean_guidance = self._ocean_guidance(ocean)
 
         base_persona = persona or (get_archetype_voice(voice_preset) if voice_preset else "")
@@ -138,6 +143,11 @@ class TutorConfigService:
             "learner_requested_style": learner_requested_style,
             "ocean": ocean,
             "ocean_source": ocean_source,
+            "self_model_adaptations": self_model_adaptations,
+            "dreaming_adaptations": dreaming_adaptations,
+            "proposed_trait_adjustments": proposed_trait_adjustments,
+            "open_questions": open_questions,
+            "research_leads": research_leads,
             "voice_prompt": voice_prompt,
             "customized": customized,
             "source": source,

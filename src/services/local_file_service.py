@@ -12,7 +12,9 @@ from datetime import date
 from typing import List, Dict, Any
 
 from services.markdown_renderer import (
+    render_dreaming,
     render_memory,
+    render_self_model,
     render_student_model,
     render_student_profile,
     render_tutor,
@@ -451,6 +453,52 @@ average_score: {avg_score:.2f}
             self._write_yaml_and_md(memory_path, memory, render_memory(memory))
         except Exception as e:
             logger.error(f"Could not save memory for {user_id}: {e}")
+            raise
+
+    def load_self_model(self, user_id: str) -> dict:
+        """Load the learner's self_model.yaml file."""
+        try:
+            learner_path = self.base_path / self._user_folder(user_id)
+            path = learner_path / "self_model.yaml"
+            if path.exists():
+                with open(path, 'r') as f:
+                    return yaml.safe_load(f) or {}
+        except Exception as e:
+            logger.warning(f"Could not load self model for {user_id}: {e}")
+        return {}
+
+    def save_self_model(self, user_id: str, self_model: dict):
+        """Save the learner's self_model.yaml file."""
+        try:
+            learner_path = self.base_path / self._user_folder(user_id)
+            learner_path.mkdir(parents=True, exist_ok=True)
+            path = learner_path / "self_model.yaml"
+            self._write_yaml_and_md(path, self_model, render_self_model(self_model))
+        except Exception as e:
+            logger.error(f"Could not save self model for {user_id}: {e}")
+            raise
+
+    def load_dreaming(self, user_id: str) -> dict:
+        """Load the learner's dreaming.yaml file."""
+        try:
+            learner_path = self.base_path / self._user_folder(user_id)
+            path = learner_path / "dreaming.yaml"
+            if path.exists():
+                with open(path, 'r') as f:
+                    return yaml.safe_load(f) or {}
+        except Exception as e:
+            logger.warning(f"Could not load dreaming for {user_id}: {e}")
+        return {}
+
+    def save_dreaming(self, user_id: str, dreaming: dict):
+        """Save the learner's dreaming.yaml file."""
+        try:
+            learner_path = self.base_path / self._user_folder(user_id)
+            learner_path.mkdir(parents=True, exist_ok=True)
+            path = learner_path / "dreaming.yaml"
+            self._write_yaml_and_md(path, dreaming, render_dreaming(dreaming))
+        except Exception as e:
+            logger.error(f"Could not save dreaming for {user_id}: {e}")
             raise
 
     def save_onboarding_state(self, user_id: str, state: dict):

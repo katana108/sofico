@@ -33,20 +33,32 @@ class SchedulerService:
         hour: int = 1,
         minute: int = 0,
         memory_service: Any = None,
+        self_model_service: Any = None,
+        dreaming_service: Any = None,
         idle_sweep_minutes: int = 5,
         weekly_report_day: str = "sun",
         weekly_report_hour: int = 12,
         weekly_report_minute: int = 0,
+        self_model_hour: Optional[int] = None,
+        self_model_minute: int = 20,
+        dreaming_hour: Optional[int] = None,
+        dreaming_minute: int = 40,
     ):
         self.consolidator = consolidator
         self.learners_root = Path(learners_root)
         self.hour = hour
         self.minute = minute
         self.memory_service = memory_service
+        self.self_model_service = self_model_service
+        self.dreaming_service = dreaming_service
         self.idle_sweep_minutes = max(1, int(idle_sweep_minutes))
         self.weekly_report_day = weekly_report_day
         self.weekly_report_hour = weekly_report_hour
         self.weekly_report_minute = weekly_report_minute
+        self.self_model_hour = self.hour if self_model_hour is None else self_model_hour
+        self.self_model_minute = max(0, int(self_model_minute))
+        self.dreaming_hour = self.hour if dreaming_hour is None else dreaming_hour
+        self.dreaming_minute = max(0, int(dreaming_minute))
         self._scheduler: Optional[BackgroundScheduler] = None
 
     def start(self) -> None:
@@ -81,15 +93,35 @@ class SchedulerService:
                 replace_existing=True,
                 misfire_grace_time=300,
             )
+        if self.self_model_service is not None and hasattr(self.self_model_service, "generate_due_self_models"):
+            self._scheduler.add_job(
+                self.run_self_model_pass,
+                CronTrigger(hour=self.self_model_hour, minute=self.self_model_minute),
+                id="daily_self_model",
+                replace_existing=True,
+                misfire_grace_time=3600,
+            )
+        if self.dreaming_service is not None and hasattr(self.dreaming_service, "generate_due_dreams"):
+            self._scheduler.add_job(
+                self.run_dreaming_pass,
+                CronTrigger(hour=self.dreaming_hour, minute=self.dreaming_minute),
+                id="daily_dreaming_check",
+                replace_existing=True,
+                misfire_grace_time=3600,
+            )
         self._scheduler.start()
         self._run_startup_catchup()
         logger.info(
-            "SchedulerService started: consolidation at %02d:%02d, weekly reports %s %02d:%02d, idle sweep every %dm",
+            "SchedulerService started: consolidation at %02d:%02d, weekly reports %s %02d:%02d, self-model %02d:%02d, dreaming %02d:%02d, idle sweep every %dm",
             self.hour,
             self.minute,
             self.weekly_report_day,
             self.weekly_report_hour,
             self.weekly_report_minute,
+            self.self_model_hour,
+            self.self_model_minute,
+            self.dreaming_hour,
+            self.dreaming_minute,
             self.idle_sweep_minutes,
         )
 
@@ -120,6 +152,14 @@ class SchedulerService:
                 self.run_consolidation_pass()
             except Exception as exc:
                 logger.error("Startup consolidation catch-up failed: %s", exc, exc_info=True)
+        try:
+            self.run_self_model_pass()
+        except Exception as exc:
+            logger.error("Startup self-model catch-up failed: %s", exc, exc_info=True)
+        try:
+            self.run_dreaming_pass()
+        except Exception as exc:
+            logger.error("Startup dreaming catch-up failed: %s", exc, exc_info=True)
 
     def _sweep_idle_sessions_safe(self) -> None:
         """Run the idle-session sweep without ever raising into APScheduler."""
@@ -175,6 +215,26 @@ class SchedulerService:
         if generated:
             self.run_consolidation_pass()
         return generated
+
+    def run_self_model_pass(self) -> List[Dict[str, Any]]:
+        """Generate due self-model entries across learners."""
+        if self.self_model_service is None or not hasattr(self.self_model_service, "generate_due_self_models"):
+            return []
+        try:
+            return self.self_model_service.generate_due_self_models()
+        except Exception as exc:
+            logger.error("Self-model pass failed: %s", exc, exc_info=True)
+            return []
+
+    def run_dreaming_pass(self) -> List[Dict[str, Any]]:
+        """Generate due dreaming entries across learners."""
+        if self.dreaming_service is None or not hasattr(self.dreaming_service, "generate_due_dreams"):
+            return []
+        try:
+            return self.dreaming_service.generate_due_dreams()
+        except Exception as exc:
+            logger.error("Dreaming pass failed: %s", exc, exc_info=True)
+            return []
 
     def _has_pending_startup_work(self) -> bool:
         """Cheap scan for any learner needing consolidation before doing LLM work."""

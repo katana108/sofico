@@ -380,6 +380,14 @@ Max 350 words. Human and direct — not a performance review."""
             return dict(entry)
         return None
 
+    def get_latest_weekly_report(self, user_id: str) -> Optional[dict]:
+        """Return the newest weekly report, whether or not it was already seen."""
+        memory = self.data_service.load_memory(user_id) or {}
+        weekly = list(memory.get("weekly_summaries", []) or [])
+        if not weekly:
+            return None
+        return dict(weekly[-1])
+
     def get_weekly_report_by_id(self, user_id: str, report_id: str) -> Optional[dict]:
         """Load one stored weekly report by stable id."""
         memory = self.data_service.load_memory(user_id) or {}

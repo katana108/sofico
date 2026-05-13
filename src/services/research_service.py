@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
+import json
 import os
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 
 import anthropic
 
@@ -91,6 +92,126 @@ Requirements:
                 "status": "error",
                 "message": f"I hit a research runtime error: {exc}",
             }
+
+    def follow_open_questions(
+        self,
+        *,
+        questions: List[Any],
+        learner_context: str = "",
+        tutor_context: str = "",
+        max_searches: int = 2,
+        mode: str = "curiosity",
+    ) -> List[Dict[str, Any]]:
+        """Follow a small set of open questions with bounded web research.
+
+        This is for Sofico's own reflective layers, not for direct learner Q&A.
+        Each result stays inspectable:
+        - the question
+        - a short research summary
+        - what changed after search
+        - any new open questions that appeared
+        """
+        if not os.getenv("ANTHROPIC_API_KEY"):
+            return []
+
+        normalized_questions = self._normalize_questions(questions)[: max(0, int(max_searches))]
+        results: List[Dict[str, Any]] = []
+        for item in normalized_questions:
+            question = item.get("question", "")
+            if not question:
+                continue
+            prompt = f"""
+You are Sofico doing a bounded curiosity search for your own reflective layer.
+
+Mode:
+{mode}
+
+Question to follow:
+{question}
+
+Why it matters:
+{item.get("why_it_matters", "") or "No extra rationale provided."}
+
+Learner context:
+{learner_context or "No extra learner context provided."}
+
+Tutor context:
+{tutor_context or "No extra tutor context provided."}
+
+Use web search if it helps answer the question.
+
+Return JSON ONLY in exactly this shape:
+{{
+  "question": "...",
+  "result_summary": "...",
+  "changed_after_search": ["..."],
+  "new_open_questions": ["..."]
+}}
+
+Rules:
+- Be concise but meaningful.
+- Focus on what changes Sofico's understanding or future teaching.
+- If the search was inconclusive, say so plainly in result_summary.
+""".strip()
+
+            try:
+                response = self.client.messages.create(
+                    model=self.model,
+                    max_tokens=1400,
+                    tools=[{"type": "web_search_20260209", "name": "web_search", "max_uses": 5}],
+                    messages=[{"role": "user", "content": prompt}],
+                )
+                raw = self._extract_final_synthesis(response.content).strip()
+                if raw.startswith("```"):
+                    raw = raw.strip("`").lstrip("json").strip()
+                payload = json.loads(raw)
+                results.append(
+                    {
+                        "question": str(payload.get("question", question) or question).strip(),
+                        "result_summary": str(payload.get("result_summary", "") or "").strip(),
+                        "changed_after_search": [
+                            str(entry).strip()
+                            for entry in (payload.get("changed_after_search", []) or [])
+                            if str(entry).strip()
+                        ][:5],
+                        "new_open_questions": [
+                            str(entry).strip()
+                            for entry in (payload.get("new_open_questions", []) or [])
+                            if str(entry).strip()
+                        ][:5],
+                    }
+                )
+            except Exception as exc:
+                results.append(
+                    {
+                        "question": question,
+                        "result_summary": f"Research runtime error: {exc}",
+                        "changed_after_search": [],
+                        "new_open_questions": [],
+                    }
+                )
+        return results
+
+    @staticmethod
+    def _normalize_questions(questions: List[Any]) -> List[Dict[str, str]]:
+        """Coerce reflective question inputs into a small stable list."""
+        normalized: List[Dict[str, str]] = []
+        seen = set()
+        for item in questions or []:
+            if isinstance(item, dict):
+                question = str(item.get("question", "") or item.get("summary", "")).strip()
+                why = str(item.get("why_it_matters", "") or item.get("rationale", "")).strip()
+            else:
+                question = str(item or "").strip()
+                why = ""
+            if not question:
+                continue
+            key = question.lower()
+            if key in seen:
+                continue
+            seen.add(key)
+            normalized.append({"question": question, "why_it_matters": why})
+        return normalized
 
     @staticmethod
     def _extract_final_synthesis(content) -> str:
