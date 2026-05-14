@@ -21,3 +21,8 @@ src/.env
 
 # OS
 .DS_Store
+
+# Learner data — source of truth is the pod's PVC, written by Sofi's
+# customization/onboarding flow at runtime. Anything checked in here
+# is a phantom second copy that drifts from the pod.
+learners/
