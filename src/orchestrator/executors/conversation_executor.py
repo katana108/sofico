@@ -141,7 +141,18 @@ class ConversationExecutor:
                     messages_recorded=True,
                 )
 
-        ctx.hooks.refresh_focus_from_message(ctx.turn.message)
+        # Only refresh focus when the interpreter actually named a saved topic
+        # or document. Refreshing on every turn lets a stop-word-stripped LLM
+        # picker drag focus onto a semantically-close topic (e.g. "how are
+        # you feeling today?" → philosophy-of-consciousness), which then
+        # persists to disk and contaminates every subsequent turn.
+        target = decision.target or {}
+        if isinstance(target, dict) and (
+            (target.get("topic") or "").strip()
+            or (target.get("document_hint") or "").strip()
+        ):
+            ctx.hooks.refresh_focus_from_message(ctx.turn.message)
+
         reply_service = getattr(ctx, "reply_composer_service", None)
         if not reply_service:
             return ExecutionResult(
@@ -155,6 +166,7 @@ class ConversationExecutor:
             capability=capability,
             bootstrap=ctx.bootstrap,
             current_focus=ctx.state.current_focus,
+            target=decision.target,
         )
         return ExecutionResult(
             capability=capability,

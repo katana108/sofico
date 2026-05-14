@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any, Optional
+from typing import Any, Dict, Optional
 
 from llm_utils import llm_call
 from orchestrator.models import CurrentFocus
@@ -33,15 +33,20 @@ class ReplyComposerService:
         capability: str,
         bootstrap: Any,
         current_focus: Optional[CurrentFocus] = None,
+        target: Optional[Dict[str, Any]] = None,
     ) -> str:
-        """Generate a general Sofico reply using the current teacher and learner context."""
+        """Generate a general Sofico reply using the current teacher and learner context.
+
+        Topic notes are loaded ONLY when the TurnInterpreter named a saved
+        topic in ``target.topic``. We do not run a second LLM classifier here
+        — the interpreter already saw the full library context and decided.
+        Off-topic chit-chat and general-knowledge questions therefore receive
+        no library notes in the system prompt.
+        """
         history = self.memory_service.get_history(user_id)[-10:]
         available_topics = self.data_service.get_available_topics(user_id)
-        matched_topic = self.focus_service.resolve_topic(
-            user_id=user_id,
-            user_input=user_input,
-            current_focus=current_focus,
-        )
+
+        matched_topic = self._topic_from_interpreter(target, available_topics)
         topic_notes = self.data_service.get_topic_notes(user_id, matched_topic) if matched_topic else ""
         memory_context = self.memory_service.get_memory_context(user_id)
 
@@ -173,3 +178,25 @@ Sound like {tutor_name}.
             return f"I found the saved document, but hit a runtime error while answering from it: {exc}"
 
         return "I found the saved document, but I could not generate a grounded answer from its notes."
+
+    def _topic_from_interpreter(
+        self,
+        target: Optional[Dict[str, Any]],
+        available_topics: list,
+    ) -> Optional[str]:
+        """Return a saved topic only if the TurnInterpreter named one.
+
+        Trust the interpreter's structured decision instead of running a
+        second LLM classifier on the raw message. The interpreter already
+        had the full library + focus + learner context when it picked.
+        """
+        if not target or not isinstance(target, dict):
+            return None
+        named = str(target.get("topic", "") or "").strip()
+        if not named:
+            return None
+        lowered = named.lower()
+        for topic in available_topics:
+            if topic.lower() == lowered:
+                return topic
+        return None

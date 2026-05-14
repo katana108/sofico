@@ -44,7 +44,16 @@ class DocumentAnswerService:
         current_focus: Any,
         turn_decision: Optional[Dict[str, Any]] = None,
     ) -> Optional[DocumentAnswerOutcome]:
-        """Return a grounded answer when one exact saved document matches the turn."""
+        """Return a grounded answer when one exact saved document matches the turn.
+
+        We only fire when the TurnInterpreter signaled that a saved document
+        was actually referenced — either via a non-empty ``document_hint``,
+        a topic+author target, or an explicit ``answer_from_saved_document``
+        intent. Speculative matching on every ``?``-ending message lets
+        stop-word-stripped queries pull the wrong paper into focus.
+        """
+        if not self._interpreter_signaled_document(turn_decision):
+            return None
         if not self._should_answer_from_document(user_input, capability):
             return None
 
@@ -107,6 +116,34 @@ class DocumentAnswerService:
             messages=[reply],
             state_delta=state_delta,
         )
+
+    def _interpreter_signaled_document(self, turn_decision: Optional[Dict[str, Any]]) -> bool:
+        """True when the TurnInterpreter pointed at a saved document.
+
+        Signals (any one is enough):
+        - ``target.document_hint`` is non-empty (interpreter named a paper)
+        - ``target.author`` is non-empty (interpreter scoped to an author)
+        - ``intent`` is one of the document-grounded intents
+
+        If none of these are set, the interpreter was telling us the turn
+        isn't about a specific saved doc — don't override that by string-
+        matching the raw message.
+        """
+        if not isinstance(turn_decision, dict):
+            return False
+        target = turn_decision.get("target", {}) or {}
+        if isinstance(target, dict):
+            if str(target.get("document_hint", "") or "").strip():
+                return True
+            if str(target.get("author", "") or "").strip():
+                return True
+        intent = str(turn_decision.get("intent", "") or "")
+        document_grounded_intents = {
+            "answer_from_saved_document",
+            "show_saved_notes",
+            "show_saved_document_profile",
+        }
+        return intent in document_grounded_intents
 
     def _should_answer_from_document(self, user_input: str, capability: str) -> bool:
         """Return True when a turn asks for content rather than material inventory."""
