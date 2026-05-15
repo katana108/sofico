@@ -27,6 +27,7 @@ from .executors.research_executor import ResearchExecutor
 from .executors.review_executor import ReviewExecutor
 from .executors.study_artifacts_executor import StudyArtifactsExecutor
 from .executors.topic_synthesis_executor import TopicSynthesisExecutor
+from .executors.update_tutor_config_executor import UpdateTutorConfigExecutor
 from .executors.update_user_model_executor import UpdateUserModelExecutor
 from .executors.upload_confirmation_executor import UploadConfirmationExecutor
 from .models import ConversationState, CurrentFocus, OrchestratorResult, TurnContext
@@ -410,6 +411,7 @@ class SofiOrchestrator:
             "show_progress": ProgressExecutor(),
             "research": ResearchExecutor(),
             "update_user_model": UpdateUserModelExecutor(),
+            "update_tutor_config": UpdateTutorConfigExecutor(),
         }
 
     def _apply_reflection(

@@ -449,6 +449,20 @@ class SessionController:
             self.state.metadata["pending_batch_ops"] = list(pending_ops)
             self._persist_conversation_state()
 
+        # UpdateTutorConfigExecutor parks a proposed OCEAN/style change here;
+        # the next turn confirms, cancels, or amends. Setting to None clears.
+        if "pending_tutor_change" in state_delta:
+            payload = state_delta.get("pending_tutor_change")
+            if payload:
+                self.state.metadata["pending_tutor_change"] = dict(payload)
+            else:
+                self.state.metadata.pop("pending_tutor_change", None)
+            self._persist_conversation_state()
+
+        if "pending_action" in state_delta:
+            self.state.pending_action = str(state_delta.get("pending_action") or "")
+            self._persist_conversation_state()
+
     def _apply_focus(self, focus: Optional[CurrentFocus], persist: bool = True) -> None:
         """Install a new current focus object in state."""
         if not focus:
@@ -792,6 +806,7 @@ class SessionController:
         keep_keys = {
             "pending_ingest_followup",
             "pending_batch_ops",
+            "pending_tutor_change",
             "last_activity_kind",
             "last_activity_summary",
             "last_activity_topic",

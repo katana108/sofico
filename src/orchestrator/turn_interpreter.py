@@ -36,6 +36,7 @@ VALID_CAPABILITIES = {
     "show_progress",
     "research",
     "update_user_model",
+    "update_tutor_config",
 }
 
 
@@ -151,6 +152,7 @@ Important rules:
 - Prefer "repair_library" when the learner explicitly asks to reindex, repair, dedupe, or clean the saved document library.
 - Prefer "recall_context" when the learner asks what you know about them, their profile, their learning history, or their persona.
 - Prefer "update_user_model" when the learner is stating, correcting, or updating something about themselves — their name, what they want to be called, their goals, preferences, priorities, or interests. This includes identity declarations like "my name is X" or "call me Y", affirmative declarations like "my goal is X", "I want to focus on Y", "I prefer Z", or corrections like "no, actually I want to learn X" or "actually my name is X, not Y".
+- Prefer "update_tutor_config" when the learner is adjusting the TUTOR — your style, tone, personality dials, persona traits, how warm/direct/strict/agreeable/structured/exploratory you should be, or asking you to stop/start using certain framings. "update_user_model" is for facts about the LEARNER; "update_tutor_config" is for instructions about YOU. Examples of update_tutor_config: "be less agreeable", "you're too sweet", "be more strict with me", "stop using metaphors", "be more rigorous", "set agreeableness to -3", "I want a sparring partner". This capability also handles short follow-up replies like "yes" / "no" / "do it" / "cancel" when the runtime block shows pending_action="tutor_config_change_proposal".
 - Use "batch_confirm" when the message contains TWO OR MORE distinct document/folder operations (moves, renames, deletes). Set capability="batch_confirm" and populate batch_operations with each individual operation. Each batch item must have a "capability" key plus the same target fields as a single-op request. batch_operations may ONLY contain "move_document", "rename_document", or "delete_topic" — never "converse", "recall_context", or any other capability.
 - For ordinal references like "the second paper" or "that first one", infer the document from its position in the topic's document list in the context packet.
 - Set confidence to reflect how certain you are: 0.95+ when the intent is unambiguous, 0.7-0.9 when likely but not explicit, below 0.5 when genuinely unclear (in which case prefer "converse").
@@ -208,6 +210,11 @@ Examples:
 - "I want to focus on neuroscience right now" -> capability "update_user_model", intent "update_current_priorities".
 - "my goal is actually different — I want to understand the hard problem" -> capability "update_user_model", intent "update_study_goals".
 - "can I change my study goals?" -> capability "update_user_model", intent "update_study_goals".
+- "you are too nice, be more strict with me" / "be less agreeable" / "stop being so warm" -> capability "update_tutor_config", intent "adjust_tutor_personality".
+- "be more direct" / "more rigorous please" / "I want a sparring partner" -> capability "update_tutor_config", intent "adjust_tutor_personality".
+- "set your agreeableness to -3" / "raise conscientiousness by 2" -> capability "update_tutor_config", intent "adjust_tutor_personality".
+- "stop using cyberpunk metaphors" / "no more hacker references" / "use plainer language" -> capability "update_tutor_config", intent "add_style_note".
+- Short replies like "yes" / "do it" / "no, cancel" / "amend agreeableness to -1 instead" WHEN runtime.pending_action == "tutor_config_change_proposal" -> capability "update_tutor_config", intent "confirm_or_amend_pending_tutor_change".
 
 Return exactly this JSON shape:
 {{
