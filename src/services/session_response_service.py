@@ -11,6 +11,7 @@ from typing import Dict, Any, Optional, List
 
 from config.personality import get_system_prompt
 from llm_utils import MODEL_DEFAULT, llm_call, llm_text
+from orchestrator.document_manifest import looks_like_reasoning_leak, slugify
 from services.learner_brief_service import LearnerBriefService
 from services.tutor_config_service import TutorConfigService
 
@@ -376,8 +377,18 @@ If the recent history contains a line like [system-note] latest_intent=..., trea
                 return {"action": "unclear"}
             elif result.startswith("use_custom:"):
                 folder = result[len("use_custom:"):].strip()
-                folder = re.sub(r"[^a-z0-9\-_]", "-", folder).strip("-")
-                if folder:
+                # When the LLM ignores the strict format and dumps reasoning after
+                # `use_custom:`, reject rather than silently sanitize prose into a
+                # short-but-meaningless slug. Caller falls back to "unclear" and
+                # the user is re-prompted.
+                if looks_like_reasoning_leak(folder):
+                    logger.warning(
+                        "parse_upload_topic_reply rejected reasoning-leak folder: %r",
+                        folder[:120],
+                    )
+                    return {"action": "unclear"}
+                folder = slugify(folder, fallback="")
+                if folder and not looks_like_reasoning_leak(folder):
                     return {"action": "use_custom", "folder": folder}
             return {"action": "unclear"}
         except Exception as e:

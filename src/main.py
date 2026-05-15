@@ -6,6 +6,7 @@ Entry point for the Slack bot
 
 import os
 import logging
+from pathlib import Path
 from dotenv import load_dotenv
 
 from slack_bot import SofiSlackBot
@@ -39,6 +40,23 @@ def main():
         logger.error(f"Missing required environment variables: {', '.join(missing)}")
         logger.error("Copy .env.example to .env and fill in your values")
         return
+
+    if use_local:
+        learners_path = Path(
+            os.getenv(
+                "SOFI_LEARNERS_PATH",
+                str(Path(__file__).resolve().parent.parent / "learners"),
+            )
+        )
+        if not learners_path.exists():
+            logger.error(
+                "SOFI_USE_LOCAL_FILES=true but the learner store path does not exist: %s",
+                learners_path,
+            )
+            logger.error(
+                "Set SOFI_LEARNERS_PATH to your PVC/dev learner directory, or set SOFI_USE_LOCAL_FILES=false."
+            )
+            return
 
     commit = os.getenv("GIT_COMMIT", "unknown")
     logger.info("Starting Sofi — commit=%s", commit)

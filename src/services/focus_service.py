@@ -97,6 +97,51 @@ class FocusService:
             metadata={"manually_set": True},
         )
 
+    def focus_from_interpreter_target(
+        self,
+        *,
+        user_id: str,
+        user_input: str,
+        current_focus: Optional[CurrentFocus],
+        target: Optional[Dict[str, Any]],
+    ) -> Optional[CurrentFocus]:
+        """Build focus directly from the interpreter's structured target.
+
+        This avoids a second topic-classification pass after the interpreter
+        already picked a concrete topic or document. Think of it as trusting
+        the signed delivery label instead of reopening the package and asking
+        the room what it might contain.
+        """
+        if not isinstance(target, dict):
+            return None
+
+        document_hint = str(target.get("document_hint") or target.get("artifact_hint") or "").strip()
+        if document_hint:
+            artifact = self.document_resolver.resolve_for_explanation(
+                user_id=user_id,
+                user_input=user_input,
+                focus=current_focus or CurrentFocus(),
+                target=target,
+                references_current_material=False,
+                bare_explain_request=False,
+            )
+            if artifact:
+                return self.artifact_focus(artifact, user_input)
+
+        named_topic = str(target.get("topic", "") or "").strip()
+        if not named_topic:
+            return None
+
+        for topic in self.data_service.get_available_topics(user_id) or []:
+            if topic.lower() == named_topic.lower():
+                return self.topic_focus(
+                    user_id=user_id,
+                    topic=topic,
+                    source_message=user_input,
+                    metadata={"from_interpreter": True},
+                )
+        return None
+
     def topic_focus(
         self,
         *,
@@ -157,6 +202,21 @@ class FocusService:
                 "matched_document_answer": True,
             },
         )
+
+    def focus_to_dict(self, focus: Optional[CurrentFocus]) -> Dict[str, Any]:
+        """Serialize a focus object for state_delta payloads."""
+        if not focus:
+            return {}
+        return {
+            "kind": focus.kind.value if isinstance(focus.kind, FocusKind) else str(focus.kind or FocusKind.NONE.value),
+            "artifact_id": focus.artifact_id,
+            "topic": focus.topic,
+            "lesson_id": focus.lesson_id,
+            "curriculum_id": focus.curriculum_id,
+            "source_message": focus.source_message,
+            "updated_at": focus.updated_at,
+            "metadata": focus.metadata,
+        }
 
     def focus_from_ingest(
         self,

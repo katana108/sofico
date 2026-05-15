@@ -147,11 +147,20 @@ class ConversationExecutor:
         # you feeling today?" → philosophy-of-consciousness), which then
         # persists to disk and contaminates every subsequent turn.
         target = decision.target or {}
+        state_delta = {}
         if isinstance(target, dict) and (
             (target.get("topic") or "").strip()
             or (target.get("document_hint") or "").strip()
+            or (target.get("artifact_hint") or "").strip()
         ):
-            ctx.hooks.refresh_focus_from_message(ctx.turn.message)
+            focus = ctx.focus_service.focus_from_interpreter_target(
+                user_id=ctx.turn.user_id,
+                user_input=ctx.turn.message,
+                current_focus=ctx.state.current_focus,
+                target=target,
+            )
+            if focus:
+                state_delta["focus"] = ctx.focus_service.focus_to_dict(focus)
 
         reply_service = getattr(ctx, "reply_composer_service", None)
         if not reply_service:
@@ -171,6 +180,7 @@ class ConversationExecutor:
         return ExecutionResult(
             capability=capability,
             messages=[reply],
+            state_delta=state_delta,
             messages_recorded=False,
         )
 

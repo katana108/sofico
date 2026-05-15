@@ -1820,3 +1820,55 @@ Next validation target:
   - scheduler smoke passed for:
     - startup weekly generation with selective consolidation
     - startup pending-work consolidation with no generated report
+
+2026-05-15 — Mainline bug-fix pass:
+
+- Fixed the remaining focus-drift seam after the "trust TurnInterpreter"
+  change:
+  - `ConversationExecutor` no longer asks the controller hook to re-resolve
+    focus from raw text when the interpreter already named a topic/document
+  - `FocusService` now has:
+    - `focus_from_interpreter_target(...)`
+    - `focus_to_dict(...)`
+  - focus updates now flow directly from the interpreter's structured target
+    into `state_delta`
+
+- Hardened observation gating against false negatives:
+  - the cheap LLM gate prompt (`_OBSERVE_GATE_SYSTEM`) now includes explicit
+    always-yes / always-no examples covering identity, motivation, emotion,
+    struggle, biographical disclosure, and style preference
+  - gate is biased toward "yes" on uncertainty — one extra observer call
+    costs less than one missed signal
+  - gate skips are now logged explicitly
+  - kept LLM-first: no keyword overrides on user message content
+
+- Fixed the LLM-reasoning-leak in slug generation (Anil Seth case):
+  - `slugify()` now caps at 6 hyphen-separated words
+  - `parse_upload_topic_reply` (the only non-collapsing slug path) now routes
+    through `slugify` and rejects reasoning-leak prose as `unclear`
+  - canonical `REASONING_LEAK_WORDS` set lives in `document_manifest.py`;
+    `LibraryMaintenanceService` aliases it so prevention and repair stay in
+    sync
+
+- Collapsed duplicate focus serializers:
+  - `FocusService.focus_to_dict` is now the single source
+  - `SessionController._focus_to_dict`, `LearningWorkflowService._focus_to_dict`,
+    and `ArtifactViewService._focus_to_dict` all delegate to it
+
+- Added guardrails for the untracked `learners/` shift:
+  - `LocalFileService` now warns loudly when its learner path does not exist
+  - `main.py` now fails fast when `SOFI_USE_LOCAL_FILES=true` but the
+    resolved learner path is missing
+  - this avoids the "empty local learner store but successful startup" trap
+
+- Verification:
+  - `py_compile` passed for:
+    - `focus_service.py`
+    - `conversation_executor.py`
+    - `observation_service.py`
+    - `local_file_service.py`
+    - `main.py`
+  - targeted smoke passed for:
+    - observation obvious-signal override
+    - focus serialization helper
+    - interpreter-target focus helper returning `None` on unknown topics

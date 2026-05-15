@@ -30,6 +30,12 @@ class LocalFileService:
             str(Path(__file__).resolve().parent.parent.parent / "learners")
         ))
         logger.info(f"LocalFileService initialized with base_path: {self.base_path}")
+        if not self.base_path.exists():
+            logger.warning(
+                "Local learner path does not exist yet: %s. "
+                "Set SOFI_LEARNERS_PATH to your PVC/dev learner directory to avoid an empty local store.",
+                self.base_path,
+            )
 
     def get_due_questions(self, user_id: str, topic_filter: str = None) -> List[Dict[str, Any]]:
         """Get all questions due for review for a user, optionally filtered by topic"""

@@ -13,10 +13,39 @@ def utc_now_iso() -> str:
     return datetime.now(timezone.utc).replace(microsecond=0).isoformat()
 
 
-def slugify(value: str, fallback: str = "document") -> str:
-    """Convert a human label into a stable filesystem-safe slug."""
+REASONING_LEAK_WORDS = frozenset({
+    "wait", "let", "me", "re", "ok", "hmm", "actually", "carefully",
+    "note", "user", "says", "want", "add", "base", "seems", "read",
+    "not", "to", "the", "and", "or", "a", "is", "it", "this", "they",
+    "i", "think", "name", "topic",
+})
+
+
+def slugify(value: str, fallback: str = "document", max_words: int = 6) -> str:
+    """Convert a human label into a stable filesystem-safe slug.
+
+    Caps the slug at ``max_words`` hyphen-separated words so LLM chain-of-thought
+    leaks (e.g. "seth-consciousness-wait-let-me-re-read-the-user-says...") cannot
+    produce 200-character folder names when raw reasoning reaches the slug path.
+    """
     text = re.sub(r"[^a-z0-9]+", "-", (value or "").strip().lower()).strip("-")
-    return text or fallback
+    if not text:
+        return fallback
+    words = [w for w in text.split("-") if w][:max_words]
+    return "-".join(words) or fallback
+
+
+def looks_like_reasoning_leak(slug: str) -> bool:
+    """True if a slug contains LLM chain-of-thought tokens or is suspiciously long.
+
+    Used at LLM→filesystem boundaries to reject prose-as-slug rather than silently
+    sanitizing it into a confusing-but-shorter folder name.
+    """
+    if not slug:
+        return False
+    if len(slug) > 60:
+        return True
+    return any(word in REASONING_LEAK_WORDS for word in slug.split("-"))
 
 
 def extract_learning_notes(study_document: str) -> str:

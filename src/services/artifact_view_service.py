@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from orchestrator.artifact_store import ArtifactStore
-from orchestrator.models import CurrentFocus, FocusKind
+from orchestrator.models import CurrentFocus
 from services.document_resolver_service import DocumentResolverService
 
 
@@ -370,18 +370,7 @@ class ArtifactViewService:
         return {"focus": self._focus_to_dict(focus)} if focus else {}
 
     def _focus_to_dict(self, focus: Optional[CurrentFocus]) -> Dict[str, Any]:
-        if not focus:
-            return {}
-        return {
-            "kind": focus.kind.value if isinstance(focus.kind, FocusKind) else str(focus.kind or FocusKind.NONE.value),
-            "artifact_id": focus.artifact_id,
-            "topic": focus.topic,
-            "lesson_id": focus.lesson_id,
-            "curriculum_id": focus.curriculum_id,
-            "source_message": focus.source_message,
-            "updated_at": focus.updated_at,
-            "metadata": focus.metadata,
-        }
+        return self.focus_service.focus_to_dict(focus)
 
     def _merge_state_delta(self, base: Dict[str, Any], extra: Dict[str, Any]) -> Dict[str, Any]:
         merged = dict(base or {})

@@ -30,11 +30,31 @@ _OBSERVE_GATE_SYSTEM = """You decide whether one tutor turn is worth observing.
 
 The full observer is expensive; most turns are not worth running it on.
 
-Run the full observer only when the user's message carries a real signal —
-something biographical, emotional, motivational, a self-disclosure, a style
-preference, a stated struggle, or an explicit shift in how they relate to the
-tutor. Skip pure mechanics: short acknowledgements ("yes", "ok", "got it"),
-neutral follow-up questions, requests to repeat or rephrase, and idle chatter.
+Run the full observer (answer "yes") whenever the user's message carries any
+real signal — biographical, emotional, motivational, a self-disclosure, a
+style preference, a stated struggle, a learning condition, or an explicit
+shift in how they relate to the tutor. When in doubt, answer "yes": one
+missed signal is more costly than one extra observer call.
+
+Skip (answer "no") only on pure mechanics: short acknowledgements ("yes",
+"ok", "got it"), neutral content questions about the material, requests to
+repeat or rephrase, and idle chatter that reveals nothing about the learner.
+
+Always-yes examples:
+- "my name is Anna" / "call me Annie" — identity disclosure
+- "i prefer diagrams" / "be more concise" / "stop suggesting that" — style preference
+- "i want this for my PhD application" / "my goal is X" — motivation
+- "i feel stuck" / "i'm struggling" / "this is hard" — emotional/cognitive signal
+- "i have ADHD and mornings are when I focus best" — biographical + learning condition
+- "you actually remembered last week — thanks" — relational shift
+- "i keep forgetting these and feeling stupid" — emotional + cognitive
+- "my mom called, she's been sick" — biographical, emotional
+
+Always-no examples:
+- "yes" / "ok" / "got it, thanks" — pure acknowledgement
+- "repeat that, slower" / "can you say that again?" — mechanical
+- "what's the capital of portugal?" — neutral content question, no learner signal
+- "explain the next section" — neutral continuation
 
 Reply with exactly one lowercase token: "yes" or "no". Nothing else."""
 
@@ -142,7 +162,10 @@ class ObservationService:
         # Cheap LLM gate so we don't burn the full observer on trivial turns
         # like "yes" / "explain it again". The gate returns yes/no in one
         # token; the full observer is ~14× more expensive on the same input.
+        # The gate is biased toward "yes" on uncertainty so we don't drop
+        # learner signal — see _OBSERVE_GATE_SYSTEM.
         if not self._should_observe(message, assistant_reply or ""):
+            logger.info("observation skipped by gate for %s", user_id)
             return None
 
         envelope = self._call_observer(message, assistant_reply or "")

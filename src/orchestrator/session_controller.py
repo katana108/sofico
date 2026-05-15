@@ -801,16 +801,7 @@ class SessionController:
 
     def _focus_to_dict(self, focus: CurrentFocus) -> Dict[str, Any]:
         """Serialize current focus to a YAML-safe dictionary."""
-        return {
-            "kind": focus.kind.value if isinstance(focus.kind, FocusKind) else str(focus.kind or FocusKind.NONE.value),
-            "artifact_id": focus.artifact_id,
-            "topic": focus.topic,
-            "lesson_id": focus.lesson_id,
-            "curriculum_id": focus.curriculum_id,
-            "source_message": focus.source_message,
-            "updated_at": focus.updated_at,
-            "metadata": focus.metadata,
-        }
+        return self.focus_service.focus_to_dict(focus)
 
     def _focus_from_dict(self, raw_focus: Dict[str, Any]) -> CurrentFocus:
         """Restore current focus from persisted state."""

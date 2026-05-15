@@ -6,7 +6,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from orchestrator.models import CurrentFocus, FocusKind
+from orchestrator.models import CurrentFocus
 
 
 @dataclass
@@ -781,16 +781,7 @@ class LearningWorkflowService:
         return state_delta
 
     def _focus_to_dict(self, focus: CurrentFocus) -> Dict[str, Any]:
-        return {
-            "kind": focus.kind.value if isinstance(focus.kind, FocusKind) else str(focus.kind or FocusKind.NONE.value),
-            "artifact_id": focus.artifact_id,
-            "topic": focus.topic,
-            "lesson_id": focus.lesson_id,
-            "curriculum_id": focus.curriculum_id,
-            "source_message": focus.source_message,
-            "updated_at": focus.updated_at,
-            "metadata": focus.metadata,
-        }
+        return self.focus_service.focus_to_dict(focus)
 
     def _merge_outcomes(
         self,

@@ -6,7 +6,10 @@ import re
 from datetime import date
 from typing import Any, Dict, List, Tuple
 
-from orchestrator.document_manifest import build_topic_document_entry
+from orchestrator.document_manifest import (
+    REASONING_LEAK_WORDS,
+    build_topic_document_entry,
+)
 from orchestrator.models import StudyArtifact
 from services.topic_corpus_service import TopicCorpusService
 
@@ -145,11 +148,7 @@ class LibraryMaintenanceService:
             kept.append(artifact)
         return kept, removed
 
-    _REASONING_WORDS = frozenset({
-        "wait", "let", "me", "re", "ok", "hmm", "actually", "carefully",
-        "note", "user", "says", "want", "add", "base", "seems", "read",
-        "not", "to", "the", "and", "or", "a", "is", "it", "this",
-    })
+    _REASONING_WORDS = REASONING_LEAK_WORDS
 
     def _is_garbled_slug(self, topic: str) -> bool:
         """Return True if the slug contains LLM reasoning leak words."""
