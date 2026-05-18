@@ -1869,6 +1869,312 @@ Next validation target:
     - `local_file_service.py`
     - `main.py`
   - targeted smoke passed for:
-    - observation obvious-signal override
     - focus serialization helper
     - interpreter-target focus helper returning `None` on unknown topics
+
+2026-05-13 — Track B / Playground Phase 1 foundation on `exp/sofico-playground`:
+
+- Goal of this branch:
+  - keep official tutor memory architecture from Track A
+  - add experimental inner artifacts for Sofico as an educational agent:
+    - `self_model.yaml/.md`
+    - `dreaming.yaml/.md`
+  - treat all new inner changes as proposals / candidates, not silent runtime rewrites
+
+- Core design decisions locked:
+  - `self-model` = mirror
+    - structured pedagogical metacognition
+    - should ask two separate OCEAN questions:
+      - would a trait change help me teach better?
+      - would a trait change fit who I feel I am becoming?
+  - `dreaming` = kaleidoscope
+    - exploratory but still grounded
+    - implemented as explicit operators, not a loose “dreamy summary”
+  - no standalone warm-start file
+    - any warm foregrounding later should be generated, not stored as empty ritual
+  - no self-model / dreaming auto-modification
+    - both may propose tutor or learner-model changes only as candidates
+
+- Implemented in code:
+  - extended `markdown_renderer.py`
+    - tutor markdown now shows:
+      - `self_model_adaptations`
+      - `dreaming_adaptations`
+      - `proposed_trait_adjustments`
+      - `open_questions`
+      - `research_leads`
+    - self-model / dreaming markdown renderers already present and now part of the branch diff
+  - extended data services:
+    - `LocalFileService`
+      - `load_self_model`
+      - `save_self_model`
+      - `load_dreaming`
+      - `save_dreaming`
+    - `GitLabService`
+      - same four methods
+      - `list_learner_folders()` for scheduled cross-learner passes
+  - extended `TutorConfigService.resolve()` to surface:
+    - `self_model_adaptations`
+    - `dreaming_adaptations`
+    - `proposed_trait_adjustments`
+    - `open_questions`
+    - `research_leads`
+  - added `SelfModelService`
+    - daily due logic
+    - structured LLM reflection prompt
+    - history-bearing `self_model.yaml`
+    - lifecycle fields:
+      - `offered_at`
+      - `seen_at`
+      - `dismissed_at`
+    - syncs candidate tutor sections into `tutor.yaml`
+  - added `DreamingService`
+    - every-3-days due logic
+    - operator-based LLM prompt with explicit seeds
+    - operators:
+      - `self_narrative_dreaming`
+      - `free_associate_seed`
+      - `forced_bridge`
+      - `open_question_pull`
+    - history-bearing `dreaming.yaml`
+    - lifecycle fields:
+      - `offered_at`
+      - `seen_at`
+      - `dismissed_at`
+    - syncs candidate tutor sections into `tutor.yaml`
+  - extended `ResearchService`
+    - added bounded reflective search mode:
+      - `follow_open_questions(...)`
+    - returns inspectable followups with:
+      - `question`
+      - `result_summary`
+      - `changed_after_search`
+      - `new_open_questions`
+  - extended `SchedulerService`
+    - daily self-model pass
+    - daily dreaming check pass
+    - startup catch-up now runs:
+      - weekly report pass
+      - selective consolidation if needed
+      - self-model pass
+      - dreaming pass
+  - extended `SessionController`
+    - now instantiates `SelfModelService` and `DreamingService`
+    - uses the shared `ResearchService` as the bounded curiosity sidecar
+    - exposes controller-level reflective methods:
+      - `collect_reflective_updates(...)`
+      - `render_reflective_updates(...)`
+      - `show_self_insight()`
+      - `show_dream_insight()`
+      - `generate_self_insight()`
+      - `generate_dream_insight()`
+      - `generate_reflective_updates()`
+    - adds non-Slack controller commands for local/agent testing:
+      - `/updates`
+      - `/self`
+      - `/dream`
+      - `/generate-self`
+      - `/generate-dream`
+      - `/generate-updates`
+    - startup now offers one compact update note when unseen weekly/self/dream items exist
+    - offered items are marked at the controller level so startup does not nag repeatedly
+  - reverted `slack_bot.py` to Track A behavior for Playground work
+    - Slack no longer owns Playground reflective commands or update bundles
+    - Slack keeps weekly-report offer behavior only
+    - this branch now treats the controller as the primary Playground runtime surface
+  - research is now partially wired:
+    - self-model may run up to 1 bounded search when it identifies a real teaching gap
+    - dreaming may run up to 2 bounded searches, but only through `open_question_pull`
+    - results are stored as `research_followups` inside the reflective entries
+
+- Verification:
+  - `py_compile` passed for:
+    - `markdown_renderer.py`
+    - `local_file_service.py`
+    - `gitlab_service.py`
+    - `tutor_config_service.py`
+    - `research_service.py`
+    - `self_model_service.py`
+    - `dreaming_service.py`
+    - `scheduler_service.py`
+    - `slack_bot.py`
+    - `session_controller.py`
+  - reduced repo-venv smoke passed for:
+    - `save/load self_model`
+    - `save/load dreaming`
+    - tutor candidate-section resolution
+    - self/dream entry lookup by id
+  - scheduler runtime smoke was limited by environment:
+    - repo `.venv` currently lacks `apscheduler`
+    - scheduler code is compile-checked, not fully runtime-smoked in this shell
+
+- Still pending for Playground:
+  - richer learner-model candidate surfacing / review UX
+  - agent/controller runtime validation on real interactions
+
+2026-05-15 — Track B / Playground Phase 2 review-and-apply layer:
+
+- Goal of this slice:
+  - stop treating self-model and dreaming as notebooks only
+  - add the missing middle layer:
+    - maintenance log
+    - proposal inbox
+    - human approval / rejection
+    - direct file mutation on approval
+
+- Implemented:
+  - fixed the reflective research bug in `ResearchService`
+    - `follow_open_questions(...)` now uses `llm_call(...)`
+    - no longer reaches for a missing `self.client`
+  - added two new learner-visible notebooks:
+    - `proposal_queue.yaml/.md`
+      - pending reflective proposals, newest first
+      - statuses: `pending`, `approved`, `rejected`
+    - `reflective_maintenance.yaml/.md`
+      - per-learner record of weekly/self/dream/consolidation runs and failures
+  - extended data services:
+    - `LocalFileService`
+      - `load/save proposal_queue`
+      - `load/save reflective_maintenance`
+    - `GitLabService`
+      - same four methods
+  - added `ProposalQueueService`
+    - ingests proposals from self-model and dreaming entries
+    - deduplicates by source entry + target + summary
+    - keeps newest proposals first
+  - added `ProposalApplicationService`
+    - approving a tutor adaptation marks it `approved` inside `tutor.yaml`
+    - approving an OCEAN trait proposal writes directly into `tutor.yaml.ocean`
+    - approving a learner-model update writes directly into:
+      - `student_profile.yaml`
+      - or `student_model.yaml`
+    - rejecting a proposal updates queue status and candidate status where relevant
+  - upgraded self-model / dreaming learner-model candidates
+    - they now require:
+      - `target_file`
+      - `section`
+    - this gives the apply layer a real address instead of a vague sentence
+  - `TutorConfigService.resolve()` now activates approved reflective tutor adaptations
+    - approved items from:
+      - `self_model_adaptations`
+      - `dreaming_adaptations`
+    - are appended into the live tutor `voice_prompt`
+  - extended `SchedulerService`
+    - now records maintenance results into `reflective_maintenance.yaml`
+    - startup catch-up writes footprints too
+  - extended `SessionController`
+    - now instantiates:
+      - `ProposalQueueService`
+      - `ProposalApplicationService`
+      - `ReflectiveMaintenanceService`
+    - new non-Slack controller commands:
+      - `/proposals`
+      - `/approve <id>`
+      - `/reject <id>`
+      - `/maintenance`
+    - startup reflective offer now includes pending proposal count
+  - added `ReflectiveReviewExecutor`
+    - product capability for:
+      - showing proposals
+      - showing maintenance
+      - approving / rejecting proposals
+  - added `scripts/run_reflective_maintenance.py`
+    - external maintenance runner for cron / Streamlit-side scheduling
+    - does not require Slack to be running
+
+- Verification:
+  - `py_compile` passed for the new services, controller, scheduler, executor, and runner
+  - targeted file-backed smoke passed for:
+    - queueing 3 proposals from one reflective entry
+    - approving:
+      - tutor adaptation
+      - OCEAN trait adjustment
+      - learner-model update
+    - maintenance notebook write/read
+    - approved tutor adaptation entering the resolved `voice_prompt`
+  - maintenance runner boots and exits cleanly even with no learner store mounted
+
+- Still pending for Playground after this slice:
+  - richer natural-language routing into `reflective_review`
+  - stronger proposal conflict display / grouping
+  - real controller transcript validation on live learner data
+  - deployment wiring for external cron in the final Streamlit medium
+
+## 2026-05-18 — Track B / Playground scheduling hardening
+
+- Goal:
+  - make reflective maintenance more dependable before the Streamlit transport exists
+  - ensure daily self-model and every-3-days dreaming use one structured orchestration path
+  - prevent overlapping maintenance runs
+  - improve maintenance notebooks so the run history is inspectable
+  - keep this separate from the existing session `ReflectionEngine` path
+
+- Boundary decision:
+  - leave `src/orchestrator/reflection_engine.py` alone
+    - that engine still handles session-to-student-model reflection
+  - treat the new maintenance pass as background upkeep for:
+    - weekly reports
+    - consolidation
+    - self-model
+    - dreaming
+
+- Implemented:
+  - extended `ReflectiveMaintenanceService`
+    - now records:
+      - `last_attempts`
+      - `last_attempt_notes`
+      - `last_skips`
+      - existing:
+        - `last_runs`
+        - `last_results`
+        - `last_failures`
+  - extended `render_reflective_maintenance(...)`
+    - maintenance markdown now shows:
+      - attempts
+      - attempt notes
+      - skips
+      - runs/results/failures
+  - refactored `SchedulerService`
+    - added `run_due_maintenance_pass(reason=..., sweep_idle=...)`
+    - startup catch-up now uses this shared structured path
+    - weekly / self-model / dreaming due passes now have detailed per-learner bookkeeping
+    - per-learner maintenance notebooks now record:
+      - attempts
+      - skips when not due or not enough material
+      - successes
+      - failures
+    - `maintenance_bundle` summary is written globally after each full run
+  - hardened `scripts/run_reflective_maintenance.py`
+    - now uses a file lock at `/tmp/sofico_reflective_maintenance.lock`
+    - if another maintenance run already holds the lock, the second run exits cleanly
+    - runner now calls the shared `run_due_maintenance_pass(...)`
+    - runner returns nonzero only on true maintenance errors
+
+- Why this matters:
+  - the old runner was like a helpful assistant with a checklist
+  - the new runner is closer to a real janitor route:
+    - one hallway
+    - one key
+    - one maintenance log
+  - this lowers the risk of:
+    - startup catch-up and external cron drifting apart
+    - two maintenance runs overlapping
+    - notebooks showing only success/failure without showing skips or checks
+
+- Verification:
+  - `py_compile` passed for:
+    - `scheduler_service.py`
+    - `reflective_maintenance_service.py`
+    - `markdown_renderer.py`
+    - `scripts/run_reflective_maintenance.py`
+  - external runner dry run passed
+    - completed cleanly with zero work when no learner store was mounted
+  - lock smoke passed
+    - one process held the maintenance lock
+    - the second runner skipped cleanly instead of overlapping
+
+- Still pending after this slice:
+  - actual OS-level cron wiring or hosted scheduler wiring for the final deployment
+  - Streamlit transport calling reflective review / maintenance surfaces
+  - decide the final cadence of the external scheduler
+    - recommendation: run hourly and let due checks decide what actually fires

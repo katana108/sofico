@@ -24,10 +24,10 @@ from .executors.plan_executor import PlanExecutor
 from .executors.progress_executor import ProgressExecutor
 from .executors.recall_executor import RecallExecutor
 from .executors.research_executor import ResearchExecutor
+from .executors.reflective_review_executor import ReflectiveReviewExecutor
 from .executors.review_executor import ReviewExecutor
 from .executors.study_artifacts_executor import StudyArtifactsExecutor
 from .executors.topic_synthesis_executor import TopicSynthesisExecutor
-from .executors.update_tutor_config_executor import UpdateTutorConfigExecutor
 from .executors.update_user_model_executor import UpdateUserModelExecutor
 from .executors.upload_confirmation_executor import UploadConfirmationExecutor
 from .models import ConversationState, CurrentFocus, OrchestratorResult, TurnContext
@@ -235,6 +235,8 @@ class SofiOrchestrator:
 
         if self._matches_any(text, ["show progress", "my progress", "how am i doing", "what should i review"]):
             return "show_progress"
+        if self._matches_any(text, ["show my proposals", "show proposals", "show reflective updates", "approve proposal", "reject proposal", "show maintenance"]):
+            return "reflective_review"
         if self._matches_any(text, ["find connections between all papers", "find connections across papers", "compare papers in", "compare all papers in", "what do these papers have in common", "synthesize this topic", "connect these papers"]):
             return "synthesize_topic"
         if self._matches_any(text, ["repair library", "repair my library", "reindex", "rebuild indexes", "dedupe", "clean duplicates", "repair artifacts"]):
@@ -374,11 +376,11 @@ class SofiOrchestrator:
             return "onboard_user"
         if active_workflows.curriculum_active and decision.continue_active_mode and requested in {"plan_study", "converse"}:
             return "plan_study"
-        if active_workflows.review_active and requested in {"show_artifacts", "recall_context", "ingest_material", "plan_study", "show_progress", "explain", "list_documents", "show_document", "move_document", "rename_document", "delete_topic", "batch_confirm", "synthesize_topic", "repair_library"}:
+        if active_workflows.review_active and requested in {"show_artifacts", "recall_context", "ingest_material", "plan_study", "show_progress", "explain", "list_documents", "show_document", "move_document", "rename_document", "delete_topic", "batch_confirm", "synthesize_topic", "repair_library", "reflective_review"}:
             return requested
         if active_workflows.review_active and decision.continue_active_mode and requested in {"review", "converse"}:
             return "review"
-        if active_workflows.explanation_active and requested in {"review", "show_artifacts", "recall_context", "ingest_material", "plan_study", "show_progress", "list_documents", "show_document", "move_document", "rename_document", "delete_topic", "batch_confirm", "synthesize_topic", "repair_library"}:
+        if active_workflows.explanation_active and requested in {"review", "show_artifacts", "recall_context", "ingest_material", "plan_study", "show_progress", "list_documents", "show_document", "move_document", "rename_document", "delete_topic", "batch_confirm", "synthesize_topic", "repair_library", "reflective_review"}:
             return requested
         if active_workflows.explanation_active and decision.continue_active_mode and requested in {"explain", "converse"}:
             return "explain"
@@ -409,9 +411,9 @@ class SofiOrchestrator:
             "recall_context": RecallExecutor(),
             "plan_study": PlanExecutor(),
             "show_progress": ProgressExecutor(),
+            "reflective_review": ReflectiveReviewExecutor(),
             "research": ResearchExecutor(),
             "update_user_model": UpdateUserModelExecutor(),
-            "update_tutor_config": UpdateTutorConfigExecutor(),
         }
 
     def _apply_reflection(

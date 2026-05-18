@@ -57,6 +57,12 @@ class ExecutorContext:
     focus_service: Any = None
     learner_brief_service: Any = None
     tutor_config_service: Any = None
+    self_model_service: Any = None
+    dreaming_service: Any = None
+    proposal_queue_service: Any = None
+    proposal_application_service: Any = None
+    reflective_maintenance_service: Any = None
+    controller: Any = None
     hooks: Optional[ControllerHooks] = None
 
 

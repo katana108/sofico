@@ -35,7 +35,12 @@ from services.local_file_service import LocalFileService
 from services.recall_service import RecallService
 from services.reply_composer_service import ReplyComposerService
 from services.research_service import ResearchService
+from services.self_model_service import SelfModelService
+from services.proposal_application_service import ProposalApplicationService
+from services.proposal_queue_service import ProposalQueueService
+from services.reflective_maintenance_service import ReflectiveMaintenanceService
 from services.session_response_service import SessionResponseService
+from services.dreaming_service import DreamingService
 from services.learner_brief_service import LearnerBriefService
 from services.observation_service import ObservationService
 from services.topic_corpus_service import TopicCorpusService
@@ -79,6 +84,9 @@ class SessionController:
         curriculum_handler: Optional[CurriculumHandler] = None,
         tutor_config_service: Optional[TutorConfigService] = None,
         observation_service: Optional[ObservationService] = None,
+        research_service: Optional[ResearchService] = None,
+        self_model_service: Optional[Any] = None,
+        dreaming_service: Optional[Any] = None,
         source: str = "cli",
         include_debug: bool = True,
     ):
@@ -181,8 +189,15 @@ class SessionController:
             artifact_store=self.artifact_store,
             topic_corpus_service=self.topic_corpus_service,
         )
-        self.research_service = ResearchService(
+        self.research_service = research_service or ResearchService(
             model=self.session_response_service.model,
+        )
+        self.proposal_queue_service = ProposalQueueService(self.data_service)
+        self.reflective_maintenance_service = ReflectiveMaintenanceService(self.data_service)
+        self.proposal_application_service = ProposalApplicationService(
+            data_service=self.data_service,
+            tutor_config_service=self.tutor_config_service,
+            proposal_queue_service=self.proposal_queue_service,
         )
         self.recall_service = RecallService(
             data_service=self.data_service,
@@ -224,6 +239,23 @@ class SessionController:
             explanation_handler=self.explanation_handler,
             memory_service=self.memory_service,
         )
+        self.self_model_service = self_model_service or SelfModelService(
+            data_service=self.data_service,
+            tutor_config_service=self.tutor_config_service,
+            learner_brief_service=self.learner_brief_service,
+            memory_service=self.memory_service,
+            research_service=self.research_service,
+            proposal_queue_service=self.proposal_queue_service,
+            model=self.session_response_service.model,
+        )
+        self.dreaming_service = dreaming_service or DreamingService(
+            data_service=self.data_service,
+            tutor_config_service=self.tutor_config_service,
+            learner_brief_service=self.learner_brief_service,
+            research_service=self.research_service,
+            proposal_queue_service=self.proposal_queue_service,
+            model=self.session_response_service.model,
+        )
         self.observation_service = observation_service or ObservationService(
             data_service=self.data_service,
         )
@@ -243,10 +275,13 @@ class SessionController:
             or (profile.identity or {}).get("learner_name")
             or "there"
         )
-        return [
+        messages = [
             f"Sofico: Welcome back, {name}. You can ask me to explain something, "
             "paste text with /paste, or say what you want to learn."
         ]
+        if self.source != "slack":
+            messages.extend(self._startup_reflective_update_offer())
+        return messages
 
     def prompt(self) -> str:
         """Prompt depends on whether we are collecting a multi-line paste buffer."""
@@ -289,6 +324,164 @@ class SessionController:
             return self._render_executor_messages(explanation.messages)
         return []
 
+    def collect_reflective_updates(self, prefer_unseen: bool = True) -> Dict[str, Optional[dict]]:
+        """Gather weekly/self/dream updates for the current learner.
+
+        This is the controller-level clipboard for Playground updates. It keeps
+        the transport thin: the controller decides what exists, the adapter only
+        chooses how to show it.
+        """
+        weekly = None
+        if prefer_unseen and hasattr(self.memory_service, "get_latest_unseen_weekly_report"):
+            weekly = self.memory_service.get_latest_unseen_weekly_report(self.user_id)
+        if weekly is None and hasattr(self.memory_service, "get_latest_weekly_report"):
+            weekly = self.memory_service.get_latest_weekly_report(self.user_id)
+
+        self_entry = None
+        if prefer_unseen and hasattr(self.self_model_service, "get_latest_unseen_entry"):
+            self_entry = self.self_model_service.get_latest_unseen_entry(self.user_id)
+        if self_entry is None and hasattr(self.self_model_service, "get_current_entry"):
+            self_entry = self.self_model_service.get_current_entry(self.user_id)
+
+        dream_entry = None
+        if prefer_unseen and hasattr(self.dreaming_service, "get_latest_unseen_entry"):
+            dream_entry = self.dreaming_service.get_latest_unseen_entry(self.user_id)
+        if dream_entry is None and hasattr(self.dreaming_service, "get_current_entry"):
+            dream_entry = self.dreaming_service.get_current_entry(self.user_id)
+
+        return {
+            "weekly_report": weekly,
+            "self_model": self_entry,
+            "dreaming": dream_entry,
+        }
+
+    def list_pending_proposals(self) -> List[dict]:
+        """Return pending reflective proposals, newest first."""
+        return list(self.proposal_queue_service.list_proposals(self.user_id, status="pending"))
+
+    def show_pending_proposals(self) -> List[str]:
+        """Render pending reflective proposals for human review."""
+        proposals = self.list_pending_proposals()
+        if not proposals:
+            return self._render_sofico_messages(["There are no pending reflective proposals right now."])
+
+        lines = ["Pending Reflective Proposals"]
+        for proposal in proposals[:8]:
+            lines.append(
+                f"- {proposal.get('proposal_id', '')} | {proposal.get('created_at', '')} | "
+                f"{proposal.get('kind', '')} -> {proposal.get('target_file', '')}.{proposal.get('section', '')}"
+            )
+            lines.append(f"  - {proposal.get('summary', '')}")
+            rationale = str(proposal.get("rationale", "") or "").strip()
+            if rationale:
+                lines.append(f"  - why: {rationale}")
+        lines.append("Use `/approve <id>` or `/reject <id>`.")
+        return self._render_sofico_messages(["\n".join(lines)])
+
+    def approve_reflective_proposal(self, proposal_id: str) -> List[str]:
+        """Approve one pending reflective proposal and apply it immediately."""
+        outcome = self.proposal_application_service.approve(self.user_id, proposal_id)
+        return self._render_sofico_messages([outcome["message"]])
+
+    def reject_reflective_proposal(self, proposal_id: str) -> List[str]:
+        """Reject one pending reflective proposal."""
+        outcome = self.proposal_application_service.reject(self.user_id, proposal_id)
+        return self._render_sofico_messages([outcome["message"]])
+
+    def show_reflective_maintenance(self) -> List[str]:
+        """Render the reflective maintenance notebook for this learner."""
+        state = self.reflective_maintenance_service.summary(self.user_id)
+        lines = ["Reflective Maintenance"]
+        last_runs = dict(state.get("last_runs", {}) or {})
+        if last_runs:
+            lines.append("Last runs:")
+            for key, value in last_runs.items():
+                lines.append(f"- {key}: {value}")
+        last_results = dict(state.get("last_results", {}) or {})
+        if last_results:
+            lines.append("Last results:")
+            for key, value in last_results.items():
+                lines.append(f"- {key}: {value}")
+        last_failures = dict(state.get("last_failures", {}) or {})
+        if last_failures:
+            lines.append("Last failures:")
+            for key, value in last_failures.items():
+                lines.append(f"- {key}: {value}")
+        return self._render_sofico_messages(["\n".join(lines)])
+
+    def render_reflective_updates(self, prefer_unseen: bool = True, mark_seen: bool = True) -> List[str]:
+        """Render one compact bundle of weekly, self, and dream updates."""
+        updates = self.collect_reflective_updates(prefer_unseen=prefer_unseen)
+        outputs = self._render_update_bundle(updates)
+        if mark_seen:
+            self._mark_update_bundle_seen(updates)
+        return outputs
+
+    def show_self_insight(self, prefer_unseen: bool = True, mark_seen: bool = True) -> List[str]:
+        """Render the latest self-model entry for this learner."""
+        entry = None
+        if prefer_unseen and hasattr(self.self_model_service, "get_latest_unseen_entry"):
+            entry = self.self_model_service.get_latest_unseen_entry(self.user_id)
+        if entry is None and hasattr(self.self_model_service, "get_current_entry"):
+            entry = self.self_model_service.get_current_entry(self.user_id)
+        if not entry:
+            return self._render_sofico_messages(["I don't have a self-insight entry yet."])
+        if mark_seen and entry.get("entry_id"):
+            self.self_model_service.mark_seen(self.user_id, str(entry.get("entry_id", "") or ""))
+        return self._render_sofico_messages([self._format_self_model_update(entry)])
+
+    def show_dream_insight(self, prefer_unseen: bool = True, mark_seen: bool = True) -> List[str]:
+        """Render the latest dreaming entry for this learner."""
+        entry = None
+        if prefer_unseen and hasattr(self.dreaming_service, "get_latest_unseen_entry"):
+            entry = self.dreaming_service.get_latest_unseen_entry(self.user_id)
+        if entry is None and hasattr(self.dreaming_service, "get_current_entry"):
+            entry = self.dreaming_service.get_current_entry(self.user_id)
+        if not entry:
+            return self._render_sofico_messages(["I don't have a dream-insight entry yet."])
+        if mark_seen and entry.get("entry_id"):
+            self.dreaming_service.mark_seen(self.user_id, str(entry.get("entry_id", "") or ""))
+        return self._render_sofico_messages([self._format_dreaming_update(entry)])
+
+    def generate_self_insight(self) -> List[str]:
+        """Generate one self-model entry immediately and render it."""
+        entry = self.self_model_service.generate_and_save(self.user_id)
+        if not entry:
+            return self._render_sofico_messages(
+                ["I couldn't generate a self-insight yet because there isn't enough reflective material."]
+            )
+        if entry.get("entry_id"):
+            self.self_model_service.mark_seen(self.user_id, str(entry.get("entry_id", "") or ""))
+        return self._render_sofico_messages([self._format_self_model_update(entry)])
+
+    def generate_dream_insight(self) -> List[str]:
+        """Generate one dreaming entry immediately and render it."""
+        entry = self.dreaming_service.generate_and_save(self.user_id)
+        if not entry:
+            return self._render_sofico_messages(
+                ["I couldn't generate a dream-insight yet because there isn't enough material to recombine."]
+            )
+        if entry.get("entry_id"):
+            self.dreaming_service.mark_seen(self.user_id, str(entry.get("entry_id", "") or ""))
+        return self._render_sofico_messages([self._format_dreaming_update(entry)])
+
+    def generate_reflective_updates(self) -> List[str]:
+        """Generate both self and dream updates immediately and render what exists."""
+        outputs: List[str] = []
+        self_entry = self.self_model_service.generate_and_save(self.user_id)
+        dream_entry = self.dreaming_service.generate_and_save(self.user_id)
+        if self_entry:
+            if self_entry.get("entry_id"):
+                self.self_model_service.mark_seen(self.user_id, str(self_entry.get("entry_id", "") or ""))
+            outputs.append(self._format_self_model_update(self_entry))
+        if dream_entry:
+            if dream_entry.get("entry_id"):
+                self.dreaming_service.mark_seen(self.user_id, str(dream_entry.get("entry_id", "") or ""))
+            outputs.append(self._format_dreaming_update(dream_entry))
+        if not outputs:
+            outputs.append("I couldn't generate reflective updates yet because there isn't enough material.")
+        return self._render_sofico_messages(outputs)
+
     def handle_input(self, raw_input_text: str) -> List[str]:
         """Process one user input and return transport-ready output lines."""
         user_input = raw_input_text.strip()
@@ -301,6 +494,11 @@ class SessionController:
                 return ["Sofico: Okay. I cleared the current paste buffer."]
             self.capture_state.lines.append(raw_input_text)
             return []
+
+        if self.source != "slack":
+            reflective_outputs = self._handle_reflective_command(user_input)
+            if reflective_outputs is not None:
+                return reflective_outputs
 
         # Intercept before TurnInterpreter when a batch confirmation is pending.
         if self.state.metadata.get("pending_batch_ops"):
@@ -419,6 +617,12 @@ class SessionController:
             focus_service=self.focus_service,
             learner_brief_service=self.learner_brief_service,
             tutor_config_service=self.tutor_config_service,
+            self_model_service=self.self_model_service,
+            dreaming_service=self.dreaming_service,
+            proposal_queue_service=self.proposal_queue_service,
+            proposal_application_service=self.proposal_application_service,
+            reflective_maintenance_service=self.reflective_maintenance_service,
+            controller=self,
             hooks=self._build_controller_hooks(),
         )
 
@@ -447,20 +651,6 @@ class SessionController:
         pending_ops = state_delta.get("pending_batch_ops")
         if pending_ops is not None:
             self.state.metadata["pending_batch_ops"] = list(pending_ops)
-            self._persist_conversation_state()
-
-        # UpdateTutorConfigExecutor parks a proposed OCEAN/style change here;
-        # the next turn confirms, cancels, or amends. Setting to None clears.
-        if "pending_tutor_change" in state_delta:
-            payload = state_delta.get("pending_tutor_change")
-            if payload:
-                self.state.metadata["pending_tutor_change"] = dict(payload)
-            else:
-                self.state.metadata.pop("pending_tutor_change", None)
-            self._persist_conversation_state()
-
-        if "pending_action" in state_delta:
-            self.state.pending_action = str(state_delta.get("pending_action") or "")
             self._persist_conversation_state()
 
     def _apply_focus(self, focus: Optional[CurrentFocus], persist: bool = True) -> None:
@@ -541,6 +731,36 @@ class SessionController:
             return message
         return f"Sofico: {message}"
 
+    def _startup_reflective_update_offer(self) -> List[str]:
+        """Offer unseen reflective updates once per startup in non-Slack controllers.
+
+        This is a generated sticky note, not a second memory store. The real
+        files remain the library; this helper just puts the right books on the
+        desk when the session opens.
+        """
+        updates = self._collect_offerable_updates()
+        labels: List[str] = []
+        if updates.get("weekly_report"):
+            labels.append("your weekly report")
+        if updates.get("self_model"):
+            labels.append("a self-insight")
+        if updates.get("dreaming"):
+            labels.append("a dream insight")
+        pending_proposals = self.proposal_queue_service.pending_count(self.user_id)
+        if pending_proposals:
+            labels.append(f"{pending_proposals} pending proposal{'s' if pending_proposals != 1 else ''}")
+        if not labels:
+            return []
+
+        self._mark_update_bundle_offered(updates)
+        joined = ", ".join(labels[:-1]) + (f", and {labels[-1]}" if len(labels) > 1 else labels[0])
+        return [
+            f"Sofico: I have {joined} from while you were away. "
+            "Use `/updates` to see weekly/self/dream items, `/proposals` to review pending changes, "
+            "`/self` for the self insight, `/dream` for the dream insight, `/maintenance` to inspect the maintenance log, "
+            "or `/generate-updates` to force a fresh reflective pass."
+        ]
+
     def _strip_transport_prefixes(self, messages: List[str]) -> List[str]:
         """Remove local harness prefixes from helper outputs."""
         return [self._strip_transport_prefix(message) for message in messages if message]
@@ -550,6 +770,217 @@ class SessionController:
         if not message:
             return ""
         return message[len("Sofico: "):] if message.startswith("Sofico: ") else message
+
+    def _collect_offerable_updates(self) -> Dict[str, Optional[dict]]:
+        """Return unseen updates that have not already been offered to the learner."""
+        updates = self.collect_reflective_updates(prefer_unseen=True)
+        weekly = updates.get("weekly_report")
+        self_entry = updates.get("self_model")
+        dream_entry = updates.get("dreaming")
+        return {
+            "weekly_report": (
+                weekly
+                if weekly and not weekly.get("seen_at") and not weekly.get("dismissed_at") and not weekly.get("offered_at")
+                else None
+            ),
+            "self_model": (
+                self_entry
+                if self_entry
+                and not self_entry.get("seen_at")
+                and not self_entry.get("dismissed_at")
+                and not self_entry.get("offered_at")
+                else None
+            ),
+            "dreaming": (
+                dream_entry
+                if dream_entry
+                and not dream_entry.get("seen_at")
+                and not dream_entry.get("dismissed_at")
+                and not dream_entry.get("offered_at")
+                else None
+            ),
+        }
+
+    def _mark_update_bundle_offered(self, updates: Dict[str, Optional[dict]]) -> None:
+        """Mark bundled updates as offered so startup does not nag repeatedly."""
+        weekly = updates.get("weekly_report") or {}
+        report_id = str(weekly.get("report_id", "") or "")
+        if report_id:
+            self.memory_service.mark_weekly_report_offered(self.user_id, report_id)
+
+        self_entry = updates.get("self_model") or {}
+        self_entry_id = str(self_entry.get("entry_id", "") or "")
+        if self_entry_id:
+            self.self_model_service.mark_offered(self.user_id, self_entry_id)
+
+        dream_entry = updates.get("dreaming") or {}
+        dream_entry_id = str(dream_entry.get("entry_id", "") or "")
+        if dream_entry_id:
+            self.dreaming_service.mark_offered(self.user_id, dream_entry_id)
+
+    def _mark_update_bundle_seen(self, updates: Dict[str, Optional[dict]]) -> None:
+        """Mark displayed updates as seen after an explicit show/generate action."""
+        weekly = updates.get("weekly_report") or {}
+        report_id = str(weekly.get("report_id", "") or "")
+        if report_id and not weekly.get("seen_at"):
+            self.memory_service.mark_weekly_report_seen(self.user_id, report_id)
+
+        self_entry = updates.get("self_model") or {}
+        self_entry_id = str(self_entry.get("entry_id", "") or "")
+        if self_entry_id and not self_entry.get("seen_at"):
+            self.self_model_service.mark_seen(self.user_id, self_entry_id)
+
+        dream_entry = updates.get("dreaming") or {}
+        dream_entry_id = str(dream_entry.get("entry_id", "") or "")
+        if dream_entry_id and not dream_entry.get("seen_at"):
+            self.dreaming_service.mark_seen(self.user_id, dream_entry_id)
+
+    def _render_update_bundle(self, updates: Dict[str, Optional[dict]]) -> List[str]:
+        """Render a collected weekly/self/dream bundle into assistant messages."""
+        outputs: List[str] = []
+        weekly = updates.get("weekly_report") or {}
+        report = str(weekly.get("report", "") or "").strip()
+        if report:
+            outputs.append(report)
+
+        self_entry = updates.get("self_model")
+        if self_entry:
+            outputs.append(self._format_self_model_update(self_entry))
+
+        dream_entry = updates.get("dreaming")
+        if dream_entry:
+            outputs.append(self._format_dreaming_update(dream_entry))
+
+        if not outputs:
+            outputs.append("I don't have any stored weekly, self, or dream updates yet.")
+        return self._render_sofico_messages(outputs)
+
+    def _format_self_model_update(self, entry: dict) -> str:
+        """Format one self-model entry for the controller surface."""
+        lines = ["Self Insight"]
+        summary = str(entry.get("summary", "") or "").strip()
+        if summary:
+            lines.append(summary)
+
+        growth = list(entry.get("student_growth_hypotheses", []) or [])
+        if growth:
+            lines.append("What might help you grow next:")
+            lines.extend(f"- {item}" for item in growth[:3])
+
+        questions = list(entry.get("open_questions", []) or [])
+        if questions:
+            lines.append("Questions I'm holding:")
+            lines.extend(f"- {item}" for item in questions[:2])
+
+        learner_updates = list(entry.get("candidate_learner_model_updates", []) or [])
+        if learner_updates:
+            lines.append("Possible learner-model updates:")
+            for item in learner_updates[:2]:
+                if not item.get("summary"):
+                    continue
+                target = f"{item.get('target_file', '')}.{item.get('section', '')}".strip(".")
+                lines.append(f"- {item.get('summary', '')}" + (f" -> {target}" if target else ""))
+
+        traits = list(entry.get("proposed_trait_adjustments", []) or [])
+        if traits:
+            lines.append("Trait changes I'm considering:")
+            for item in traits[:2]:
+                lines.append(
+                    f"- {item.get('trait', '')}: {item.get('current_value', 0)} -> "
+                    f"{item.get('proposed_value', 0)} ({item.get('perspective', 'candidate')})"
+                )
+                rationale = str(item.get("rationale", "") or "").strip()
+                if rationale:
+                    lines.append(f"  - why: {rationale}")
+
+        followups = list(entry.get("research_followups", []) or [])
+        if followups:
+            lines.append("What shifted after search:")
+            for item in followups[:1]:
+                result_summary = str(item.get("result_summary", "") or "").strip()
+                if result_summary:
+                    lines.append(f"- {result_summary}")
+
+        return "\n".join(lines).strip()
+
+    def _format_dreaming_update(self, entry: dict) -> str:
+        """Format one dreaming entry for the controller surface."""
+        lines = ["Dream Insight"]
+        summary = str(entry.get("summary", "") or "").strip()
+        if summary:
+            lines.append(summary)
+
+        patterns = list(entry.get("recent_patterns", []) or [])
+        if patterns:
+            lines.append("Patterns I keep noticing:")
+            lines.extend(f"- {item}" for item in patterns[:3])
+
+        questions = list(entry.get("open_questions", []) or [])
+        if questions:
+            lines.append("Questions left glowing:")
+            lines.extend(f"- {item}" for item in questions[:2])
+
+        bridges = list(entry.get("forced_bridges", []) or [])
+        if bridges:
+            first = bridges[0]
+            left = str(first.get("left", "") or "").strip()
+            right = str(first.get("right", "") or "").strip()
+            connection = str(first.get("connection", "") or "").strip()
+            if left or right or connection:
+                lines.append("One strange bridge:")
+                lines.append(f"- {left} <-> {right}: {connection}".strip())
+
+        learner_updates = list(entry.get("candidate_learner_model_updates", []) or [])
+        if learner_updates:
+            lines.append("Possible learner-model updates:")
+            for item in learner_updates[:2]:
+                if not item.get("summary"):
+                    continue
+                target = f"{item.get('target_file', '')}.{item.get('section', '')}".strip(".")
+                lines.append(f"- {item.get('summary', '')}" + (f" -> {target}" if target else ""))
+
+        followups = list(entry.get("research_followups", []) or [])
+        if followups:
+            lines.append("What changed after dreaming research:")
+            for item in followups[:1]:
+                result_summary = str(item.get("result_summary", "") or "").strip()
+                if result_summary:
+                    lines.append(f"- {result_summary}")
+
+        return "\n".join(lines).strip()
+
+    def _handle_reflective_command(self, user_input: str) -> Optional[List[str]]:
+        """Handle explicit non-Slack controller commands for Playground reflection."""
+        normalized = user_input.lower().strip()
+        raw = user_input.strip()
+
+        if normalized in {"/updates", "/show-updates"}:
+            return self.render_reflective_updates(prefer_unseen=True, mark_seen=True)
+        if normalized in {"/self", "/show-self"}:
+            return self.show_self_insight(prefer_unseen=True, mark_seen=True)
+        if normalized in {"/dream", "/show-dream"}:
+            return self.show_dream_insight(prefer_unseen=True, mark_seen=True)
+        if normalized in {"/proposals", "/show-proposals"}:
+            return self.show_pending_proposals()
+        if normalized in {"/maintenance", "/show-maintenance"}:
+            return self.show_reflective_maintenance()
+        if normalized in {"/generate-self", "/reflect"}:
+            return self.generate_self_insight()
+        if normalized in {"/generate-dream", "/dream-now"}:
+            return self.generate_dream_insight()
+        if normalized in {"/generate-updates", "/reflect-all"}:
+            return self.generate_reflective_updates()
+        if normalized.startswith("/approve "):
+            proposal_id = raw.split(maxsplit=1)[1].strip()
+            return self.approve_reflective_proposal(proposal_id)
+        if normalized == "/approve":
+            return self._render_sofico_messages(["Use `/approve <proposal_id>`."])
+        if normalized.startswith("/reject "):
+            proposal_id = raw.split(maxsplit=1)[1].strip()
+            return self.reject_reflective_proposal(proposal_id)
+        if normalized == "/reject":
+            return self._render_sofico_messages(["Use `/reject <proposal_id>`."])
+        return None
 
     def _active_workflow_context(self) -> Dict[str, Any]:
         """Expose controller-owned workflow state to the context engine."""
@@ -806,7 +1237,6 @@ class SessionController:
         keep_keys = {
             "pending_ingest_followup",
             "pending_batch_ops",
-            "pending_tutor_change",
             "last_activity_kind",
             "last_activity_summary",
             "last_activity_topic",

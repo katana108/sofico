@@ -12,7 +12,11 @@ from typing import List, Dict, Any, Optional
 import gitlab
 
 from services.markdown_renderer import (
+    render_dreaming,
     render_memory,
+    render_proposal_queue,
+    render_reflective_maintenance,
+    render_self_model,
     render_student_model,
     render_student_profile,
     render_tutor,
@@ -685,6 +689,98 @@ average_score: {avg_score:.2f}
             logger.error(f"Could not save memory for {user_id}: {e}")
             raise
 
+    def load_self_model(self, user_id: str) -> dict:
+        """Load learner self_model.yaml from GitLab."""
+        try:
+            project = self.gl.projects.get(self.base_project)
+            learner_path = f"{self.learners_path}/{self._user_folder(user_id)}"
+            content = self._read_file(project, f"{learner_path}/self_model.yaml")
+            return yaml.safe_load(content) or {}
+        except Exception as e:
+            logger.warning(f"Could not load self model for {user_id}: {e}")
+            return {}
+
+    def save_self_model(self, user_id: str, self_model: dict):
+        """Save learner self_model.yaml to GitLab."""
+        try:
+            project = self.gl.projects.get(self.base_project)
+            learner_path = f"{self.learners_path}/{self._user_folder(user_id)}"
+            content = yaml.dump(self_model, default_flow_style=False, allow_unicode=True)
+            self._write_file(project, f"{learner_path}/self_model.yaml", content)
+            self._write_file(project, f"{learner_path}/self_model.md", render_self_model(self_model))
+        except Exception as e:
+            logger.error(f"Could not save self model for {user_id}: {e}")
+            raise
+
+    def load_dreaming(self, user_id: str) -> dict:
+        """Load learner dreaming.yaml from GitLab."""
+        try:
+            project = self.gl.projects.get(self.base_project)
+            learner_path = f"{self.learners_path}/{self._user_folder(user_id)}"
+            content = self._read_file(project, f"{learner_path}/dreaming.yaml")
+            return yaml.safe_load(content) or {}
+        except Exception as e:
+            logger.warning(f"Could not load dreaming for {user_id}: {e}")
+            return {}
+
+    def save_dreaming(self, user_id: str, dreaming: dict):
+        """Save learner dreaming.yaml to GitLab."""
+        try:
+            project = self.gl.projects.get(self.base_project)
+            learner_path = f"{self.learners_path}/{self._user_folder(user_id)}"
+            content = yaml.dump(dreaming, default_flow_style=False, allow_unicode=True)
+            self._write_file(project, f"{learner_path}/dreaming.yaml", content)
+            self._write_file(project, f"{learner_path}/dreaming.md", render_dreaming(dreaming))
+        except Exception as e:
+            logger.error(f"Could not save dreaming for {user_id}: {e}")
+            raise
+
+    def load_proposal_queue(self, user_id: str) -> dict:
+        """Load learner proposal_queue.yaml from GitLab."""
+        try:
+            project = self.gl.projects.get(self.base_project)
+            learner_path = f"{self.learners_path}/{self._user_folder(user_id)}"
+            content = self._read_file(project, f"{learner_path}/proposal_queue.yaml")
+            return yaml.safe_load(content) or {}
+        except Exception as e:
+            logger.warning(f"Could not load proposal queue for {user_id}: {e}")
+            return {}
+
+    def save_proposal_queue(self, user_id: str, queue: dict):
+        """Save learner proposal_queue.yaml to GitLab."""
+        try:
+            project = self.gl.projects.get(self.base_project)
+            learner_path = f"{self.learners_path}/{self._user_folder(user_id)}"
+            content = yaml.dump(queue, default_flow_style=False, allow_unicode=True)
+            self._write_file(project, f"{learner_path}/proposal_queue.yaml", content)
+            self._write_file(project, f"{learner_path}/proposal_queue.md", render_proposal_queue(queue))
+        except Exception as e:
+            logger.error(f"Could not save proposal queue for {user_id}: {e}")
+            raise
+
+    def load_reflective_maintenance(self, user_id: str) -> dict:
+        """Load learner reflective_maintenance.yaml from GitLab."""
+        try:
+            project = self.gl.projects.get(self.base_project)
+            learner_path = f"{self.learners_path}/{self._user_folder(user_id)}"
+            content = self._read_file(project, f"{learner_path}/reflective_maintenance.yaml")
+            return yaml.safe_load(content) or {}
+        except Exception as e:
+            logger.warning(f"Could not load reflective maintenance for {user_id}: {e}")
+            return {}
+
+    def save_reflective_maintenance(self, user_id: str, state: dict):
+        """Save learner reflective_maintenance.yaml to GitLab."""
+        try:
+            project = self.gl.projects.get(self.base_project)
+            learner_path = f"{self.learners_path}/{self._user_folder(user_id)}"
+            content = yaml.dump(state, default_flow_style=False, allow_unicode=True)
+            self._write_file(project, f"{learner_path}/reflective_maintenance.yaml", content)
+            self._write_file(project, f"{learner_path}/reflective_maintenance.md", render_reflective_maintenance(state))
+        except Exception as e:
+            logger.error(f"Could not save reflective maintenance for {user_id}: {e}")
+            raise
+
     def save_onboarding_state(self, user_id: str, state: dict):
         """Save onboarding state to GitLab"""
         try:
@@ -862,6 +958,19 @@ average_score: {avg_score:.2f}
         except Exception:
             pass
         return ""
+
+    def list_learner_folders(self) -> list:
+        """Return slack user_ids (or folder names) for learner directories in GitLab."""
+        try:
+            project = self.gl.projects.get(self.base_project)
+            user_map_content = self._read_file(project, f"{self.learners_path}/user_map.yaml")
+            user_map = yaml.safe_load(user_map_content) or {}
+            folder_to_user = {folder: user for user, folder in user_map.items()}
+            folders = self._list_folders(project, self.learners_path)
+            return [folder_to_user.get(folder, folder) for folder in folders]
+        except Exception as e:
+            logger.warning(f"Could not list learner folders from GitLab: {e}")
+            return []
 
     def _list_folders(self, project, path: str) -> List[str]:
         """List folders (tree items) in a GitLab path"""

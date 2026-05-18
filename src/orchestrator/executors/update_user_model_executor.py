@@ -40,6 +40,9 @@ Examples:
 - "I prefer to learn with diagrams" -> {"field": "learning_preferences", "action": "add", "values": ["with diagrams"]}
 - "I want to focus on neuroscience right now" -> {"field": "current_priorities", "action": "replace", "values": ["neuroscience"]}
 - "I'm interested in both philosophy and cognitive science" -> {"field": "preferred_subjects", "action": "replace", "values": ["philosophy", "cognitive science"]}
+
+Learner message:
+{message}
 """.strip()
 
 
@@ -81,13 +84,10 @@ class UpdateUserModelExecutor:
             resp = llm_call(
                 model=ctx.session_response_service.model,
                 max_tokens=200,
-                system=_UPDATE_PARSE_PROMPT,
+                system=_UPDATE_PARSE_PROMPT.format(message=message),
                 messages=[{"role": "user", "content": message}],
-                label="update-user-model-parse",
             )
             raw = "".join(b.text for b in resp.content if hasattr(b, "text")).strip()
-            if raw.startswith("```"):
-                raw = raw.strip("`").lstrip("json").strip()
             return json.loads(raw)
         except Exception as exc:
             logger.warning("UpdateUserModelExecutor: parse failed: %s", exc)

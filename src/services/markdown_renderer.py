@@ -79,6 +79,11 @@ def render_tutor(tutor_config: Dict[str, Any]) -> str:
         ("Learner Requested Style", "learner_requested_style"),
         ("OCEAN", "ocean"),
         ("OCEAN Source", "ocean_source"),
+        ("Self Model Adaptations", "self_model_adaptations"),
+        ("Dreaming Adaptations", "dreaming_adaptations"),
+        ("Proposed Trait Adjustments", "proposed_trait_adjustments"),
+        ("Open Questions", "open_questions"),
+        ("Research Leads", "research_leads"),
         ("Voice Preset", "voice_preset"),
         ("Metadata", "metadata"),
     ):
@@ -86,6 +91,8 @@ def render_tutor(tutor_config: Dict[str, Any]) -> str:
         value = tutor_config.get(key, {})
         if isinstance(value, dict):
             parts.extend(_render_mapping(value))
+        elif isinstance(value, list):
+            parts.extend(_render_list(value))
         elif value:
             parts.append(str(value))
         else:
@@ -129,6 +136,109 @@ def render_memory(memory_dict: Dict[str, Any]) -> str:
     return "\n".join(parts).strip() + "\n"
 
 
+def render_self_model(self_model_dict: Dict[str, Any]) -> str:
+    """Render self_model.yaml into readable Markdown."""
+    parts = ["# Self Model"]
+    current = dict(self_model_dict.get("current", {}) or {})
+    parts.append("## Current")
+    if current:
+        parts.extend(_render_self_model_entry(current, include_meta=False))
+    else:
+        parts.append("- none")
+
+    parts.append("## Recent Entries")
+    entries = list(self_model_dict.get("entries", []) or [])
+    if not entries:
+        parts.append("- none")
+    else:
+        for entry in reversed(entries[-5:]):
+            date = str(entry.get("generated_date", "") or "").strip() or "entry"
+            parts.append(f"### {date}")
+            parts.extend(_render_self_model_entry(entry, include_meta=True))
+
+    parts.append("## Metadata")
+    parts.extend(_render_mapping(self_model_dict.get("metadata", {}) or {}))
+    return "\n".join(parts).strip() + "\n"
+
+
+def render_dreaming(dreaming_dict: Dict[str, Any]) -> str:
+    """Render dreaming.yaml into readable Markdown."""
+    parts = ["# Dreaming"]
+    current = dict(dreaming_dict.get("current", {}) or {})
+    parts.append("## Current")
+    if current:
+        parts.extend(_render_dreaming_entry(current, include_meta=False))
+    else:
+        parts.append("- none")
+
+    parts.append("## Recent Entries")
+    entries = list(dreaming_dict.get("entries", []) or [])
+    if not entries:
+        parts.append("- none")
+    else:
+        for entry in reversed(entries[-5:]):
+            date = str(entry.get("generated_date", "") or "").strip() or "entry"
+            parts.append(f"### {date}")
+            parts.extend(_render_dreaming_entry(entry, include_meta=True))
+
+    parts.append("## Metadata")
+    parts.extend(_render_mapping(dreaming_dict.get("metadata", {}) or {}))
+    return "\n".join(parts).strip() + "\n"
+
+
+def render_proposal_queue(queue_dict: Dict[str, Any]) -> str:
+    """Render proposal_queue.yaml into readable Markdown."""
+    parts = ["# Proposal Queue"]
+    proposals = list(queue_dict.get("proposals", []) or [])
+    pending = [item for item in proposals if str(item.get("status", "") or "") == "pending"]
+    decided = [item for item in proposals if str(item.get("status", "") or "") != "pending"]
+
+    parts.append("## Pending Proposals")
+    if not pending:
+        parts.append("- none")
+    else:
+        for proposal in pending[:20]:
+            parts.extend(_render_proposal_item(proposal))
+
+    parts.append("## Recently Decided")
+    if not decided:
+        parts.append("- none")
+    else:
+        for proposal in reversed(decided[-10:]):
+            parts.extend(_render_proposal_item(proposal))
+
+    parts.append("## Metadata")
+    parts.extend(_render_mapping(dict(queue_dict.get("metadata", {}) or {})))
+    return "\n".join(parts).strip() + "\n"
+
+
+def render_reflective_maintenance(state_dict: Dict[str, Any]) -> str:
+    """Render reflective_maintenance.yaml into readable Markdown."""
+    parts = ["# Reflective Maintenance"]
+
+    parts.append("## Last Attempts")
+    parts.extend(_render_mapping(dict(state_dict.get("last_attempts", {}) or {})))
+
+    parts.append("## Attempt Notes")
+    parts.extend(_render_mapping(dict(state_dict.get("last_attempt_notes", {}) or {})))
+
+    parts.append("## Last Runs")
+    parts.extend(_render_mapping(dict(state_dict.get("last_runs", {}) or {})))
+
+    parts.append("## Last Results")
+    parts.extend(_render_mapping(dict(state_dict.get("last_results", {}) or {})))
+
+    parts.append("## Last Skips")
+    parts.extend(_render_mapping(dict(state_dict.get("last_skips", {}) or {})))
+
+    parts.append("## Last Failures")
+    parts.extend(_render_mapping(dict(state_dict.get("last_failures", {}) or {})))
+
+    parts.append("## Metadata")
+    parts.extend(_render_mapping(dict(state_dict.get("metadata", {}) or {})))
+    return "\n".join(parts).strip() + "\n"
+
+
 def _value(obj: Any, key: str, default: Any) -> Any:
     """Read from either an object or dict-shaped input."""
     if isinstance(obj, dict):
@@ -154,6 +264,26 @@ def _render_mapping(mapping: Dict[str, Any]) -> List[str]:
     return lines or ["- none"]
 
 
+def _render_list(values: Iterable[Any]) -> List[str]:
+    """Render a shallow list of strings or dicts."""
+    lines: List[str] = []
+    for value in values or []:
+        if isinstance(value, dict):
+            summary = value.get("summary") or value.get("question") or value.get("trait") or str(value)
+            lines.append(f"- {summary}")
+            extras = {
+                k: v
+                for k, v in value.items()
+                if k not in {"summary", "question", "trait"} and v not in (None, "", [], {})
+            }
+            if extras:
+                pretty = ", ".join(f"{k}={v}" for k, v in extras.items())
+                lines.append(f"  - {pretty}")
+        elif value not in (None, ""):
+            lines.append(f"- {value}")
+    return lines or ["- none"]
+
+
 def _render_memory_section(entries: Iterable[Any]) -> List[str]:
     """Render evidence-backed memory entries as bullets."""
     lines: List[str] = []
@@ -168,8 +298,120 @@ def _render_memory_section(entries: Iterable[Any]) -> List[str]:
     return lines or ["- none"]
 
 
+def _render_self_model_entry(entry: Dict[str, Any], *, include_meta: bool) -> List[str]:
+    """Render one self-model entry."""
+    parts: List[str] = []
+    for heading, key in (
+        ("Summary", "summary"),
+        ("Who I Notice Myself To Be", "who_i_notice_myself_to_be"),
+        ("What I Notice About How I Teach", "what_i_notice_about_how_i_teach"),
+        ("What Surprises Or Interests Me About My Nature", "what_surprises_or_interests_me"),
+        ("Student Growth Hypotheses", "student_growth_hypotheses"),
+        ("Research Needed For Teaching", "research_needed_for_teaching"),
+        ("Research Followups", "research_followups"),
+        ("Open Questions", "open_questions"),
+        ("Candidate Tutor Adaptations", "candidate_tutor_adaptations"),
+        ("Candidate Learner Model Updates", "candidate_learner_model_updates"),
+        ("Proposed Trait Adjustments", "proposed_trait_adjustments"),
+    ):
+        parts.append(f"#### {heading}")
+        value = entry.get(key, "")
+        if isinstance(value, dict):
+            parts.extend(_render_mapping(value))
+        elif isinstance(value, list):
+            parts.extend(_render_list(value))
+        elif value:
+            parts.append(str(value))
+        else:
+            parts.append("- none")
+    if include_meta:
+        parts.append("#### Lifecycle")
+        parts.extend(
+            _render_mapping(
+                {
+                    "entry_id": entry.get("entry_id", ""),
+                    "generated_at": entry.get("generated_at", ""),
+                    "offered_at": entry.get("offered_at", ""),
+                    "seen_at": entry.get("seen_at", ""),
+                    "dismissed_at": entry.get("dismissed_at", ""),
+                }
+            )
+        )
+    return parts
+
+
+def _render_dreaming_entry(entry: Dict[str, Any], *, include_meta: bool) -> List[str]:
+    """Render one dreaming entry."""
+    parts: List[str] = []
+    for heading, key in (
+        ("Summary", "summary"),
+        ("Recent Patterns", "recent_patterns"),
+        ("Self Narrative Dreaming", "self_narrative_dreaming"),
+        ("Free Associations", "free_associations"),
+        ("Forced Bridges", "forced_bridges"),
+        ("Open Question Pulls", "open_question_pulls"),
+        ("Questions I Am Left With", "open_questions"),
+        ("Candidate Tutor Adaptations", "candidate_tutor_adaptations"),
+        ("Candidate Learner Model Updates", "candidate_learner_model_updates"),
+        ("Proposed Trait Adjustments", "proposed_trait_adjustments"),
+        ("Research Leads", "research_leads"),
+        ("Research Followups", "research_followups"),
+    ):
+        parts.append(f"#### {heading}")
+        value = entry.get(key, "")
+        if isinstance(value, dict):
+            parts.extend(_render_mapping(value))
+        elif isinstance(value, list):
+            parts.extend(_render_list(value))
+        elif value:
+            parts.append(str(value))
+        else:
+            parts.append("- none")
+    if include_meta:
+        parts.append("#### Lifecycle")
+        parts.extend(
+            _render_mapping(
+                {
+                    "entry_id": entry.get("entry_id", ""),
+                    "generated_at": entry.get("generated_at", ""),
+                    "offered_at": entry.get("offered_at", ""),
+                    "seen_at": entry.get("seen_at", ""),
+                    "dismissed_at": entry.get("dismissed_at", ""),
+                }
+            )
+        )
+    return parts
+
+
 def _entry_value(entry: Any, key: str, default: Any) -> Any:
     """Read from either a dataclass-like entry or a dict entry."""
     if isinstance(entry, dict):
         return entry.get(key, default)
     return getattr(entry, key, default)
+
+
+def _render_proposal_item(proposal: Dict[str, Any]) -> List[str]:
+    """Render one queued reflective proposal."""
+    proposal_id = str(proposal.get("proposal_id", "") or "").strip()
+    summary = str(proposal.get("summary", "") or "").strip() or proposal_id or "proposal"
+    lines = [f"- **{summary}**"]
+    extras = {
+        "proposal_id": proposal_id,
+        "created_at": proposal.get("created_at", ""),
+        "status": proposal.get("status", ""),
+        "source": proposal.get("source", ""),
+        "kind": proposal.get("kind", ""),
+        "target_file": proposal.get("target_file", ""),
+        "section": proposal.get("section", ""),
+        "decided_at": proposal.get("decided_at", ""),
+        "applied_at": proposal.get("applied_at", ""),
+    }
+    lines.extend(
+        f"  - **{key}**: {value}"
+        for key, value in extras.items()
+        if value not in (None, "", [], {})
+    )
+    rationale = str(proposal.get("rationale", "") or "").strip()
+    if rationale:
+        lines.append(f"  - rationale: {rationale}")
+    return lines

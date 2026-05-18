@@ -112,7 +112,16 @@ class TutorConfigService:
         voice_preset = str(raw.get("voice_preset", "") or raw.get("archetype", "") or "").strip() or None
         teaching_style = str(raw.get("teaching_style", "") or "").strip()
         learner_requested_style = str(raw.get("learner_requested_style", "") or "").strip()
+        self_model_adaptations = list(raw.get("self_model_adaptations", []) or [])
+        dreaming_adaptations = list(raw.get("dreaming_adaptations", []) or [])
+        proposed_trait_adjustments = list(raw.get("proposed_trait_adjustments", []) or [])
+        open_questions = list(raw.get("open_questions", []) or [])
+        research_leads = list(raw.get("research_leads", []) or [])
         ocean_guidance = self._ocean_guidance(ocean)
+        reflective_guidance = self._reflective_adaptation_guidance(
+            self_model_adaptations,
+            dreaming_adaptations,
+        )
 
         base_persona = persona or (get_archetype_voice(voice_preset) if voice_preset else "")
         custom_sections = [
@@ -125,9 +134,15 @@ class TutorConfigService:
             prompt_sections = list(custom_sections)
             if ocean_guidance:
                 prompt_sections.insert(1 if base_persona else 0, ocean_guidance)
+            if reflective_guidance:
+                prompt_sections.append(reflective_guidance)
             voice_prompt = "\n\n".join(prompt_sections)
         else:
-            voice_prompt = default_voice + (f"\n\n{ocean_guidance}" if ocean_guidance else "")
+            voice_prompt = default_voice
+            if ocean_guidance:
+                voice_prompt += f"\n\n{ocean_guidance}"
+            if reflective_guidance:
+                voice_prompt += f"\n\n{reflective_guidance}"
         source = "tutor.yaml" if raw else "bootstrap"
 
         resolved = {
@@ -138,6 +153,11 @@ class TutorConfigService:
             "learner_requested_style": learner_requested_style,
             "ocean": ocean,
             "ocean_source": ocean_source,
+            "self_model_adaptations": self_model_adaptations,
+            "dreaming_adaptations": dreaming_adaptations,
+            "proposed_trait_adjustments": proposed_trait_adjustments,
+            "open_questions": open_questions,
+            "research_leads": research_leads,
             "voice_prompt": voice_prompt,
             "customized": customized,
             "source": source,
@@ -235,6 +255,31 @@ class TutorConfigService:
         if any(int(value) != 0 for value in ocean.values()):
             return "explicit"
         return "default"
+
+    def _reflective_adaptation_guidance(
+        self,
+        self_model_adaptations: list[dict],
+        dreaming_adaptations: list[dict],
+    ) -> str:
+        """Turn approved reflective adaptations into live tutor guidance."""
+        approved = []
+        for item in list(self_model_adaptations or []) + list(dreaming_adaptations or []):
+            if str(item.get("status", "") or "") not in {"approved", "applied"}:
+                continue
+            summary = str(item.get("summary", "") or "").strip()
+            rationale = str(item.get("rationale", "") or "").strip()
+            if not summary:
+                continue
+            approved.append((summary, rationale))
+        if not approved:
+            return ""
+        lines = ["Approved reflective tutor adaptations:"]
+        for summary, rationale in approved[-6:]:
+            if rationale:
+                lines.append(f"- {summary} Reason: {rationale}")
+            else:
+                lines.append(f"- {summary}")
+        return "\n".join(lines).strip()
 
     def append_learner_requested_style(self, user_id: str, text: str, evidence: Optional[str] = None) -> None:
         """Append a learner-explicit style request into tutor.yaml without duplicating it."""
