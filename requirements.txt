@@ -29,3 +29,6 @@ beautifulsoup4>=4.12.0
 
 # Daily consolidation scheduler
 apscheduler>=3.10
+
+# Streamlit operational UI
+streamlit>=1.45.0

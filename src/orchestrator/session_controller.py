@@ -23,6 +23,7 @@ from handlers.upload_handler import UploadHandler
 from services.sm2_service import SM2Service
 from services.conversation_memory_service import ConversationMemoryService
 from services.artifact_view_service import ArtifactViewService
+from services.consolidator_service import ConsolidatorService
 from services.document_library_service import DocumentLibraryService
 from services.document_resolver_service import DocumentResolverService
 from services.artifact_generation_service import ArtifactGenerationService
@@ -259,6 +260,13 @@ class SessionController:
         self.observation_service = observation_service or ObservationService(
             data_service=self.data_service,
         )
+        self.consolidator_service = ConsolidatorService(
+            student_model_store=self.orchestrator.bootstrap_loader.student_model_store,
+            student_profile_store=self.orchestrator.bootstrap_loader.student_profile_store,
+            observation_service=self.observation_service,
+            tutor_config_service=self.tutor_config_service,
+            data_service=self.data_service,
+        )
 
         self.state = self._load_conversation_state()
         self.capture_state: Optional[PasteCaptureState] = None
@@ -323,6 +331,91 @@ class SessionController:
             self._apply_execution_state(explanation.state_delta)
             return self._render_executor_messages(explanation.messages)
         return []
+
+    def ingest_text(
+        self,
+        text: str,
+        *,
+        topic_hint: Optional[str] = None,
+        user_instructions: Optional[str] = None,
+        source_label: str = "pasted material",
+    ) -> List[str]:
+        """Process pasted text through the shared upload/document pipeline.
+
+        This keeps the new Streamlit surface thin: the transport supplies text,
+        the controller runs the real Sofico ingest machinery and persists the
+        same artifacts/notes/questions the Slack path would have produced.
+        """
+        cleaned = str(text or "").strip()
+        if not cleaned:
+            return self._render_sofico_messages(["There wasn't any material to ingest."])
+
+        outputs: List[str] = []
+
+        def say(message: str) -> None:
+            clean = self._strip_transport_prefix(str(message or "").strip())
+            if not clean:
+                return
+            outputs.append(clean)
+            self.memory_service.add_message(self.user_id, "assistant", clean)
+
+        self.memory_service.add_message(self.user_id, "user", f"[ingest] {source_label}".strip())
+        self.upload_handler.process_text(
+            cleaned,
+            self.user_id,
+            say,
+            topic_hint=topic_hint,
+            user_instructions=user_instructions,
+        )
+        self.state.metadata["stored_messages"] = self.memory_service.get_history(self.user_id)
+        self.state.metadata["active_workflows"] = self._active_workflow_context()
+        self._persist_conversation_state()
+        if not outputs:
+            outputs.append("I processed that material, but I didn't get a visible ingest result back.")
+        return self._render_sofico_messages(outputs)
+
+    def ingest_file_bytes(
+        self,
+        *,
+        file_name: str,
+        content: bytes,
+        topic_hint: Optional[str] = None,
+        user_instructions: Optional[str] = None,
+    ) -> List[str]:
+        """Extract text from an uploaded file, then route it through ingest_text."""
+        try:
+            extracted = self.upload_handler.extractor.extract_from_upload(file_name, content)
+        except Exception as exc:
+            return self._render_sofico_messages(
+                [f"I couldn't extract text from `{file_name}`. Runtime error: {exc}"]
+            )
+        return self.ingest_text(
+            extracted,
+            topic_hint=topic_hint,
+            user_instructions=user_instructions,
+            source_label=file_name,
+        )
+
+    def update_user_model_profile(self) -> List[str]:
+        """Fold pending observations and medium-memory evidence into learner files."""
+        outcome = self.consolidator_service.consolidate(self.user_id)
+        pending_count = int(outcome.get("pending_count", 0) or 0)
+        applied_count = int(outcome.get("applied_count", 0) or 0)
+        sections = list(outcome.get("sections_touched", []) or [])
+
+        if pending_count == 0 and applied_count == 0 and not sections:
+            return self._render_sofico_messages(
+                ["I don't have any pending learner-model evidence to fold in right now."]
+            )
+
+        lines = ["User Model / Profile Update"]
+        lines.append(f"- pending observations seen: {pending_count}")
+        lines.append(f"- applied updates: {applied_count}")
+        if sections:
+            lines.append("- sections touched: " + ", ".join(sections))
+        if applied_count == 0 and sections:
+            lines.append("- I mostly refreshed existing structure or style guidance; no new canonical entries were added.")
+        return self._render_sofico_messages(["\n".join(lines)])
 
     def collect_reflective_updates(self, prefer_unseen: bool = True) -> Dict[str, Optional[dict]]:
         """Gather weekly/self/dream updates for the current learner.

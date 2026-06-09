@@ -80,6 +80,16 @@ class FileExtractionService:
             logger.error(f"Error extracting from file path: {e}")
             raise
 
+    def extract_from_upload(self, file_name: str, content: bytes) -> str:
+        """Extract text from a directly uploaded file payload.
+
+        This is the non-Slack path for Streamlit or other local transports.
+        """
+        suffix = Path(file_name or "upload.txt").suffix.lower().lstrip(".")
+        file_type = suffix or "txt"
+        logger.info("Extracting text from uploaded file: %s (%s)", file_name, file_type)
+        return self._extract_text(content, file_type)
+
     def _extract_text(self, content: bytes, file_type: str) -> str:
         """
         Extract text from file content based on type.

@@ -158,6 +158,54 @@ Checkpoint result after Phase 3:
   - ingest-driven focus change
   - artifact/document focus construction
 
+## 2026-06-09 - Operational Sofico Streamlit Build Started
+
+- New operational repo location:
+  - `/Users/amikeda/sofico-app`
+- Private learner-store location:
+  - `/Users/amikeda/sofico-data`
+- Active default learner id for the first personal slice:
+  - `anna`
+
+- Product decision for this slice:
+  - stop treating Sofico as mainly a Slack bot
+  - build a conversation-first Streamlit shell around `SessionController`
+  - keep the learner store private and outside git
+  - keep research as a first-class capability
+  - keep self-model and dreaming manual first, with buttons in the side panel
+
+- Scheduling decision:
+  - `15 min` inactivity closes a session
+  - hourly housekeeping later:
+    - timeout check
+    - session summary flush
+    - consolidation catch-up if needed
+  - daily deeper updates later:
+    - user model/profile refresh
+    - self-model
+    - dreaming
+
+- First implementation steps completed in this slice:
+  - added public controller wrappers for Streamlit transport:
+    - `ingest_text(...)`
+    - `ingest_file_bytes(...)`
+    - `update_user_model_profile()`
+  - added `FileExtractionService.extract_from_upload(...)` for non-Slack uploads
+  - added root `streamlit_app.py`
+    - main conversation window
+    - side panels:
+      - Artifacts
+      - Quizzes
+      - Progress
+      - Inner Life
+      - Memory
+  - added Streamlit dependency to `requirements.txt`
+
+- Why this matters:
+  - the code already had the brain and the notebooks
+  - it did not yet have a front door the user actually wanted to live with
+  - this slice starts turning Sofico from a lab organism into a daily tool
+
 Known boundary after Phase 3:
 
 - the `refresh_focus_from_message` hook still exists because it mutates live runtime state
